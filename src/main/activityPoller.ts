@@ -1,6 +1,18 @@
 // activityPoller.ts
 // Handles background polling to detect the currently active (focused) window on the desktop.
 
+import { BrowserWindow } from 'electron'
+
+// Data structure representing an active window event
+export interface ActivityData {
+  appName: string
+  title: string
+  timestamp: string
+}
+
+// Callback type triggered whenever active window changes
+export type ActivityCallback = (data: ActivityData) => void
+
 // Variable to store the interval timer ID so we can stop it later
 let pollTimer: NodeJS.Timeout | null = null
 
@@ -11,19 +23,22 @@ let isPolling = false
 let lastAppName = ''
 let lastTitle = ''
 
+// Registered callback to notify when activity changes
+let activityCallback: ActivityCallback | null = null
+
 // Flag to make sure macOS permission warnings only log once rather than spamming every 2 seconds
 let hasWarnedMacPermission = false
 
 /**
- * Formats a Date object into a 24-hour [HH:mm:ss] timestamp string.
- * Example: "[12:03:41]"
+ * Formats a Date object into a 24-hour "HH:mm:ss" timestamp string.
+ * Example: "12:03:41"
  */
 function getTimestamp(): string {
   const now = new Date()
   const hours = String(now.getHours()).padStart(2, '0')
   const minutes = String(now.getMinutes()).padStart(2, '0')
   const seconds = String(now.getSeconds()).padStart(2, '0')
-  return `[${hours}:${minutes}:${seconds}]`
+  return `${hours}:${minutes}:${seconds}`
 }
 
 /**
@@ -40,7 +55,7 @@ function checkPlatformCompatibility(): void {
 
 /**
  * Performs a single check of the currently active window.
- * Compares with the previous result and logs only when there is a change.
+ * Compares with the previous result and triggers callback/logging only on changes.
  */
 async function pollActiveWindow(): Promise<void> {
   // Guard against overlapping runs: if the previous poll is still executing, skip this tick
@@ -63,8 +78,36 @@ async function pollActiveWindow(): Promise<void> {
       return
     }
 
-    const currentAppName = win.owner?.name ?? 'Unknown App'
-    const currentTitle = win.title ?? ''
+    let currentAppName = win.owner?.name ?? 'Unknown App'
+    let currentTitle = win.title ?? ''
+
+    // Ignore Time Tracker's own window (don't report it as an activity)
+    const isOurAppFocused = BrowserWindow.getAllWindows().some(
+      (bw) => !bw.isDestroyed() && bw.isFocused()
+    )
+    const isOurAppWindow =
+      win.owner?.processId === process.pid ||
+      currentAppName === 'Time Tracker' ||
+      currentAppName === 'time-tracker' ||
+      (currentAppName === 'Electron' && (currentTitle.includes('Time Tracker') || isOurAppFocused))
+
+    if (isOurAppFocused || isOurAppWindow) {
+      return
+    }
+
+    // Treat Windows "Program Manager" as "Desktop"
+    if (currentAppName === 'Program Manager' || currentTitle === 'Program Manager') {
+      currentAppName = 'Desktop'
+      currentTitle = 'Desktop'
+    }
+
+    // Ignore Windows "Task Switching" (Alt+Tab interface)
+    if (
+      currentAppName.toLowerCase() === 'task switching' ||
+      currentTitle.toLowerCase() === 'task switching'
+    ) {
+      return
+    }
 
     // macOS permission handling: macOS requires "Screen Recording" permission to access window titles
     if (process.platform === 'darwin' && !currentTitle && !hasWarnedMacPermission) {
@@ -74,15 +117,26 @@ async function pollActiveWindow(): Promise<void> {
       hasWarnedMacPermission = true
     }
 
-    // Only log if the window (app name or title) has changed
+    // Only log and notify if the window (app name or title) has changed
     const hasChanged = currentAppName !== lastAppName || currentTitle !== lastTitle
     if (hasChanged) {
       lastAppName = currentAppName
       lastTitle = currentTitle
 
-      // Format: [12:03:41] Google Chrome | GitHub - Pull requests
+      const timestamp = getTimestamp()
       const displayTitle = currentTitle.trim() ? currentTitle : '(No title)'
-      console.log(`${getTimestamp()} ${currentAppName} | ${displayTitle}`)
+
+      // Keep console log: [12:03:41] Google Chrome | GitHub - Pull requests
+      console.log(`[${timestamp}] ${currentAppName} | ${displayTitle}`)
+
+      // Notify callback subscriber (e.g. main process sending IPC to renderer)
+      if (activityCallback) {
+        activityCallback({
+          appName: currentAppName,
+          title: displayTitle,
+          timestamp
+        })
+      }
     }
   } catch (error) {
     // Handle specific macOS permission errors if thrown by get-windows
@@ -105,8 +159,11 @@ async function pollActiveWindow(): Promise<void> {
 
 /**
  * Starts polling the active window every 2 seconds.
+ * Accepts an optional onChange callback that receives the new activity details.
  */
-export function startActivityPoller(): void {
+export function startActivityPoller(onChange?: ActivityCallback): void {
+  activityCallback = onChange ?? null
+
   if (pollTimer) {
     return // Already running
   }
@@ -122,12 +179,13 @@ export function startActivityPoller(): void {
 }
 
 /**
- * Stops the active window polling loop and cleans up the timer.
+ * Stops the active window polling loop and cleans up the timer and callback.
  */
 export function stopActivityPoller(): void {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
   }
+  activityCallback = null
   isPolling = false
 }
