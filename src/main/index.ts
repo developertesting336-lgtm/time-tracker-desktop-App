@@ -7,21 +7,28 @@ import {
   initTimerService,
   startTimer,
   stopTimer,
+  resumeTimer,
   getCurrentTimerState,
+  getRecoveryNotice,
   handleActivityChange
 } from './timerService'
 import { startIdleService, stopIdleService } from './idleService'
-import { getProjects, getTodayEntries, getTodayActivity } from './db'
+import {
+  getProjects,
+  getTodayEntries,
+  getTodayActivity,
+  getUserSettings,
+  setIdleThreshold
+} from './db'
 
 // Reference to the main browser window
 let mainWindow: BrowserWindow | null = null
 
 function createWindow(): void {
-  // Create the browser window.
   mainWindow = new BrowserWindow({
     title: 'Time Tracker',
-    width: 900,
-    height: 670,
+    width: 960,
+    height: 720,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -46,8 +53,6 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // HMR for renderer based on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -55,26 +60,26 @@ function createWindow(): void {
   }
 }
 
-// This method will be called when Electron has finished
-// initialization and is ready to create browser windows.
 app.whenReady().then(async () => {
-  // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 
-  // Default open or close DevTools by F12 in development
-  // and ignore CommandOrControl + R in production.
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // Initialize SQLite database and resume previous timer if still open
+  // Initialize SQLite database and evaluate quit/reboot recovery
   initTimerService()
 
-  // Register IPC handlers (ipcMain.handle) with input validation
+  // -----------------------------------------------------------
+  // Register IPC handlers with strict main-process validation
+  // -----------------------------------------------------------
+
+  // Projects
   ipcMain.handle('projects:getAll', async () => {
     return getProjects()
   })
 
+  // Timer Actions
   ipcMain.handle('timer:start', async (_event, projectId?: unknown) => {
     if (projectId !== undefined && projectId !== null && typeof projectId !== 'string') {
       throw new Error('Invalid projectId: expected string or null/undefined')
@@ -90,6 +95,33 @@ app.whenReady().then(async () => {
     return getCurrentTimerState()
   })
 
+  ipcMain.handle(
+    'timer:resume',
+    async (_event, args: { lastEntryId: string; keepIdle: boolean; idleSeconds?: number }) => {
+      if (!args || typeof args.lastEntryId !== 'string') {
+        throw new Error('Invalid resume arguments')
+      }
+      return resumeTimer(args.lastEntryId, Boolean(args.keepIdle), args.idleSeconds ?? 0)
+    }
+  )
+
+  ipcMain.handle('timer:getRecoveryNotice', async () => {
+    return getRecoveryNotice()
+  })
+
+  // Settings
+  ipcMain.handle('settings:get', async () => {
+    return getUserSettings()
+  })
+
+  ipcMain.handle('settings:setIdleThreshold', async (_event, seconds: unknown) => {
+    if (typeof seconds !== 'number' || isNaN(seconds)) {
+      throw new Error('Invalid idle threshold: expected a valid number')
+    }
+    return setIdleThreshold(seconds)
+  })
+
+  // Entries & Activities
   ipcMain.handle('entries:getToday', async () => {
     return getTodayEntries()
   })
@@ -100,18 +132,16 @@ app.whenReady().then(async () => {
 
   createWindow()
 
-  // Start polling active window and save changes to DB + notify renderer
+  // Start polling active window: saves to SQLite + pushes changes to renderer
   startActivityPoller((data) => {
-    // 1. Record activity to SQLite database linked to current timer
     handleActivityChange(data)
 
-    // 2. Notify renderer window if alive
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('activity-changed', data)
     }
   })
 
-  // Start system idle detection (every 10 seconds)
+  // Start idle detection service
   startIdleService((idleData) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('idle-paused', idleData)
@@ -119,20 +149,16 @@ app.whenReady().then(async () => {
   })
 
   app.on('activate', function () {
-    // On macOS it's common to re-create a window in the app when the
-    // dock icon is clicked and there are no other windows open.
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
-// Quit when all windows are closed, except on macOS.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
 })
 
-// Clean up background timers and listeners on quit
 app.on('will-quit', () => {
   stopActivityPoller()
   stopIdleService()

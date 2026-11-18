@@ -1,0 +1,50 @@
+import { describe, it, expect } from 'vitest'
+import {
+  calculateElapsedSeconds,
+  formatTime,
+  formatDuration
+} from '../src/shared/timeUtils'
+
+describe('calculateElapsedSeconds (Bug 1)', () => {
+  it('calculates elapsed time strictly using timestamps and idle subtraction', () => {
+    const startedAt = 1000000
+    const endedAt = 1060000 // 60,000 ms = 60s
+    const idleMs = 10000 // 10s idle
+
+    const elapsed = calculateElapsedSeconds(startedAt, endedAt, idleMs)
+    expect(elapsed).toBe(50)
+  })
+
+  it('uses Math.round(ms / 1000) so 10:06:55 to 10:10:58 gives exactly 4m 3s (243s)', () => {
+    // 10:06:55 to 10:10:58 is exactly 4 minutes and 3 seconds = 243,000 ms
+    const startedAt = new Date('2026-11-18T10:06:55.000Z').getTime()
+    const endedAt = new Date('2026-11-18T10:10:58.000Z').getTime()
+
+    const elapsed = calculateElapsedSeconds(startedAt, endedAt, 0)
+    expect(elapsed).toBe(243)
+    expect(formatDuration(elapsed)).toBe('4m 3s')
+  })
+
+  it('correctly rounds sub-second millisecond differences', () => {
+    const start = 1000000
+    // 242,600 ms -> should round to 243 seconds
+    const end = start + 242600
+    expect(calculateElapsedSeconds(start, end, 0)).toBe(243)
+
+    // 242,400 ms -> should round to 242 seconds
+    const endLower = start + 242400
+    expect(calculateElapsedSeconds(start, endLower, 0)).toBe(242)
+  })
+
+  it('returns 0 when diff is non-positive or idle exceeds duration', () => {
+    const start = 1000000
+    expect(calculateElapsedSeconds(start, start - 5000, 0)).toBe(0)
+    expect(calculateElapsedSeconds(start, start + 5000, 10000)).toBe(0)
+  })
+
+  it('formats digital clock HH:MM:SS correctly', () => {
+    expect(formatTime(0)).toBe('00:00:00')
+    expect(formatTime(65)).toBe('00:01:05')
+    expect(formatTime(3665)).toBe('01:01:05')
+  })
+})
