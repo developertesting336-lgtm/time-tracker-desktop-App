@@ -357,6 +357,7 @@ export function stopEntry(
 
 /**
  * Re-opens a stopped entry if the user chooses to "Keep idle time" upon returning from inactivity.
+ * Resets idle_seconds to 0 so the idle interval is treated as billable worked time.
  */
 export function reopenEntry(entryId: string): TimeEntry | null {
   const database = getDb()
@@ -366,13 +367,22 @@ export function reopenEntry(entryId: string): TimeEntry | null {
     .prepare(
       `
       UPDATE time_entries
-      SET ended_at = NULL, last_seen_at = ?, updated_at = ?
+      SET ended_at = NULL, idle_seconds = 0, last_seen_at = ?, updated_at = ?
       WHERE id = ?
     `
     )
     .run(now, now, entryId)
 
-  return database.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId) as TimeEntry | null
+  return getEntryById(entryId)
+}
+
+/**
+ * Retrieves a single time entry by ID.
+ */
+export function getEntryById(entryId: string): TimeEntry | null {
+  const database = getDb()
+  const row = database.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId)
+  return (row as TimeEntry) ?? null
 }
 
 /**
@@ -434,6 +444,24 @@ export function logActivity(
   const category: 'app' | 'system' = isSystemActivity(cleanAppName, cleanTitle)
     ? 'system'
     : 'app'
+
+  // Check if an entry with this startedAt and appName already exists; if so, update duration
+  const existing = database
+    .prepare('SELECT id, duration_ms FROM activity_logs WHERE started_at = ? AND app_name = ?')
+    .get(startedAt, cleanAppName) as { id: number; duration_ms: number } | undefined
+
+  if (existing) {
+    database
+      .prepare(
+        `
+        UPDATE activity_logs
+        SET duration_ms = ?, ended_at = ?
+        WHERE id = ?
+      `
+      )
+      .run(Math.max(existing.duration_ms, durationMs), startedAt + durationMs, existing.id)
+    return
+  }
 
   database
     .prepare(

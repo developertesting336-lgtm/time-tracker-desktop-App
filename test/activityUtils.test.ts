@@ -106,4 +106,34 @@ describe('activityUtils (Bug 3 & Bug 4)', () => {
     expect(merged[2].title).toBe('Documentation')
     expect(merged[2].durationMs).toBe(12000)
   })
+
+  it('retains earliest timestamp even when activities are in reverse-chronological order (newest first)', () => {
+    const input: TimelineActivityItem[] = [
+      {
+        id: 2,
+        appName: 'VS Code',
+        title: 'index.ts',
+        timestamp: '10:05:00',
+        startedAt: 300000,
+        durationMs: 15000,
+        category: 'app'
+      },
+      {
+        id: 1,
+        appName: 'VS Code',
+        title: 'db.ts',
+        timestamp: '10:00:00',
+        startedAt: 100000,
+        durationMs: 25000,
+        category: 'app'
+      }
+    ]
+
+    const merged = mergeConsecutiveAppActivities(input)
+    expect(merged).toHaveLength(1)
+    expect(merged[0].appName).toBe('VS Code')
+    expect(merged[0].durationMs).toBe(40000)
+    expect(merged[0].timestamp).toBe('10:00:00') // Earliest timestamp
+    expect(merged[0].startedAt).toBe(100000)
+  })
 })

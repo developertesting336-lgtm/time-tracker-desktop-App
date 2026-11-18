@@ -43,6 +43,27 @@ interface ActiveCandidate {
 }
 
 let activeCandidate: ActiveCandidate | null = null
+let lastEmittedAt = 0
+
+/**
+ * Emits final duration update for an active window session when focus moves away.
+ */
+function finalizeCandidate(candidate: ActiveCandidate): void {
+  const durationMs = candidate.lastSeen - candidate.firstSeen
+  const timestamp = formatEpochTime(candidate.firstSeen)
+  const displayTitle = candidate.title || '(No title)'
+
+  if (activityCallback) {
+    activityCallback({
+      appName: candidate.appName,
+      title: displayTitle,
+      timestamp,
+      startedAt: candidate.firstSeen,
+      durationMs,
+      category: candidate.category
+    })
+  }
+}
 
 /**
  * Checks platform compatibility and logs warnings (e.g. Linux Wayland).
@@ -69,7 +90,10 @@ async function pollActiveWindow(): Promise<void> {
 
     if (!win) {
       // User minimized or desktop with no active handle
-      activeCandidate = null
+      if (activeCandidate && activeCandidate.emitted) {
+        finalizeCandidate(activeCandidate)
+        activeCandidate = null
+      }
       return
     }
 
@@ -91,6 +115,10 @@ async function pollActiveWindow(): Promise<void> {
       (sanitizedApp === 'Electron' && (sanitizedTitle.includes('Time Tracker') || isOurAppFocused))
 
     if (isOurAppFocused || isOurAppWindow) {
+      if (activeCandidate && activeCandidate.emitted) {
+        finalizeCandidate(activeCandidate)
+        activeCandidate = null
+      }
       return
     }
 
@@ -119,6 +147,7 @@ async function pollActiveWindow(): Promise<void> {
       // If active for >= 2000ms (2s) and not yet emitted, emit it now!
       if (!activeCandidate.emitted && durationMs >= 2000) {
         activeCandidate.emitted = true
+        lastEmittedAt = now
         const timestamp = formatEpochTime(activeCandidate.firstSeen)
         const displayTitle = sanitizedTitle || '(No title)'
 
@@ -134,8 +163,29 @@ async function pollActiveWindow(): Promise<void> {
             category
           })
         }
+      } else if (activeCandidate.emitted && now - lastEmittedAt >= 3000) {
+        // While user continues working in the same window, emit periodic duration updates every 3 seconds
+        lastEmittedAt = now
+        const timestamp = formatEpochTime(activeCandidate.firstSeen)
+        const displayTitle = sanitizedTitle || '(No title)'
+
+        if (activityCallback) {
+          activityCallback({
+            appName: sanitizedApp,
+            title: displayTitle,
+            timestamp,
+            startedAt: activeCandidate.firstSeen,
+            durationMs,
+            category
+          })
+        }
       }
     } else {
+      // If previous candidate had been emitted, emit final duration before switching
+      if (activeCandidate && activeCandidate.emitted) {
+        finalizeCandidate(activeCandidate)
+      }
+
       // Window changed: start a new candidate (must remain active >= 2s before emitting)
       activeCandidate = {
         appName: sanitizedApp,
@@ -145,6 +195,7 @@ async function pollActiveWindow(): Promise<void> {
         emitted: false,
         category
       }
+      lastEmittedAt = now
     }
   } catch (error) {
     if (
@@ -189,6 +240,9 @@ export function stopActivityPoller(): void {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
+  }
+  if (activeCandidate && activeCandidate.emitted) {
+    finalizeCandidate(activeCandidate)
   }
   activityCallback = null
   activeCandidate = null

@@ -123,6 +123,11 @@ export function mergeConsecutiveAppActivities(
     } else if (currentGroup.baseItem.appName === item.appName) {
       // Same app: accumulate duration
       currentGroup.totalDurationMs += item.durationMs
+      // Keep earliest startedAt and timestamp for the block
+      if (item.startedAt < currentGroup.baseItem.startedAt) {
+        currentGroup.baseItem.startedAt = item.startedAt
+        currentGroup.baseItem.timestamp = item.timestamp
+      }
       const prevTitleDuration = currentGroup.titleDurations.get(item.title) ?? 0
       currentGroup.titleDurations.set(item.title, prevTitleDuration + item.durationMs)
     } else {

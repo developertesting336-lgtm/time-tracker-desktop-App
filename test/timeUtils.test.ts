@@ -42,6 +42,19 @@ describe('calculateElapsedSeconds (Bug 1)', () => {
     expect(calculateElapsedSeconds(start, start + 5000, 10000)).toBe(0)
   })
 
+  it('calculates back-dated idle pause session duration accurately without double-subtraction', () => {
+    // Session started at 10:00:00, user worked actively for 10 minutes until 10:10:00
+    // At 10:15:00, idle detection triggers (300s of inactivity)
+    // EndedAt was backdated to 10:10:00 (when idle began)
+    const startedAt = new Date('2026-11-18T10:00:00.000Z').getTime()
+    const backdatedEndedAt = new Date('2026-11-18T10:10:00.000Z').getTime() // 10 minutes = 600s
+
+    // With idle already excluded by backdating endedAt, idleMs deduction is 0
+    const elapsed = calculateElapsedSeconds(startedAt, backdatedEndedAt, 0)
+    expect(elapsed).toBe(600)
+    expect(formatDuration(elapsed)).toBe('10m')
+  })
+
   it('formats digital clock HH:MM:SS correctly', () => {
     expect(formatTime(0)).toBe('00:00:00')
     expect(formatTime(65)).toBe('00:01:05')

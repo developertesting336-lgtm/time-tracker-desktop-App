@@ -50,12 +50,13 @@ function checkIdleStatus(): void {
     return
   }
 
-  // User has been idle for >= threshold while timer is running:
-  // Back-date ended_at to when idle began (Date.now() - idleSeconds)
+  // Back-date ended_at to when idle began (Date.now() - idleSeconds).
+  // Note: Since ended_at is already back-dated to exclude the idle interval, we pass 0 for
+  // additional idle deduction to prevent double-subtraction.
   hasPausedThisIdleSession = true
   const backdatedEndedAt = Date.now() - idleSeconds * 1000
 
-  stopTimer(backdatedEndedAt, idleSeconds)
+  stopTimer(backdatedEndedAt, 0)
   console.log(
     `[IdleService] Paused timer ${running.id} due to ${idleSeconds}s of inactivity. Back-dated to: ${new Date(backdatedEndedAt).toLocaleTimeString()}`
   )
@@ -86,7 +87,7 @@ function handleSuspend(): void {
   const idleSeconds = powerMonitor.getSystemIdleTime()
   const backdatedEndedAt = Date.now() - idleSeconds * 1000
 
-  stopTimer(backdatedEndedAt, idleSeconds)
+  stopTimer(backdatedEndedAt, 0)
   hasPausedThisIdleSession = true
 
   console.log(
@@ -124,7 +125,7 @@ function handleLockScreen(): void {
   const idleSeconds = powerMonitor.getSystemIdleTime()
   const backdatedEndedAt = Date.now() - idleSeconds * 1000
 
-  stopTimer(backdatedEndedAt, idleSeconds)
+  stopTimer(backdatedEndedAt, 0)
   hasPausedThisIdleSession = true
 
   console.log(`[IdleService] Screen locked. Paused timer ${running.id}.`)

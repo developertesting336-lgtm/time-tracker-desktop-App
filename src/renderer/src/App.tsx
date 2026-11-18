@@ -133,18 +133,31 @@ function App(): React.JSX.Element {
     const unsubscribe = window.api.onActivityChanged((activity: ActivityData) => {
       setCurrentActivity(activity)
 
-      // Add to timeline activities
-      setTimelineActivities((prev) => [
-        {
-          appName: activity.appName,
-          title: activity.title,
-          timestamp: activity.timestamp,
-          startedAt: activity.startedAt,
-          durationMs: activity.durationMs,
-          category: activity.category
-        },
-        ...prev
-      ])
+      // Add or update timeline activities (live updates duration for currently focused app)
+      setTimelineActivities((prev) => {
+        const existingIndex = prev.findIndex((item) => item.startedAt === activity.startedAt)
+        if (existingIndex !== -1) {
+          const updated = [...prev]
+          updated[existingIndex] = {
+            ...updated[existingIndex],
+            durationMs: activity.durationMs,
+            title: activity.title || updated[existingIndex].title
+          }
+          return updated
+        }
+
+        return [
+          {
+            appName: activity.appName,
+            title: activity.title,
+            timestamp: activity.timestamp,
+            startedAt: activity.startedAt,
+            durationMs: activity.durationMs,
+            category: activity.category
+          },
+          ...prev
+        ]
+      })
     })
 
     return () => {
@@ -217,6 +230,7 @@ function App(): React.JSX.Element {
       setIsPaused(false)
       setIsRunning(true)
       setStartedAt(entry.started_at)
+      setSelectedProjectId(entry.project_id)
       setElapsedSeconds(calculateElapsedSeconds(entry.started_at, null, 0))
       await refreshTodayEntries()
     } catch (err) {

@@ -7,6 +7,7 @@ import {
   stopEntry,
   reopenEntry,
   getRunningEntry,
+  getEntryById,
   updateHeartbeat,
   logActivity,
   getIdleThreshold
@@ -142,7 +143,7 @@ export function resumeTimer(
   }
 
   // Otherwise, start a fresh entry from now (idle time is discarded)
-  const previous = getRunningEntry()
+  const previous = getEntryById(lastEntryId) ?? getRunningEntry()
   const projectId = previous ? previous.project_id : null
   return startTimer(projectId)
 }
