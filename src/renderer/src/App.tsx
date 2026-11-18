@@ -81,7 +81,7 @@ function App(): React.JSX.Element {
             title: log.title,
             timestamp: formatEpochTime(log.started_at),
             startedAt: log.started_at,
-            durationMs: log.duration_ms > 0 ? log.duration_ms : 2000,
+            durationMs: log.duration_ms,
             category: log.category
           })
         )
@@ -132,6 +132,11 @@ function App(): React.JSX.Element {
 
     const unsubscribe = window.api.onActivityChanged((activity: ActivityData) => {
       setCurrentActivity(activity)
+
+      // Problem 4: When locked or suspended, do not add activity to timeline
+      if (activity.title === 'Locked' || activity.appName === 'LockApp') {
+        return
+      }
 
       // Add or update timeline activities (live updates duration for currently focused app)
       setTimelineActivities((prev) => {

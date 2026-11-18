@@ -46,6 +46,18 @@ export function normalizeAppName(rawAppName: string | null | undefined): string 
   if (lower === 'windows explorer' || lower === 'explorer.exe' || lower === 'explorer') {
     return 'File Explorer'
   }
+  if (lower === 'lockapp.exe' || lower === 'lockapp') {
+    return 'LockApp'
+  }
+  if (lower === 'task switching') {
+    return 'Task Switching'
+  }
+  if (lower === 'program manager') {
+    return 'Program Manager'
+  }
+  if (lower === 'taskmgr.exe' || lower === 'taskmgr') {
+    return 'Task Manager'
+  }
 
   // Strip trailing .exe if present for common Windows binaries
   if (name.endsWith('.exe')) {
@@ -56,30 +68,103 @@ export function normalizeAppName(rawAppName: string | null | undefined): string 
 }
 
 /**
- * Determines if an activity event is Windows shell/system noise.
- * Shell noise includes: Start Menu, Search, File Explorer with empty or "(No title)", Task Manager, Desktop.
+ * Determines if an activity event belongs to Category "System".
+ * System activities: Program Manager, Task Switching, LockApp, Task Manager, Desktop,
+ * Start Menu, Search, Microsoft Store, and Explorer / File Explorer with an empty title or "(No title)".
  */
 export function isSystemActivity(appName: string, title: string): boolean {
   const normApp = normalizeAppName(appName).toLowerCase()
   const normTitle = sanitizeString(title).toLowerCase()
 
   if (
-    normApp === 'start menu' ||
-    normApp === 'search' ||
+    normApp === 'program manager' ||
+    normApp === 'task switching' ||
+    normApp === 'lockapp' ||
     normApp === 'task manager' ||
     normApp === 'desktop' ||
-    normTitle === 'desktop'
+    normApp === 'start menu' ||
+    normApp === 'search' ||
+    normApp === 'microsoft store' ||
+    normTitle === 'desktop' ||
+    normTitle === 'program manager' ||
+    normTitle === 'task switching' ||
+    normTitle === 'locked' ||
+    normTitle.includes('lockapp')
   ) {
     return true
   }
 
-  if (normApp === 'file explorer') {
-    if (!normTitle || normTitle === '(no title)' || normTitle === 'file explorer') {
+  if (normApp === 'file explorer' || normApp === 'explorer') {
+    if (!normTitle || normTitle === '(no title)' || normTitle === 'file explorer' || normTitle === 'explorer') {
       return true
     }
   }
 
   return false
+}
+
+/**
+ * Calculates duration in milliseconds for an activity:
+ * (next activity start OR now for the current one) minus this activity's start.
+ */
+export function calculateActivityDurationMs(
+  thisActivityStart: number,
+  nextActivityStartOrNow?: number | null,
+  currentNow: number = Date.now()
+): number {
+  const end = nextActivityStartOrNow ?? currentNow
+  return Math.max(0, end - thisActivityStart)
+}
+
+/**
+ * Calculates duration in whole seconds rounded from milliseconds:
+ * Math.round(durationMs / 1000).
+ */
+export function calculateActivityDurationSeconds(
+  thisActivityStart: number,
+  nextActivityStartOrNow?: number | null,
+  currentNow: number = Date.now()
+): number {
+  const durationMs = calculateActivityDurationMs(thisActivityStart, nextActivityStartOrNow, currentNow)
+  return Math.round(durationMs / 1000)
+}
+
+/**
+ * Measures activity durations strictly as:
+ * (next activity start OR now for the current one) minus this activity's start.
+ * The 2s rule means windows focused for less than 2s are not saved or shown at all.
+ */
+export function computeDurationsAndFilterShortActivities(
+  activities: TimelineActivityItem[],
+  currentNow: number = Date.now()
+): TimelineActivityItem[] {
+  if (activities.length === 0) return []
+
+  // Ensure chronological order (oldest first) so each item's next activity is adjacent
+  const chronological = [...activities].sort((a, b) => a.startedAt - b.startedAt)
+
+  const result: TimelineActivityItem[] = []
+
+  for (let i = 0; i < chronological.length; i++) {
+    const item = chronological[i]
+    const nextItem = i + 1 < chronological.length ? chronological[i + 1] : null
+
+    // Duration: (next activity start OR now for current one) - this activity's start
+    const durationMs = nextItem
+      ? Math.max(0, nextItem.startedAt - item.startedAt)
+      : Math.max(item.durationMs || 0, currentNow - item.startedAt)
+
+    // The 2s rule: windows focused for less than 2s (2000ms) are not saved at all
+    if (durationMs >= 2000) {
+      result.push({
+        ...item,
+        durationMs
+      })
+    }
+  }
+
+  // Return in reverse chronological order (newest first) for UI timeline display
+  return result.sort((a, b) => b.startedAt - a.startedAt)
 }
 
 /**

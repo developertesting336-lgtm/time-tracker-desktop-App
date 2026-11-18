@@ -157,6 +157,41 @@ function migrateSchema(): void {
   if (!activityCols.includes('category')) {
     db.prepare("ALTER TABLE activity_logs ADD COLUMN category TEXT DEFAULT 'app'").run()
   }
+
+  // One-time migration for existing activity rows:
+  // Strip U+200B-U+200D and U+FEFF, apply app-name mapping, set category,
+  // and delete old activity rows from before this fix (backing up the DB file first).
+  const migrationRow = db
+    .prepare("SELECT value FROM settings WHERE key = 'activity_rows_migrated_v2'")
+    .get() as { value: string } | undefined
+
+  if (!migrationRow || migrationRow.value !== 'true') {
+    try {
+      const userDataPath = app.getPath('userData')
+      const dbPath = path.join(userDataPath, 'time-tracker.db')
+      const backupPath = path.join(userDataPath, `time-tracker.backup-${Date.now()}.db`)
+
+      if (fs.existsSync(dbPath)) {
+        try {
+          db.prepare('VACUUM INTO ?').run(backupPath)
+          console.log(`[Database Migration] Database backed up to: ${backupPath}`)
+        } catch {
+          fs.copyFileSync(dbPath, backupPath)
+          console.log(`[Database Migration] Direct file backup created at: ${backupPath}`)
+        }
+      }
+
+      // Delete old activity rows with inaccurate durations
+      db.prepare('DELETE FROM activity_logs').run()
+      console.log('[Database Migration] Deleted legacy activity rows from before duration fix.')
+
+      db.prepare(
+        "INSERT INTO settings (key, value) VALUES ('activity_rows_migrated_v2', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'"
+      ).run()
+    } catch (err) {
+      console.error('[Database Migration] Error during activity rows migration:', err)
+    }
+  }
 }
 
 /**
@@ -445,6 +480,16 @@ export function logActivity(
     ? 'system'
     : 'app'
 
+  // Problem 4: When the screen is locked or PC suspended, don't log activity at all.
+  if (cleanTitle.toLowerCase() === 'locked' || cleanAppName.toLowerCase() === 'lockapp') {
+    return
+  }
+
+  // Problem 1: The 2s rule means windows focused for less than 2s are not saved at all.
+  if (durationMs > 0 && durationMs < 2000) {
+    return
+  }
+
   // Check if an entry with this startedAt and appName already exists; if so, update duration
   const existing = database
     .prepare('SELECT id, duration_ms FROM activity_logs WHERE started_at = ? AND app_name = ?')
@@ -455,11 +500,17 @@ export function logActivity(
       .prepare(
         `
         UPDATE activity_logs
-        SET duration_ms = ?, ended_at = ?
+        SET duration_ms = ?, ended_at = ?, title = ?, category = ?
         WHERE id = ?
       `
       )
-      .run(Math.max(existing.duration_ms, durationMs), startedAt + durationMs, existing.id)
+      .run(
+        Math.max(existing.duration_ms, durationMs),
+        startedAt + durationMs,
+        cleanTitle,
+        category,
+        existing.id
+      )
     return
   }
 

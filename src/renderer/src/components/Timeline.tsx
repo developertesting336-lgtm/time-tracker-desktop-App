@@ -6,7 +6,7 @@ import React, { useState, useMemo } from 'react'
 import { TimeEntry, Project } from '../../../preload'
 import {
   TimelineActivityItem,
-  filterShortFocusActivities,
+  computeDurationsAndFilterShortActivities,
   mergeConsecutiveAppActivities
 } from '../../../shared/activityUtils'
 import {
@@ -32,12 +32,13 @@ export const Timeline: React.FC<TimelineProps> = ({ activities, entries, project
     return found ? found.name : 'Unknown project'
   }
 
-  // 1. Filter out <2s flicker entries
+  // 1. Measure duration as: (next activity start OR now for current one) - this activity's start.
+  // The 2s rule means windows focused for less than 2s are not saved/shown at all.
   const validFocusActivities = useMemo(() => {
-    return filterShortFocusActivities(activities, 2000)
+    return computeDurationsAndFilterShortActivities(activities)
   }, [activities])
 
-  // 2. Filter system noise according to user toggle
+  // 2. Filter system noise according to user toggle (hidden by default)
   const filteredActivities = useMemo(() => {
     if (showSystem) return validFocusActivities
     return validFocusActivities.filter((item) => item.category !== 'system')
@@ -48,10 +49,9 @@ export const Timeline: React.FC<TimelineProps> = ({ activities, entries, project
     return mergeConsecutiveAppActivities(filteredActivities)
   }, [filteredActivities])
 
-  // 4. Timeline total equals the sum of visible entries per specification
+  // 4. Timeline total equals strictly the sum of visible entries per specification
   const totalVisibleSeconds = useMemo(() => {
-    const totalMs = visibleMergedActivities.reduce((sum, item) => sum + item.durationMs, 0)
-    return Math.round(totalMs / 1000)
+    return visibleMergedActivities.reduce((sum, item) => sum + Math.round(item.durationMs / 1000), 0)
   }, [visibleMergedActivities])
 
   return (
@@ -111,14 +111,14 @@ export const Timeline: React.FC<TimelineProps> = ({ activities, entries, project
         )}
       </div>
 
-      {/* Completed Sessions Summary Footer */}
+      {/* Completed Sessions Summary Footer - lists all saved sessions for today */}
       {entries.length > 0 && (
         <div className="timeline-sessions-footer">
           <div className="sessions-footer-title">
             Today's Saved Sessions ({entries.length})
           </div>
           <div className="sessions-list">
-            {entries.slice(0, 5).map((entry) => {
+            {entries.map((entry) => {
               // Compute elapsed time using ONE shared timestamp function
               const durationSecs = calculateElapsedSeconds(
                 entry.started_at,

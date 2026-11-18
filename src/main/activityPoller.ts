@@ -2,7 +2,7 @@
 // Handles background polling to detect the currently active window,
 // with zero-width character sanitization, 2s minimum focus debounce, and system classification.
 
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, powerMonitor } from 'electron'
 import {
   sanitizeString,
   normalizeAppName,
@@ -44,12 +44,42 @@ interface ActiveCandidate {
 
 let activeCandidate: ActiveCandidate | null = null
 let lastEmittedAt = 0
+let isLockedOrSuspended = false
+
+/**
+ * Marks system lock or suspend state.
+ * When locked or suspended, no activity is logged, and current activity is marked as "Locked".
+ */
+export function setLockedOrSuspended(locked: boolean): void {
+  isLockedOrSuspended = locked
+  if (locked) {
+    if (activeCandidate && activeCandidate.emitted) {
+      finalizeCandidate(activeCandidate)
+      activeCandidate = null
+    }
+    // Problem 4: Mark the current activity as "Locked", not LockApp
+    if (activityCallback) {
+      activityCallback({
+        appName: 'System',
+        title: 'Locked',
+        timestamp: formatEpochTime(Date.now()),
+        startedAt: Date.now(),
+        durationMs: 0,
+        category: 'system'
+      })
+    }
+  }
+}
 
 /**
  * Emits final duration update for an active window session when focus moves away.
+ * The 2s rule: windows focused for less than 2s are not saved at all.
  */
 function finalizeCandidate(candidate: ActiveCandidate): void {
   const durationMs = candidate.lastSeen - candidate.firstSeen
+  if (durationMs < 2000) {
+    return
+  }
   const timestamp = formatEpochTime(candidate.firstSeen)
   const displayTitle = candidate.title || '(No title)'
 
@@ -80,7 +110,7 @@ function checkPlatformCompatibility(): void {
  * Performs a single check of the active foreground window.
  */
 async function pollActiveWindow(): Promise<void> {
-  if (isPolling) return
+  if (isPolling || isLockedOrSuspended) return
   isPolling = true
 
   try {
@@ -103,6 +133,12 @@ async function pollActiveWindow(): Promise<void> {
 
     const sanitizedApp = normalizeAppName(rawAppName)
     const sanitizedTitle = sanitizeString(rawTitle)
+
+    // Problem 4: If LockApp detected, mark screen as locked and do not log activity
+    if (sanitizedApp.toLowerCase() === 'lockapp' || sanitizedTitle.toLowerCase().includes('lockapp')) {
+      setLockedOrSuspended(true)
+      return
+    }
 
     // 2. Ignore Time Tracker's own window
     const isOurAppFocused = BrowserWindow.getAllWindows().some(
@@ -227,6 +263,13 @@ export function startActivityPoller(onChange?: ActivityCallback): void {
   if (pollTimer) return
 
   checkPlatformCompatibility()
+
+  // Register OS lock and suspend handlers to stop tracking and mark activity as "Locked"
+  powerMonitor.on('lock-screen', () => setLockedOrSuspended(true))
+  powerMonitor.on('unlock-screen', () => setLockedOrSuspended(false))
+  powerMonitor.on('suspend', () => setLockedOrSuspended(true))
+  powerMonitor.on('resume', () => setLockedOrSuspended(false))
+
   pollActiveWindow()
 
   // Poll every 1 second (1000ms)

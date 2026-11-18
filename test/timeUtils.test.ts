@@ -34,6 +34,11 @@ describe('calculateElapsedSeconds (Bug 1)', () => {
     // 242,400 ms -> should round to 242 seconds
     const endLower = start + 242400
     expect(calculateElapsedSeconds(start, endLower, 0)).toBe(242)
+
+    // Specific test case per review: 13:43:21.600 -> 13:43:23.900 (2300ms -> rounds to 2s)
+    const testStart = new Date('2026-11-18T13:43:21.600Z').getTime()
+    const testEnd = new Date('2026-11-18T13:43:23.900Z').getTime()
+    expect(calculateElapsedSeconds(testStart, testEnd, 0)).toBe(2)
   })
 
   it('returns 0 when diff is non-positive or idle exceeds duration', () => {

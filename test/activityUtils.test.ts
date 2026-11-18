@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest'
 import {
   sanitizeString,
   normalizeAppName,
+  isSystemActivity,
   filterShortFocusActivities,
+  computeDurationsAndFilterShortActivities,
   mergeConsecutiveAppActivities,
   TimelineActivityItem
 } from '../src/shared/activityUtils'
@@ -135,5 +137,73 @@ describe('activityUtils (Bug 3 & Bug 4)', () => {
     expect(merged[0].durationMs).toBe(40000)
     expect(merged[0].timestamp).toBe('10:00:00') // Earliest timestamp
     expect(merged[0].startedAt).toBe(100000)
+  })
+
+  it('identifies all required system applications as Category "System"', () => {
+    // Required: Program Manager, Task Switching, LockApp, Task Manager, Desktop, Start Menu, Search, Microsoft Store, and Explorer with empty or "(No title)"
+    expect(isSystemActivity('Program Manager', '')).toBe(true)
+    expect(isSystemActivity('Task Switching', '')).toBe(true)
+    expect(isSystemActivity('LockApp', '')).toBe(true)
+    expect(isSystemActivity('Task Manager', '')).toBe(true)
+    expect(isSystemActivity('Desktop', '')).toBe(true)
+    expect(isSystemActivity('Start Menu', '')).toBe(true)
+    expect(isSystemActivity('Search', '')).toBe(true)
+    expect(isSystemActivity('Microsoft Store', '')).toBe(true)
+    expect(isSystemActivity('WinStore.App.exe', '')).toBe(true)
+    expect(isSystemActivity('File Explorer', '')).toBe(true)
+    expect(isSystemActivity('File Explorer', '(No title)')).toBe(true)
+    expect(isSystemActivity('Explorer', '(No title)')).toBe(true)
+
+    // Regular apps should not be Category "System"
+    expect(isSystemActivity('Google Chrome', 'GitHub')).toBe(false)
+    expect(isSystemActivity('Visual Studio Code', 'activityUtils.ts')).toBe(false)
+    expect(isSystemActivity('File Explorer', 'C:\\Projects')).toBe(false) // Explorer with title is user folder browsing
+  })
+
+  it('measures duration as (next activity start OR now for current one) - this activity start, and drops < 2s windows', () => {
+    const now = 200000
+    const rawActivities: TimelineActivityItem[] = [
+      {
+        appName: 'Teams Notification',
+        title: 'Popup',
+        timestamp: '10:00:00',
+        startedAt: 100000,
+        durationMs: 0,
+        category: 'app'
+      }, // ends at 101200 (duration: 1200ms < 2s -> MUST BE DROPPED)
+      {
+        appName: 'VS Code',
+        title: 'index.ts',
+        timestamp: '10:00:01',
+        startedAt: 101200,
+        durationMs: 0,
+        category: 'app'
+      }, // ends at 150000 (duration: 48800ms -> KEPT)
+      {
+        appName: 'Google Chrome',
+        title: 'Documentation',
+        timestamp: '10:00:50',
+        startedAt: 150000,
+        durationMs: 0,
+        category: 'app'
+      } // current activity! ends at `now` (200000) (duration: 50000ms -> KEPT)
+    ]
+
+    const processed = computeDurationsAndFilterShortActivities(rawActivities, now)
+
+    // Teams Notification (1.2s) dropped by the 2s rule!
+    expect(processed).toHaveLength(2)
+
+    // Returned in reverse-chronological order (newest first)
+    const currentActivity = processed.find((a) => a.appName === 'Google Chrome')
+    const prevActivity = processed.find((a) => a.appName === 'VS Code')
+
+    expect(currentActivity).toBeDefined()
+    expect(prevActivity).toBeDefined()
+
+    // Chrome duration: now (200000) - startedAt (150000) = 50,000ms
+    expect(currentActivity!.durationMs).toBe(50000)
+    // VS Code duration: next activity start (150000) - startedAt (101200) = 48,800ms
+    expect(prevActivity!.durationMs).toBe(48800)
   })
 })
