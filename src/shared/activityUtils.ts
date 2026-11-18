@@ -7,6 +7,7 @@ export interface TimelineActivityItem {
   title: string
   timestamp: string
   startedAt: number
+  endedAt?: number | null
   durationMs: number
   category: 'app' | 'system'
 }
@@ -131,12 +132,14 @@ export function calculateActivityDurationSeconds(
 
 /**
  * Measures activity durations strictly as:
- * (next activity start OR now for the current one) minus this activity's start.
+ * min(next activity start, last poll heartbeat, lock/suspend/idle start) minus this activity's start.
  * The 2s rule means windows focused for less than 2s are not saved or shown at all.
  */
 export function computeDurationsAndFilterShortActivities(
   activities: TimelineActivityItem[],
-  currentNow: number = Date.now()
+  currentNow: number = Date.now(),
+  lastPollHeartbeat?: number | null,
+  lockOrIdleStart?: number | null
 ): TimelineActivityItem[] {
   if (activities.length === 0) return []
 
@@ -149,15 +152,44 @@ export function computeDurationsAndFilterShortActivities(
     const item = chronological[i]
     const nextItem = i + 1 < chronological.length ? chronological[i + 1] : null
 
-    // Duration: (next activity start OR now for current one) - this activity's start
-    const durationMs = nextItem
-      ? Math.max(0, nextItem.startedAt - item.startedAt)
-      : Math.max(item.durationMs || 0, currentNow - item.startedAt)
+    // Determine the capped end for this activity:
+    // Activity duration = min(next activity start, last poll heartbeat, lock/suspend/idle start) - this start
+    let end: number
+    if (item.endedAt && item.endedAt > item.startedAt) {
+      end = item.endedAt
+      if (lastPollHeartbeat && lastPollHeartbeat > item.startedAt) {
+        end = Math.min(end, lastPollHeartbeat)
+      }
+      if (lockOrIdleStart && lockOrIdleStart > item.startedAt) {
+        end = Math.min(end, lockOrIdleStart)
+      }
+    } else if (nextItem) {
+      const candidates = [nextItem.startedAt]
+      if (lastPollHeartbeat && lastPollHeartbeat > item.startedAt) {
+        candidates.push(lastPollHeartbeat)
+      }
+      if (lockOrIdleStart && lockOrIdleStart > item.startedAt) {
+        candidates.push(lockOrIdleStart)
+      }
+      end = Math.min(...candidates)
+    } else {
+      const candidates = [currentNow]
+      if (lastPollHeartbeat && lastPollHeartbeat >= item.startedAt) {
+        candidates.push(lastPollHeartbeat)
+      }
+      if (lockOrIdleStart && lockOrIdleStart >= item.startedAt) {
+        candidates.push(lockOrIdleStart)
+      }
+      end = Math.min(...candidates)
+    }
 
-    // The 2s rule: windows focused for less than 2s (2000ms) are not saved at all
+    const durationMs = Math.max(0, end - item.startedAt)
+
+    // The 2s rule: windows focused for less than 2s (2000ms) are not saved or shown at all
     if (durationMs >= 2000) {
       result.push({
         ...item,
+        endedAt: end,
         durationMs
       })
     }

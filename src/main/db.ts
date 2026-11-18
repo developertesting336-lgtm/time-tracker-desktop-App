@@ -162,7 +162,7 @@ function migrateSchema(): void {
   // Strip U+200B-U+200D and U+FEFF, apply app-name mapping, set category,
   // and delete old activity rows from before this fix (backing up the DB file first).
   const migrationRow = db
-    .prepare("SELECT value FROM settings WHERE key = 'activity_rows_migrated_v2'")
+    .prepare("SELECT value FROM settings WHERE key = 'migration_activity_cleanup_v3'")
     .get() as { value: string } | undefined
 
   if (!migrationRow || migrationRow.value !== 'true') {
@@ -186,7 +186,7 @@ function migrateSchema(): void {
       console.log('[Database Migration] Deleted legacy activity rows from before duration fix.')
 
       db.prepare(
-        "INSERT INTO settings (key, value) VALUES ('activity_rows_migrated_v2', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'"
+        "INSERT INTO settings (key, value) VALUES ('migration_activity_cleanup_v3', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'"
       ).run()
     } catch (err) {
       console.error('[Database Migration] Error during activity rows migration:', err)

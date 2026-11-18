@@ -9,6 +9,7 @@ import {
   isSystemActivity
 } from '../shared/activityUtils'
 import { formatEpochTime } from '../shared/timeUtils'
+import { stopTimer } from './timerService'
 
 // Data structure representing an active window event
 export interface ActivityData {
@@ -22,9 +23,13 @@ export interface ActivityData {
 
 export type ActivityCallback = (data: ActivityData) => void
 
-// Polling interval timer
+// Polling interval timer (1 second interval)
+const POLL_INTERVAL_MS = 1000
 let pollTimer: NodeJS.Timeout | null = null
 let isPolling = false
+
+// Heartbeat timestamp written on every poll
+let lastPollAt = 0
 
 // Registered subscriber callback
 let activityCallback: ActivityCallback | null = null
@@ -48,35 +53,53 @@ let isLockedOrSuspended = false
 
 /**
  * Marks system lock or suspend state.
- * When locked or suspended, no activity is logged, and current activity is marked as "Locked".
+ * Ends running timer session immediately at lock event time, closes any ongoing activity,
+ * stops logging activity while locked, and displays "Locked" in Current Activity.
  */
-export function setLockedOrSuspended(locked: boolean): void {
+export function setLockedOrSuspended(locked: boolean, eventTimestamp?: number): void {
+  const timestamp = eventTimestamp ?? Date.now()
   isLockedOrSuspended = locked
+
   if (locked) {
     if (activeCandidate && activeCandidate.emitted) {
-      finalizeCandidate(activeCandidate)
+      // Activity duration = min(next activity start, last poll heartbeat, lock/suspend/idle start) - this start
+      const end = Math.min(timestamp, lastPollAt || timestamp)
+      finalizeCandidate(activeCandidate, end)
       activeCandidate = null
     }
-    // Problem 4: Mark the current activity as "Locked", not LockApp
+
+    // Problem D: A timer session must end at the lock event time, not later.
+    try {
+      stopTimer(timestamp, 0)
+    } catch (err) {
+      console.error('[activityPoller] Failed to stop timer on lock:', err)
+    }
+
+    // Problem D: Show "Locked" in Current Activity
     if (activityCallback) {
       activityCallback({
         appName: 'System',
         title: 'Locked',
-        timestamp: formatEpochTime(Date.now()),
-        startedAt: Date.now(),
+        timestamp: formatEpochTime(timestamp),
+        startedAt: timestamp,
         durationMs: 0,
         category: 'system'
       })
     }
+  } else {
+    // Unlocked or resumed: reset heartbeat
+    lastPollAt = Date.now()
   }
 }
 
 /**
  * Emits final duration update for an active window session when focus moves away.
+ * Activity duration = min(next activity start, last poll heartbeat, lock/suspend/idle start) - this start.
  * The 2s rule: windows focused for less than 2s are not saved at all.
  */
-function finalizeCandidate(candidate: ActiveCandidate): void {
-  const durationMs = candidate.lastSeen - candidate.firstSeen
+function finalizeCandidate(candidate: ActiveCandidate, endTimestamp?: number): void {
+  const end = endTimestamp ?? candidate.lastSeen
+  const durationMs = Math.max(0, end - candidate.firstSeen)
   if (durationMs < 2000) {
     return
   }
@@ -114,14 +137,26 @@ async function pollActiveWindow(): Promise<void> {
   isPolling = true
 
   try {
+    const now = Date.now()
+
+    // Requirement A: Add lastPollAt, written every poll.
+    // If two polls are more than 3x the interval apart (> 3000ms), close previous activity at the earlier poll.
+    // Rows like 10:43:43 (2h 5m) become impossible.
+    if (lastPollAt > 0 && now - lastPollAt > POLL_INTERVAL_MS * 3) {
+      if (activeCandidate && activeCandidate.emitted) {
+        finalizeCandidate(activeCandidate, lastPollAt)
+      }
+      activeCandidate = null
+    }
+    lastPollAt = now
+
     const { activeWindow } = await import('get-windows')
     const win = await activeWindow()
-    const now = Date.now()
 
     if (!win) {
       // User minimized or desktop with no active handle
       if (activeCandidate && activeCandidate.emitted) {
-        finalizeCandidate(activeCandidate)
+        finalizeCandidate(activeCandidate, now)
         activeCandidate = null
       }
       return
@@ -134,9 +169,13 @@ async function pollActiveWindow(): Promise<void> {
     const sanitizedApp = normalizeAppName(rawAppName)
     const sanitizedTitle = sanitizeString(rawTitle)
 
-    // Problem 4: If LockApp detected, mark screen as locked and do not log activity
-    if (sanitizedApp.toLowerCase() === 'lockapp' || sanitizedTitle.toLowerCase().includes('lockapp')) {
-      setLockedOrSuspended(true)
+    // Requirement D: If LockApp detected, mark screen as locked at now, stop timer, and do not log activity
+    if (
+      sanitizedApp.toLowerCase() === 'lockapp' ||
+      sanitizedApp.toLowerCase() === 'lockapp.exe' ||
+      sanitizedTitle.toLowerCase().includes('lockapp')
+    ) {
+      setLockedOrSuspended(true, now)
       return
     }
 
@@ -152,7 +191,7 @@ async function pollActiveWindow(): Promise<void> {
 
     if (isOurAppFocused || isOurAppWindow) {
       if (activeCandidate && activeCandidate.emitted) {
-        finalizeCandidate(activeCandidate)
+        finalizeCandidate(activeCandidate, now)
         activeCandidate = null
       }
       return
@@ -178,7 +217,8 @@ async function pollActiveWindow(): Promise<void> {
     ) {
       // Window is still focused: update lastSeen
       activeCandidate.lastSeen = now
-      const durationMs = activeCandidate.lastSeen - activeCandidate.firstSeen
+      // Activity duration = min(next activity start, last poll heartbeat, lock start) - this start
+      const durationMs = Math.min(now, lastPollAt) - activeCandidate.firstSeen
 
       // If active for >= 2000ms (2s) and not yet emitted, emit it now!
       if (!activeCandidate.emitted && durationMs >= 2000) {
@@ -217,9 +257,9 @@ async function pollActiveWindow(): Promise<void> {
         }
       }
     } else {
-      // If previous candidate had been emitted, emit final duration before switching
+      // If previous candidate had been emitted, finalize it at now (next activity start) capped by lastPollAt
       if (activeCandidate && activeCandidate.emitted) {
-        finalizeCandidate(activeCandidate)
+        finalizeCandidate(activeCandidate, Math.min(now, lastPollAt))
       }
 
       // Window changed: start a new candidate (must remain active >= 2s before emitting)

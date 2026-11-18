@@ -206,4 +206,76 @@ describe('activityUtils (Bug 3 & Bug 4)', () => {
     // VS Code duration: next activity start (150000) - startedAt (101200) = 48,800ms
     expect(prevActivity!.durationMs).toBe(48800)
   })
+
+  it('gap capping: a 2-hour poll gap must NOT produce a 2-hour duration', () => {
+    // Exact reproduction of the 10:43:43 -> 12:50:38 issue:
+    // Started at 10:43:43 (timestamp 1794978823000)
+    // Last poll heartbeat at 10:43:46 (timestamp 1794978826000)
+    // Next activity at 12:50:38 (timestamp 1794986438000, > 2 hours later)
+    const tStart = 1794978823000
+    const tHeartbeat = 1794978826000 // 3 seconds later
+    const tNext = 1794986438000 // 2h 6m 55s later
+
+    const activities: TimelineActivityItem[] = [
+      {
+        appName: 'Antigravity IDE',
+        title: 'Time Tracker Desktop App',
+        timestamp: '10:43:43',
+        startedAt: tStart,
+        durationMs: 0,
+        category: 'app'
+      },
+      {
+        appName: 'Antigravity IDE',
+        title: 'Time Tracker Desktop App - index.ts',
+        timestamp: '12:50:38',
+        startedAt: tNext,
+        durationMs: 0,
+        category: 'app'
+      }
+    ]
+
+    // With lastPollHeartbeat = 10:43:46, duration is capped at (10:43:46 - 10:43:43) = 3000ms (3s)
+    const processed = computeDurationsAndFilterShortActivities(activities, tNext + 5000, tHeartbeat)
+    const row1043 = processed.find((a) => a.startedAt === tStart)
+
+    expect(row1043).toBeDefined()
+    expect(row1043!.durationMs).toBe(3000) // 3 seconds, NOT 2 hours!
+    expect(Math.round(row1043!.durationMs / 1000)).toBe(3)
+  })
+
+  it('lock back-dating: activity end is capped at the lock event time', () => {
+    // User active in Edge from 14:13:00 to 14:13:10
+    // Screen locked at 14:13:10
+    // User unlocked screen at 14:13:25
+    const tStart = 100000 // 14:13:00
+    const tLock = 110000 // 14:13:10 (lock event)
+    const tUnlockNext = 125000 // 14:13:25 (unlock & next app)
+
+    const activities: TimelineActivityItem[] = [
+      {
+        appName: 'Microsoft Edge',
+        title: 'Docs',
+        timestamp: '14:13:00',
+        startedAt: tStart,
+        durationMs: 0,
+        category: 'app'
+      },
+      {
+        appName: 'Microsoft Edge',
+        title: 'Docs',
+        timestamp: '14:13:25',
+        startedAt: tUnlockNext,
+        durationMs: 0,
+        category: 'app'
+      }
+    ]
+
+    // Activity duration must be capped at lock start (tLock = 110000): 110000 - 100000 = 10,000ms (10s)
+    const processed = computeDurationsAndFilterShortActivities(activities, tUnlockNext + 5000, undefined, tLock)
+    const edgeSession = processed.find((a) => a.startedAt === tStart)
+
+    expect(edgeSession).toBeDefined()
+    expect(edgeSession!.durationMs).toBe(10000) // 10s, NOT 25s!
+  })
 })

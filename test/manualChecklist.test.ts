@@ -199,4 +199,26 @@ describe('Manual Checklist Automated Verification (Tests 3, 4, 5, 6)', () => {
     const firstEntry = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id1) as TimeEntryRow
     expect(firstEntry.ended_at).toBe(t1 + 10)
   })
+
+  // -------------------------------------------------------------
+  // Test D: Lock screen event time precision
+  // Lock at 14:13:10 must produce end time of 14:13:10, not 14:13:25
+  // -------------------------------------------------------------
+  it('Test D: Timer session must end at exact lock event time (14:13:10), not unlock time (14:13:25)', () => {
+    const startTime = 1794991380000 // 14:13:00
+    const lockTime = 1794991390000 // 14:13:10 (Screen locked)
+    const unlockTime = 1794991405000 // 14:13:25 (Screen unlocked)
+
+    const entryId = insertEntry(startTime, startTime + 5000)
+
+    // When lock screen fires at 14:13:10, stopTimer(lockTime, 0) ends entry at 14:13:10
+    stopEntry(entryId, lockTime)
+
+    const row = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId) as TimeEntryRow
+    expect(row.ended_at).toBe(lockTime) // 14:13:10
+    expect(row.ended_at).not.toBe(unlockTime) // NOT 14:13:25
+
+    const duration = calculateElapsedSeconds(row.started_at, row.ended_at, 0)
+    expect(duration).toBe(10) // 10 seconds of active work
+  })
 })

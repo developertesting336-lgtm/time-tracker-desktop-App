@@ -73,8 +73,10 @@ function checkIdleStatus(): void {
 
 /**
  * Handles OS suspend (sleep) event.
+ * Requirement D: A timer session must end at the suspend/lock event time, not later.
  */
 function handleSuspend(): void {
+  const suspendTime = Date.now()
   const running = getCurrentTimerState()
   if (!running) {
     wasRunningOnSuspend = false
@@ -84,14 +86,11 @@ function handleSuspend(): void {
   wasRunningOnSuspend = true
   suspendedEntryId = running.id
 
-  const idleSeconds = powerMonitor.getSystemIdleTime()
-  const backdatedEndedAt = Date.now() - idleSeconds * 1000
-
-  stopTimer(backdatedEndedAt, 0)
+  stopTimer(suspendTime, 0)
   hasPausedThisIdleSession = true
 
   console.log(
-    `[IdleService] System suspended (sleep). Paused timer ${running.id} at ${new Date(backdatedEndedAt).toLocaleTimeString()}`
+    `[IdleService] System suspended (sleep). Paused timer ${running.id} at ${new Date(suspendTime).toLocaleTimeString()}`
   )
 }
 
@@ -117,23 +116,22 @@ function handleResume(): void {
 
 /**
  * Handles OS lock screen event.
+ * Requirement D: A timer session must end at the lock event time, not later.
  */
 function handleLockScreen(): void {
+  const lockTime = Date.now()
   const running = getCurrentTimerState()
   if (!running) return
 
-  const idleSeconds = powerMonitor.getSystemIdleTime()
-  const backdatedEndedAt = Date.now() - idleSeconds * 1000
-
-  stopTimer(backdatedEndedAt, 0)
+  stopTimer(lockTime, 0)
   hasPausedThisIdleSession = true
 
-  console.log(`[IdleService] Screen locked. Paused timer ${running.id}.`)
+  console.log(`[IdleService] Screen locked. Paused timer ${running.id} at ${new Date(lockTime).toLocaleTimeString()}.`)
 
   if (idlePausedCallback) {
     idlePausedCallback({
-      pausedAt: backdatedEndedAt,
-      idleSeconds,
+      pausedAt: lockTime,
+      idleSeconds: 0,
       reason: 'lock-screen',
       entryId: running.id
     })
