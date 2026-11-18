@@ -2,7 +2,7 @@ import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import Database from 'better-sqlite3'
+import { startActivityPoller, stopActivityPoller } from './activityPoller'
 
 function createWindow(): void {
   // Create the browser window.
@@ -52,25 +52,11 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // // TEMP SMOKE TEST - remove in Phase 2
-  try {
-    // a) Verify SQLite with an in-memory database
-    const db = new Database(':memory:')
-    db.prepare('SELECT 1').get()
-    console.log('SQLite OK')
-    db.close()
-
-    // b) Verify get-windows via dynamic import (since get-windows is an ESM-only package)
-    const getWindows = await import('get-windows')
-    if (getWindows) {
-      console.log('get-windows OK')
-    }
-  } catch (error) {
-    console.error('Smoke test failed:', error)
-  }
-
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))
+
+  // Start polling the active window
+  startActivityPoller()
 
   createWindow()
 
@@ -88,6 +74,11 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
+})
+
+// Clean up resources and stop the activity poller when the app is quitting
+app.on('will-quit', () => {
+  stopActivityPoller()
 })
 
 // In this file you can include the rest of your app's specific main process
