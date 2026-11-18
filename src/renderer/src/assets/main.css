@@ -361,3 +361,104 @@ body {
 .timeline-empty small {
   font-size: 12px;
 }
+
+/* Idle Paused Banner */
+.idle-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background-color: #2e1d0c;
+  border: 1px solid #78350f;
+  color: #fde68a;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  gap: 10px;
+}
+
+.idle-banner-icon {
+  font-size: 16px;
+}
+
+.idle-banner-text {
+  flex: 1;
+  font-weight: 500;
+}
+
+.idle-banner-dismiss {
+  background: transparent;
+  border: none;
+  color: #fde68a;
+  cursor: pointer;
+  font-size: 14px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.idle-banner-dismiss:hover {
+  background-color: #451a03;
+}
+
+/* Timeline Header Badges */
+.timeline-header-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.total-time-badge {
+  font-size: 12px;
+  background-color: #1e3a8a;
+  color: #bfdbfe;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+
+/* Timeline Sessions Footer */
+.timeline-sessions-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #282d3b;
+}
+
+.sessions-footer-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9ca3af;
+  margin-bottom: 6px;
+}
+
+.sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 100px;
+  overflow-y: auto;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  padding: 4px 8px;
+  background-color: #12151c;
+  border-radius: 4px;
+  color: #d1d5db;
+}
+
+.session-project {
+  font-weight: 600;
+  color: #60a5fa;
+}
+
+.session-time {
+  color: #9ca3af;
+}
+
+.session-duration {
+  font-family: ui-monospace, 'SF Mono', Consolas, monospace;
+  color: #34d399;
+  font-weight: 600;
+}

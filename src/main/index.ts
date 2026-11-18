@@ -3,6 +3,15 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { startActivityPoller, stopActivityPoller } from './activityPoller'
+import {
+  initTimerService,
+  startTimer,
+  stopTimer,
+  getCurrentTimerState,
+  handleActivityChange
+} from './timerService'
+import { startIdleService, stopIdleService } from './idleService'
+import { getProjects, getTodayEntries, getTodayActivity } from './db'
 
 // Reference to the main browser window
 let mainWindow: BrowserWindow | null = null
@@ -37,7 +46,7 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // HMR for renderer base on electron-vite cli.
+  // HMR for renderer based on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
@@ -48,28 +57,64 @@ function createWindow(): void {
 
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
-// Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 
   // Default open or close DevTools by F12 in development
   // and ignore CommandOrControl + R in production.
-  // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
+  // Initialize SQLite database and resume previous timer if still open
+  initTimerService()
+
+  // Register IPC handlers (ipcMain.handle) with input validation
+  ipcMain.handle('projects:getAll', async () => {
+    return getProjects()
+  })
+
+  ipcMain.handle('timer:start', async (_event, projectId?: unknown) => {
+    if (projectId !== undefined && projectId !== null && typeof projectId !== 'string') {
+      throw new Error('Invalid projectId: expected string or null/undefined')
+    }
+    return startTimer((projectId as string | null) ?? null)
+  })
+
+  ipcMain.handle('timer:stop', async () => {
+    return stopTimer()
+  })
+
+  ipcMain.handle('timer:getState', async () => {
+    return getCurrentTimerState()
+  })
+
+  ipcMain.handle('entries:getToday', async () => {
+    return getTodayEntries()
+  })
+
+  ipcMain.handle('activity:getToday', async () => {
+    return getTodayActivity()
+  })
 
   createWindow()
 
-  // Start polling the active window and send changes to the renderer
+  // Start polling active window and save changes to DB + notify renderer
   startActivityPoller((data) => {
-    // Check that the window still exists before sending
+    // 1. Record activity to SQLite database linked to current timer
+    handleActivityChange(data)
+
+    // 2. Notify renderer window if alive
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('activity-changed', data)
+    }
+  })
+
+  // Start system idle detection (every 10 seconds)
+  startIdleService((idleData) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('idle-paused', idleData)
     }
   })
 
@@ -80,19 +125,15 @@ app.whenReady().then(async () => {
   })
 })
 
-// Quit when all windows are closed, except on macOS. There, it's common
-// for applications and their menu bar to stay active until the user quits
-// explicitly with Cmd + Q.
+// Quit when all windows are closed, except on macOS.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit()
   }
 })
 
-// Clean up resources and stop the activity poller when the app is quitting
+// Clean up background timers and listeners on quit
 app.on('will-quit', () => {
   stopActivityPoller()
+  stopIdleService()
 })
-
-// In this file you can include the rest of your app's specific main process
-// code. You can also put them in separate files and require them here.

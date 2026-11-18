@@ -1,22 +1,24 @@
-// ProjectSelector.tsx
-// Dropdown selector allowing the user to assign the current timer session to a project.
+// src/renderer/src/components/ProjectSelector.tsx
+// Dropdown to select a project loaded dynamically from the SQLite database.
 
 import React from 'react'
-
-// Hardcoded projects list for Phase 3
-const PROJECTS = ['No project', 'Project A', 'Project B', 'Project C']
+import { Project } from '../../../preload'
 
 interface ProjectSelectorProps {
-  selectedProject: string
-  onSelectProject: (project: string) => void
+  projects: Project[]
+  selectedProjectId: string | null
+  onSelectProject: (projectId: string | null) => void
+  disabled?: boolean
 }
 
 /**
- * Dropdown component to select an active project.
+ * Dropdown selector for assigning time sessions to a database-backed project.
  */
 export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
-  selectedProject,
-  onSelectProject
+  projects,
+  selectedProjectId,
+  onSelectProject,
+  disabled = false
 }) => {
   return (
     <div className="project-selector">
@@ -26,12 +28,14 @@ export const ProjectSelector: React.FC<ProjectSelectorProps> = ({
       <select
         id="project-select"
         className="project-dropdown"
-        value={selectedProject}
-        onChange={(e) => onSelectProject(e.target.value)}
+        value={selectedProjectId ?? ''}
+        onChange={(e) => onSelectProject(e.target.value === '' ? null : e.target.value)}
+        disabled={disabled}
       >
-        {PROJECTS.map((project) => (
-          <option key={project} value={project}>
-            {project}
+        <option value="">No project</option>
+        {projects.map((project) => (
+          <option key={project.id} value={project.id}>
+            {project.name}
           </option>
         ))}
       </select>
