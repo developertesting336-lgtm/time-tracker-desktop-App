@@ -91,6 +91,24 @@ export function getDb(): Database.Database {
 }
 
 /**
+ * Safely closes the database connection.
+ * Safe to call multiple times (idempotent), wrapped in try/catch.
+ */
+export function closeDb(): void {
+  try {
+    if (db) {
+      if (db.open) {
+        db.close()
+        console.log('[Database] SQLite database connection closed.')
+      }
+      db = null
+    }
+  } catch (err) {
+    console.error('[Database] Error closing SQLite database:', err)
+  }
+}
+
+/**
  * Executes versioned migrations using PRAGMA user_version.
  */
 function runVersionedMigrations(): void {

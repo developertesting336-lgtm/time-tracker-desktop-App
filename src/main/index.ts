@@ -21,7 +21,8 @@ import {
   getProjects,
   getTodayEntries,
   getTodayActivity,
-  getTodaySegments
+  getTodaySegments,
+  closeDb
 } from './db'
 import {
   createMainWindow,
@@ -217,6 +218,11 @@ app.on('before-quit', () => {
   stopActivityPoller()
   stopPresenceService()
   destroyTray()
+  try {
+    closeDb()
+  } catch (err) {
+    console.error('[App] Error closing SQLite database on quit:', err)
+  }
 })
 
 app.on('window-all-closed', () => {

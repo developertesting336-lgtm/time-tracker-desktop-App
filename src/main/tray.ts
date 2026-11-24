@@ -13,6 +13,7 @@ import {
   onTimerStateChange,
   flushTimerService
 } from './timerService'
+import { closeDb } from './db'
 import { stopActivityPoller } from './activityPoller'
 import { stopPresenceService } from './services/presence'
 import { showMainWindow, getMainWindow, setIsAppQuitting } from './windowManager'
@@ -141,6 +142,11 @@ function handleTrayQuit(): void {
     stopActivityPoller()
     stopPresenceService()
     destroyTray()
+    try {
+      closeDb()
+    } catch (err) {
+      console.error('[tray] Error closing SQLite database on tray quit:', err)
+    }
     app.quit()
   } catch (err) {
     console.error('[tray] Error during tray quit:', err)
