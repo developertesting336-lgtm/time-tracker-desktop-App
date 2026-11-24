@@ -16,6 +16,7 @@ import {
 import { closeDb } from './db'
 import { stopActivityPoller } from './activityPoller'
 import { stopPresenceService } from './services/presence'
+import { stopSyncWorker } from './syncWorker'
 import { showMainWindow, getMainWindow, setIsAppQuitting } from './windowManager'
 import { isAutoStartEnabled, setAutoStart } from './autoStart'
 
@@ -138,6 +139,7 @@ function handleTrayQuit(): void {
     }
 
     setIsAppQuitting(true)
+    stopSyncWorker()
     flushTimerService()
     stopActivityPoller()
     stopPresenceService()
