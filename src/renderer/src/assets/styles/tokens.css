@@ -1,0 +1,49 @@
+:root {
+  color-scheme: dark;
+
+  /* Color Palette - Dark Mode Only */
+  --bg-app: #090a0f;
+  --bg-sidebar: #0f1118;
+  --bg-card: #131620;
+  --bg-card-hover: #181c28;
+  --bg-input: #0f1118;
+  --bg-muted: #1e2230;
+  --bg-hover: #232838;
+
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-inverse: #090a0f;
+
+  --border-subtle: #1e2333;
+  --border-strong: #2e354a;
+  --border-focus: #818cf8;
+
+  /* Accent (Indigo/Violet) */
+  --accent-primary: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-active: #4f46e5;
+  --accent-muted: rgba(99, 102, 241, 0.18);
+  --accent-text: #a5b4fc;
+
+  /* Semantic State Colors */
+  --color-success: #10b981;
+  --color-success-bg: rgba(16, 185, 129, 0.16);
+  --color-warning: #f59e0b;
+  --color-warning-bg: rgba(245, 158, 11, 0.18);
+  --color-danger: #ef4444;
+  --color-danger-bg: rgba(239, 68, 68, 0.16);
+  --color-info: #38bdf8;
+  --color-info-bg: rgba(56, 189, 248, 0.16);
+
+  /* Radius */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 4px 8px -1px rgba(0, 0, 0, 0.4), 0 2px 4px -2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 20px -3px rgba(0, 0, 0, 0.5), 0 6px 8px -4px rgba(0, 0, 0, 0.4);
+}

@@ -24,8 +24,15 @@
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "autoprefixer": "^10.7.0",
     "better-sqlite3": "^13.2.0",
-    "get-windows": "^10.0.0"
+    "clsx": "^2.1.1",
+    "get-windows": "^10.0.0",
+    "lucide-react": "^1.77.0",
+    "postcss": "^8.5.33",
+    "tailwind-merge": "^3.7.1",
+    "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.1",

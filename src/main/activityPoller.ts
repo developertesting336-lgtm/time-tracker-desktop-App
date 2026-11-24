@@ -1,333 +1,517 @@
 // src/main/activityPoller.ts
-// Handles background polling to detect the currently active window,
-// with zero-width character sanitization, 2s minimum focus debounce, and system classification.
+// Background polling service and Activity State Machine (main process single source of truth).
+// Handles window detection, junk filtering, generation-based in-flight poll invalidation,
+// and state broadcast to renderer.
 
-import { BrowserWindow, powerMonitor } from 'electron'
+import { app, BrowserWindow } from 'electron'
+import { randomUUID } from 'crypto'
 import {
   sanitizeString,
-  normalizeAppName,
-  isSystemActivity
+  normalizeAppName
 } from '../shared/activityUtils'
-import { formatEpochTime } from '../shared/timeUtils'
-import { stopTimer } from './timerService'
+import {
+  insertActivitySegment,
+  extendActivitySegment,
+  logActivity,
+  setSetting
+} from './db'
+import { getTimerState, onEntryFinalized } from './timerService'
 
-// Data structure representing an active window event
-export interface ActivityData {
-  appName: string
-  title: string
-  timestamp: string
-  startedAt: number
-  durationMs: number
-  category: 'app' | 'system'
+export type ActivityStatus =
+  | 'tracking'
+  | 'desktop'
+  | 'self'
+  | 'locked'
+  | 'idle'
+  | 'sleeping'
+  | 'paused'
+  | 'permission_denied'
+
+export interface ActivityState {
+  status: ActivityStatus
+  appName: string | null
+  windowTitle: string | null
+  updatedAt: number
 }
 
-export type ActivityCallback = (data: ActivityData) => void
+// Current Activity State Machine (single source of truth)
+let currentActivityState: ActivityState = {
+  status: 'paused',
+  appName: null,
+  windowTitle: null,
+  updatedAt: Date.now()
+}
 
-// Polling interval timer (1 second interval)
-const POLL_INTERVAL_MS = 1000
+// Generation counter to invalidate in-flight polls that complete after lock/pause
+let pollGeneration = 0
+
+// Polling interval: 2.5 seconds
+const POLL_INTERVAL_MS = 2500
 let pollTimer: NodeJS.Timeout | null = null
 let isPolling = false
 
-// Heartbeat timestamp written on every poll
-let lastPollAt = 0
-
-// Registered subscriber callback
-let activityCallback: ActivityCallback | null = null
-
-// macOS permission warning flag
-let hasWarnedMacPermission = false
-
-// Candidate window tracking for the 2-second minimum focus rule
-interface ActiveCandidate {
+// Active segment being continuously extended in SQLite
+interface ActiveSegmentState {
+  id: string
+  entryId: string | null
   appName: string
-  title: string
-  firstSeen: number
-  lastSeen: number
-  emitted: boolean
-  category: 'app' | 'system'
+  windowTitle: string
+  startedAt: number
+  endedAt: number
 }
 
-let activeCandidate: ActiveCandidate | null = null
-let lastEmittedAt = 0
-let isLockedOrSuspended = false
+let activeSegment: ActiveSegmentState | null = null
+
+let segmentsChangedDebounceTimer: NodeJS.Timeout | null = null
 
 /**
- * Marks system lock or suspend state.
- * Ends running timer session immediately at lock event time, closes any ongoing activity,
- * stops logging activity while locked, and displays "Locked" in Current Activity.
+ * Notifies all open windows that stored activity segments or time entries have changed.
+ * Debounced to 500ms to coalesce multiple rapid mutations into a single IPC event.
  */
-export function setLockedOrSuspended(locked: boolean, eventTimestamp?: number): void {
-  const timestamp = eventTimestamp ?? Date.now()
-  isLockedOrSuspended = locked
-
-  if (locked) {
-    if (activeCandidate && activeCandidate.emitted) {
-      // Activity duration = min(next activity start, last poll heartbeat, lock/suspend/idle start) - this start
-      const end = Math.min(timestamp, lastPollAt || timestamp)
-      finalizeCandidate(activeCandidate, end)
-      activeCandidate = null
+export function notifySegmentsChangedDebounced(): void {
+  if (segmentsChangedDebounceTimer) {
+    clearTimeout(segmentsChangedDebounceTimer)
+  }
+  segmentsChangedDebounceTimer = setTimeout(() => {
+    segmentsChangedDebounceTimer = null
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('activity:segmentsChanged')
+      }
     }
+  }, 500)
+}
 
-    // Problem D: A timer session must end at the lock event time, not later.
-    try {
-      stopTimer(timestamp, 0)
-    } catch (err) {
-      console.error('[activityPoller] Failed to stop timer on lock:', err)
-    }
+// Automatically trigger segmentsChanged whenever a time entry is finalized/stopped/recovered
+onEntryFinalized(() => {
+  notifySegmentsChangedDebounced()
+})
 
-    // Problem D: Show "Locked" in Current Activity
-    if (activityCallback) {
-      activityCallback({
-        appName: 'System',
-        title: 'Locked',
-        timestamp: formatEpochTime(timestamp),
-        startedAt: timestamp,
-        durationMs: 0,
-        category: 'system'
-      })
+/**
+ * Returns current activity state snapshot.
+ */
+export function getActivityState(): ActivityState {
+  return currentActivityState
+}
+
+/**
+ * Broadcasts current activity state to all open windows.
+ */
+export function broadcastActivityState(): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('activity:stateChanged', currentActivityState)
+      win.webContents.send('activity-changed', currentActivityState)
     }
+  }
+}
+
+/**
+ * Sets new activity state and immediately pushes to renderer.
+ * When status is not 'tracking', appName and windowTitle are strictly null.
+ */
+export function setActivityState(
+  status: ActivityStatus,
+  appName: string | null = null,
+  windowTitle: string | null = null,
+  timestamp: number = Date.now()
+): void {
+  currentActivityState = {
+    status,
+    appName: status === 'tracking' ? appName : null,
+    windowTitle: status === 'tracking' ? windowTitle : null,
+    updatedAt: timestamp
+  }
+  broadcastActivityState()
+}
+
+/**
+ * Filters junk Windows OS process noise.
+ * Ignores:
+ * - explorer.exe with empty title, Program Manager, or desktop handle
+ * - LockApp.exe / LogonUI.exe
+ * - SearchHost / ShellExperienceHost with no title
+ * - Any sample with empty title AND empty app name
+ */
+export function isJunkWindow(
+  rawProcess: string,
+  rawAppName: string,
+  rawTitle: string
+): boolean {
+  const normProcess = rawProcess.toLowerCase()
+  const normApp = rawAppName.trim().toLowerCase()
+  const normTitle = rawTitle.trim()
+
+  // 1. Empty title AND empty app name
+  if (!normApp && !normTitle) {
+    return true
+  }
+
+  // 2. LockApp.exe or LogonUI.exe
+  if (
+    normProcess.includes('lockapp') ||
+    normApp.includes('lockapp') ||
+    normTitle.toLowerCase().includes('lockapp') ||
+    normProcess.includes('logonui') ||
+    normApp.includes('logonui') ||
+    normTitle.toLowerCase() === 'locked'
+  ) {
+    return true
+  }
+
+  // 3. explorer.exe / Windows Explorer with empty title or shell desktop
+  const isExplorer =
+    normProcess.endsWith('explorer.exe') ||
+    normApp === 'explorer' ||
+    normApp === 'explorer.exe' ||
+    normApp === 'windows explorer' ||
+    normApp === 'file explorer'
+
+  if (
+    isExplorer &&
+    (!normTitle ||
+      normTitle === '(No title)' ||
+      normTitle.toLowerCase() === 'program manager' ||
+      normTitle.toLowerCase() === 'desktop' ||
+      normTitle.toLowerCase() === 'file explorer' ||
+      normTitle.toLowerCase() === 'windows explorer')
+  ) {
+    return true
+  }
+
+  // 4. SearchHost or ShellExperienceHost with no title
+  const isSearchOrShell =
+    normProcess.includes('searchhost') ||
+    normProcess.includes('shellexperiencehost') ||
+    normApp.includes('searchhost') ||
+    normApp.includes('shellexperiencehost') ||
+    normApp.includes('startmenuexperiencehost')
+
+  if (isSearchOrShell && !normTitle) {
+    return true
+  }
+
+  return false
+}
+
+/**
+ * Closes and flushes the currently open segment at the specified timestamp.
+ */
+export function finalizeCurrentSegment(timestamp?: number): void {
+  if (activeSegment) {
+    const end = timestamp ?? Date.now()
+    extendActivitySegment(activeSegment.id, end)
+    activeSegment = null
+    notifySegmentsChangedDebounced()
+  }
+}
+
+/**
+ * Event: Screen Locked
+ * Immediately stops poller, increments generation, flushes segment,
+ * and sets status to 'locked' with appName = null. Never keeps the last app.
+ */
+export function onSystemLock(timestamp: number = Date.now()): void {
+  pollGeneration++
+  stopActivityPoller()
+  finalizeCurrentSegment(timestamp)
+  setActivityState('locked', null, null, timestamp)
+  console.log('[activityPoller] System locked: poller stopped, state set to locked.')
+}
+
+/**
+ * Event: Screen Unlocked
+ * Does NOT show the previous app. Sets status to 'desktop' (appName = null)
+ * until a fresh poll returns a real window.
+ */
+export function onSystemUnlock(timestamp: number = Date.now()): void {
+  finalizeCurrentSegment(timestamp)
+  setActivityState('desktop', null, null, timestamp)
+  console.log('[activityPoller] System unlocked: state reset to desktop.')
+}
+
+/**
+ * Event: System Suspend (Sleep)
+ * Stops poller, flushes segment, and sets status to 'sleeping' with appName = null.
+ */
+export function onSystemSuspend(timestamp: number = Date.now()): void {
+  pollGeneration++
+  stopActivityPoller()
+  finalizeCurrentSegment(timestamp)
+  setActivityState('sleeping', null, null, timestamp)
+  console.log('[activityPoller] System suspend: state set to sleeping.')
+}
+
+/**
+ * Event: Idle Inactivity Auto-pause
+ * Stops poller, flushes segment at backdated pause time, and sets status to 'idle' with appName = null.
+ */
+export function onSystemIdle(timestamp: number = Date.now()): void {
+  pollGeneration++
+  stopActivityPoller()
+  finalizeCurrentSegment(timestamp)
+  setActivityState('idle', null, null, timestamp)
+  console.log('[activityPoller] System idle: state set to idle.')
+}
+
+/**
+ * Event: Timer Paused (manual or general)
+ * Stops poller, flushes segment, and sets status accordingly with appName = null.
+ */
+export function onTimerPause(reason?: string, timestamp: number = Date.now()): void {
+  pollGeneration++
+  stopActivityPoller()
+  finalizeCurrentSegment(timestamp)
+  const status: ActivityStatus =
+    reason === 'locked'
+      ? 'locked'
+      : reason === 'sleep'
+        ? 'sleeping'
+        : reason === 'idle'
+          ? 'idle'
+          : 'paused'
+  setActivityState(status, null, null, timestamp)
+}
+
+/**
+ * Event: Timer Resumed or Started
+ * Sets initial state to 'self' if our window is focused, else 'desktop', then starts poller.
+ */
+export function onTimerResume(): void {
+  const isOurAppFocused = BrowserWindow.getAllWindows().some(
+    (bw) => !bw.isDestroyed() && bw.isFocused()
+  )
+  if (isOurAppFocused) {
+    setActivityState('self', null, null, Date.now())
   } else {
-    // Unlocked or resumed: reset heartbeat
-    lastPollAt = Date.now()
+    setActivityState('desktop', null, null, Date.now())
   }
+  startActivityPoller()
 }
 
 /**
- * Emits final duration update for an active window session when focus moves away.
- * Activity duration = min(next activity start, last poll heartbeat, lock/suspend/idle start) - this start.
- * The 2s rule: windows focused for less than 2s are not saved at all.
+ * Checks if a target PID belongs to our main Electron process or its child processes.
  */
-function finalizeCandidate(candidate: ActiveCandidate, endTimestamp?: number): void {
-  const end = endTimestamp ?? candidate.lastSeen
-  const durationMs = Math.max(0, end - candidate.firstSeen)
-  if (durationMs < 2000) {
-    return
+function isOurProcess(targetPid?: number): boolean {
+  if (!targetPid) return false
+  if (targetPid === process.pid) return true
+  try {
+    for (const metric of app.getAppMetrics()) {
+      if (metric.pid === targetPid) {
+        return true
+      }
+    }
+  } catch {
+    // ignore
   }
-  const timestamp = formatEpochTime(candidate.firstSeen)
-  const displayTitle = candidate.title || '(No title)'
-
-  if (activityCallback) {
-    activityCallback({
-      appName: candidate.appName,
-      title: displayTitle,
-      timestamp,
-      startedAt: candidate.firstSeen,
-      durationMs,
-      category: candidate.category
-    })
-  }
+  return false
 }
 
 /**
- * Checks platform compatibility and logs warnings (e.g. Linux Wayland).
+ * Checks if raw app name or window title matches our app as a fallback.
  */
-function checkPlatformCompatibility(): void {
-  if (process.platform === 'linux' && process.env.XDG_SESSION_TYPE === 'wayland') {
-    console.warn(
-      '[activityPoller] Warning: Wayland session detected (XDG_SESSION_TYPE=wayland). Active window tracking may not work without X11 or a desktop-specific extension.'
-    )
+function isOurAppNameOrTitle(rawAppName: string, rawTitle: string): boolean {
+  const normApp = rawAppName.trim().toLowerCase()
+  const normTitle = rawTitle.trim().toLowerCase()
+  let ourAppName = 'time tracker'
+  try {
+    ourAppName = (app.getName() || 'time tracker').trim().toLowerCase()
+  } catch {
+    // ignore
   }
+
+  if (
+    normApp === ourAppName ||
+    normApp === 'time tracker' ||
+    normApp === 'time-tracker' ||
+    (normApp === 'electron' &&
+      (normTitle.includes('time tracker') ||
+        normTitle.includes('time-tracker') ||
+        normTitle === 'electron'))
+  ) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Checks if an active window belongs to our own app (by PID, child PIDs, or app name/title).
+ */
+export function isOurAppFocusedOrWindow(win: any): boolean {
+  const isFocused = BrowserWindow.getAllWindows().some(
+    (bw) => !bw.isDestroyed() && bw.isFocused()
+  )
+  if (isFocused) return true
+
+  if (!win) return false
+  const targetPid = win.owner?.processId
+  if (isOurProcess(targetPid)) return true
+
+  const rawAppName = win.owner?.name ?? ''
+  const rawTitle = win.title ?? ''
+  return isOurAppNameOrTitle(rawAppName, rawTitle)
 }
 
 /**
  * Performs a single check of the active foreground window.
  */
 async function pollActiveWindow(): Promise<void> {
-  if (isPolling || isLockedOrSuspended) return
+  if (isPolling) return
+
+  const timer = getTimerState()
+  if (timer.status !== 'running') {
+    finalizeCurrentSegment()
+    return
+  }
+
   isPolling = true
+  const thisGen = pollGeneration
+  const now = Date.now()
+  setSetting('last_poll_at', String(now))
 
   try {
-    const now = Date.now()
-
-    // Requirement A: Add lastPollAt, written every poll.
-    // If two polls are more than 3x the interval apart (> 3000ms), close previous activity at the earlier poll.
-    // Rows like 10:43:43 (2h 5m) become impossible.
-    if (lastPollAt > 0 && now - lastPollAt > POLL_INTERVAL_MS * 3) {
-      if (activeCandidate && activeCandidate.emitted) {
-        finalizeCandidate(activeCandidate, lastPollAt)
-      }
-      activeCandidate = null
+    // 1. If our own window is focused, skip external window poll and set status 'self'
+    const isOurAppFocused = BrowserWindow.getAllWindows().some(
+      (bw) => !bw.isDestroyed() && bw.isFocused()
+    )
+    if (isOurAppFocused) {
+      finalizeCurrentSegment(now)
+      setActivityState('self', null, null, now)
+      return
     }
-    lastPollAt = now
 
     const { activeWindow } = await import('get-windows')
     const win = await activeWindow()
 
-    if (!win) {
-      // User minimized or desktop with no active handle
-      if (activeCandidate && activeCandidate.emitted) {
-        finalizeCandidate(activeCandidate, now)
-        activeCandidate = null
-      }
+    // Rule: Invalidate in-flight poll result that returns after lock/pause
+    if (thisGen !== pollGeneration) {
+      console.log('[activityPoller] Ignored late poll result arriving after lock/pause.')
       return
     }
 
-    // 1. Sanitize raw strings (strips zero-width characters \u200B-\u200D, \uFEFF)
-    const rawAppName = win.owner?.name ?? 'Unknown App'
+    if (getTimerState().status !== 'running') {
+      return
+    }
+
+    // Double-check if our app gained focus while activeWindow() was in-flight
+    if (BrowserWindow.getAllWindows().some((bw) => !bw.isDestroyed() && bw.isFocused())) {
+      finalizeCurrentSegment(now)
+      setActivityState('self', null, null, now)
+      return
+    }
+
+    // Check if the external window belongs to our app (by PID, child PIDs, or app name/title)
+    if (isOurAppFocusedOrWindow(win)) {
+      finalizeCurrentSegment(now)
+      setActivityState('self', null, null, now)
+      return
+    }
+
+    // If poll returns no window: set status 'desktop' (no activity_segments written)
+    if (!win) {
+      finalizeCurrentSegment(now)
+      setActivityState('desktop', null, null, now)
+      return
+    }
+
+    const rawProcess = (win.owner?.path || win.owner?.name || '').toLowerCase()
+    const rawAppName = win.owner?.name ?? ''
     const rawTitle = win.title ?? ''
 
-    const sanitizedApp = normalizeAppName(rawAppName)
-    const sanitizedTitle = sanitizeString(rawTitle)
-
-    // Requirement D: If LockApp detected, mark screen as locked at now, stop timer, and do not log activity
-    if (
-      sanitizedApp.toLowerCase() === 'lockapp' ||
-      sanitizedApp.toLowerCase() === 'lockapp.exe' ||
-      sanitizedTitle.toLowerCase().includes('lockapp')
-    ) {
-      setLockedOrSuspended(true, now)
+    // If junk window: set status 'desktop' (no activity_segments written)
+    if (isJunkWindow(rawProcess, rawAppName, rawTitle)) {
+      finalizeCurrentSegment(now)
+      setActivityState('desktop', null, null, now)
       return
     }
 
-    // 2. Ignore Time Tracker's own window
-    const isOurAppFocused = BrowserWindow.getAllWindows().some(
-      (bw) => !bw.isDestroyed() && bw.isFocused()
-    )
-    const isOurAppWindow =
-      win.owner?.processId === process.pid ||
-      sanitizedApp === 'Time Tracker' ||
-      sanitizedApp === 'time-tracker' ||
-      (sanitizedApp === 'Electron' && (sanitizedTitle.includes('Time Tracker') || isOurAppFocused))
-
-    if (isOurAppFocused || isOurAppWindow) {
-      if (activeCandidate && activeCandidate.emitted) {
-        finalizeCandidate(activeCandidate, now)
-        activeCandidate = null
-      }
+    // macOS Screen Recording permission check
+    if (process.platform === 'darwin' && !rawTitle) {
+      finalizeCurrentSegment(now)
+      setActivityState('permission_denied', null, null, now)
       return
     }
 
-    // 3. macOS permission warning
-    if (process.platform === 'darwin' && !sanitizedTitle && !hasWarnedMacPermission) {
-      console.warn(
-        '[activityPoller] Warning: Window title is empty. On macOS, window titles require Screen Recording permission. Enable it in: System Settings > Privacy & Security > Screen Recording.'
-      )
-      hasWarnedMacPermission = true
-    }
+    const cleanAppName = normalizeAppName(rawAppName)
+    const cleanTitle = sanitizeString(rawTitle) || '(No title)'
 
-    const category: 'app' | 'system' = isSystemActivity(sanitizedApp, sanitizedTitle)
-      ? 'system'
-      : 'app'
+    // Fresh real window detected: set status 'tracking'
+    setActivityState('tracking', cleanAppName, cleanTitle, now)
 
-    // 4. Evaluate candidate for the 2-second minimum focus duration rule
+    // Write / extend activity_segments ONLY for tracking real apps
     if (
-      activeCandidate &&
-      activeCandidate.appName === sanitizedApp &&
-      activeCandidate.title === sanitizedTitle
+      activeSegment &&
+      activeSegment.appName === cleanAppName &&
+      activeSegment.windowTitle === cleanTitle &&
+      activeSegment.entryId === timer.entryId
     ) {
-      // Window is still focused: update lastSeen
-      activeCandidate.lastSeen = now
-      // Activity duration = min(next activity start, last poll heartbeat, lock start) - this start
-      const durationMs = Math.min(now, lastPollAt) - activeCandidate.firstSeen
-
-      // If active for >= 2000ms (2s) and not yet emitted, emit it now!
-      if (!activeCandidate.emitted && durationMs >= 2000) {
-        activeCandidate.emitted = true
-        lastEmittedAt = now
-        const timestamp = formatEpochTime(activeCandidate.firstSeen)
-        const displayTitle = sanitizedTitle || '(No title)'
-
-        console.log(`[${timestamp}] ${sanitizedApp} | ${displayTitle}`)
-
-        if (activityCallback) {
-          activityCallback({
-            appName: sanitizedApp,
-            title: displayTitle,
-            timestamp,
-            startedAt: activeCandidate.firstSeen,
-            durationMs,
-            category
-          })
-        }
-      } else if (activeCandidate.emitted && now - lastEmittedAt >= 3000) {
-        // While user continues working in the same window, emit periodic duration updates every 3 seconds
-        lastEmittedAt = now
-        const timestamp = formatEpochTime(activeCandidate.firstSeen)
-        const displayTitle = sanitizedTitle || '(No title)'
-
-        if (activityCallback) {
-          activityCallback({
-            appName: sanitizedApp,
-            title: displayTitle,
-            timestamp,
-            startedAt: activeCandidate.firstSeen,
-            durationMs,
-            category
-          })
-        }
-      }
+      activeSegment.endedAt = now
+      extendActivitySegment(activeSegment.id, now)
     } else {
-      // If previous candidate had been emitted, finalize it at now (next activity start) capped by lastPollAt
-      if (activeCandidate && activeCandidate.emitted) {
-        finalizeCandidate(activeCandidate, Math.min(now, lastPollAt))
+      finalizeCurrentSegment(now)
+      const segId = randomUUID()
+      activeSegment = {
+        id: segId,
+        entryId: timer.entryId,
+        appName: cleanAppName,
+        windowTitle: cleanTitle,
+        startedAt: now,
+        endedAt: now
       }
 
-      // Window changed: start a new candidate (must remain active >= 2s before emitting)
-      activeCandidate = {
-        appName: sanitizedApp,
-        title: sanitizedTitle,
-        firstSeen: now,
-        lastSeen: now,
-        emitted: false,
-        category
-      }
-      lastEmittedAt = now
+      insertActivitySegment({
+        id: segId,
+        entry_id: timer.entryId,
+        app_name: cleanAppName,
+        window_title: cleanTitle,
+        started_at: now,
+        ended_at: now
+      })
+
+      // Backward compatibility log
+      logActivity(cleanAppName, cleanTitle, now, 0, timer.entryId)
     }
   } catch (error) {
-    if (
-      process.platform === 'darwin' &&
-      error instanceof Error &&
-      error.message.includes('permission')
-    ) {
-      if (!hasWarnedMacPermission) {
-        console.warn(
-          '[activityPoller] Permission error on macOS: Please grant Screen Recording permission in System Settings > Privacy & Security > Screen Recording.'
-        )
-        hasWarnedMacPermission = true
-      }
-    } else {
-      console.error('[activityPoller] Error polling active window:', error)
-    }
+    console.error('[activityPoller] Error polling active window:', error)
   } finally {
     isPolling = false
   }
 }
 
 /**
- * Starts active window polling.
- * Uses a 1-second interval to accurately check the 2-second focus threshold.
+ * Triggers an immediate active window poll, resetting the polling interval.
+ * Called when our app window gains or loses focus.
  */
-export function startActivityPoller(onChange?: ActivityCallback): void {
-  activityCallback = onChange ?? null
-
-  if (pollTimer) return
-
-  checkPlatformCompatibility()
-
-  // Register OS lock and suspend handlers to stop tracking and mark activity as "Locked"
-  powerMonitor.on('lock-screen', () => setLockedOrSuspended(true))
-  powerMonitor.on('unlock-screen', () => setLockedOrSuspended(false))
-  powerMonitor.on('suspend', () => setLockedOrSuspended(true))
-  powerMonitor.on('resume', () => setLockedOrSuspended(false))
-
-  pollActiveWindow()
-
-  // Poll every 1 second (1000ms)
-  pollTimer = setInterval(pollActiveWindow, 1000)
+export function resumePollingImmediate(): void {
+  const timer = getTimerState()
+  if (timer.status === 'running') {
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = setInterval(pollActiveWindow, POLL_INTERVAL_MS)
+    }
+    pollActiveWindow()
+  }
 }
 
 /**
- * Stops active window polling and cleans up state.
+ * Starts the active window polling loop.
+ */
+export function startActivityPoller(): void {
+  if (pollTimer) return
+  pollActiveWindow()
+  pollTimer = setInterval(pollActiveWindow, POLL_INTERVAL_MS)
+  console.log('[activityPoller] Started active window tracking.')
+}
+
+/**
+ * Stops active window polling and finalizes the active segment.
  */
 export function stopActivityPoller(): void {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
   }
-  if (activeCandidate && activeCandidate.emitted) {
-    finalizeCandidate(activeCandidate)
-  }
-  activityCallback = null
-  activeCandidate = null
+  finalizeCurrentSegment()
   isPolling = false
+  console.log('[activityPoller] Stopped active window tracking.')
 }

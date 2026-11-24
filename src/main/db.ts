@@ -1,5 +1,6 @@
 // src/main/db.ts
-// Manages the local SQLite database for projects, time entries, activity logs, and settings.
+// Manages the local SQLite database for projects, time entries, activity segments, and settings.
+// Uses a versioned schema migration system and strict main-process access.
 
 import { app } from 'electron'
 import path from 'path'
@@ -13,15 +14,37 @@ export interface Project {
   name: string
 }
 
-export interface TimeEntry {
+export type SyncStatus = 'pending' | 'synced' | 'failed'
+
+export interface TimeEntryRecord {
   id: string
   project_id: string | null
   started_at: number
   ended_at: number | null
-  idle_seconds: number
-  last_seen_at: number | null
-  synced: number
-  updated_at: number | null
+  duration_ms: number
+  accumulated_ms: number
+  status: 'running' | 'paused' | 'stopped'
+  pause_reason: 'manual' | 'idle' | 'locked' | 'sleep' | null
+  paused_at: number | null
+  last_heartbeat_at: number | null
+  recovered: number
+  sync_status?: SyncStatus
+  sync_attempts?: number
+  last_error?: string | null
+  synced?: number
+  created_at: number
+  updated_at: number
+  idle_seconds?: number
+  last_seen_at?: number | null
+}
+
+export interface ActivitySegment {
+  id: string
+  entry_id: string | null
+  app_name: string
+  window_title: string
+  started_at: number
+  ended_at: number
 }
 
 export interface ActivityLog {
@@ -33,10 +56,6 @@ export interface ActivityLog {
   duration_ms: number
   category: 'app' | 'system'
   time_entry_id: string | null
-}
-
-export interface UserSettings {
-  idleThresholdSeconds: number
 }
 
 // Global database instance
@@ -61,136 +80,195 @@ export function getDb(): Database.Database {
 
   db = new Database(dbPath)
 
-  // Enable WAL (Write-Ahead Logging) mode for performance and concurrent safety
+  // Enable WAL mode for performance and concurrent safety
   db.pragma('journal_mode = WAL')
+  db.pragma('foreign_keys = ON')
 
-  initSchema()
-  migrateSchema()
+  runVersionedMigrations()
   seedDefaultProjects()
 
   return db
 }
 
 /**
- * Creates the required database tables if they do not exist yet.
+ * Executes versioned migrations using PRAGMA user_version.
  */
-function initSchema(): void {
+function runVersionedMigrations(): void {
   if (!db) return
 
-  // 1. Projects table
-  db.prepare(`
-    CREATE TABLE IF NOT EXISTS projects (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL
-    )
-  `).run()
+  const userVersionRow = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  const currentVersion = userVersionRow ? userVersionRow.user_version : 0
 
-  // 2. Time entries table
-  db.prepare(`
-    CREATE TABLE IF NOT EXISTS time_entries (
-      id TEXT PRIMARY KEY,
-      project_id TEXT,
-      started_at INTEGER NOT NULL,
-      ended_at INTEGER,
-      idle_seconds INTEGER DEFAULT 0,
-      last_seen_at INTEGER,
-      synced INTEGER DEFAULT 0,
-      updated_at INTEGER
-    )
-  `).run()
+  console.log(`[Database] Current schema user_version: ${currentVersion}`)
 
-  // 3. Activity logs table
-  db.prepare(`
-    CREATE TABLE IF NOT EXISTS activity_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      app_name TEXT,
-      title TEXT,
-      started_at INTEGER NOT NULL,
-      ended_at INTEGER,
-      duration_ms INTEGER DEFAULT 0,
-      category TEXT DEFAULT 'app',
-      time_entry_id TEXT
-    )
-  `).run()
+  if (currentVersion < 1) {
+    console.log('[Database] Applying migration v1 (schema upgrade)...')
+    const applyV1 = db.transaction(() => {
+      // 1. Projects table
+      db!.prepare(`
+        CREATE TABLE IF NOT EXISTS projects (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL
+        )
+      `).run()
 
-  // 4. Settings table
-  db.prepare(`
-    CREATE TABLE IF NOT EXISTS settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    )
-  `).run()
-}
+      // 2. Settings table
+      db!.prepare(`
+        CREATE TABLE IF NOT EXISTS settings (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      `).run()
 
-/**
- * Performs non-destructive schema migrations for existing databases.
- */
-function migrateSchema(): void {
-  if (!db) return
+      // 3. Time entries table
+      db!.prepare(`
+        CREATE TABLE IF NOT EXISTS time_entries (
+          id TEXT PRIMARY KEY,
+          project_id TEXT,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          duration_ms INTEGER DEFAULT 0,
+          accumulated_ms INTEGER DEFAULT 0,
+          status TEXT DEFAULT 'stopped',
+          pause_reason TEXT,
+          paused_at INTEGER,
+          last_heartbeat_at INTEGER,
+          recovered INTEGER DEFAULT 0,
+          synced INTEGER DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        )
+      `).run()
 
-  // Check columns of time_entries
-  const timeEntriesCols = (
-    db.prepare('PRAGMA table_info(time_entries)').all() as { name: string }[]
-  ).map((c) => c.name)
-
-  if (!timeEntriesCols.includes('idle_seconds')) {
-    db.prepare('ALTER TABLE time_entries ADD COLUMN idle_seconds INTEGER DEFAULT 0').run()
-  }
-  if (!timeEntriesCols.includes('last_seen_at')) {
-    db.prepare('ALTER TABLE time_entries ADD COLUMN last_seen_at INTEGER').run()
-  }
-  if (!timeEntriesCols.includes('updated_at')) {
-    db.prepare('ALTER TABLE time_entries ADD COLUMN updated_at INTEGER').run()
-  }
-
-  // Check columns of activity_logs
-  const activityCols = (
-    db.prepare('PRAGMA table_info(activity_logs)').all() as { name: string }[]
-  ).map((c) => c.name)
-
-  if (!activityCols.includes('ended_at')) {
-    db.prepare('ALTER TABLE activity_logs ADD COLUMN ended_at INTEGER').run()
-  }
-  if (!activityCols.includes('duration_ms')) {
-    db.prepare('ALTER TABLE activity_logs ADD COLUMN duration_ms INTEGER DEFAULT 0').run()
-  }
-  if (!activityCols.includes('category')) {
-    db.prepare("ALTER TABLE activity_logs ADD COLUMN category TEXT DEFAULT 'app'").run()
-  }
-
-  // One-time migration for existing activity rows:
-  // Strip U+200B-U+200D and U+FEFF, apply app-name mapping, set category,
-  // and delete old activity rows from before this fix (backing up the DB file first).
-  const migrationRow = db
-    .prepare("SELECT value FROM settings WHERE key = 'migration_activity_cleanup_v3'")
-    .get() as { value: string } | undefined
-
-  if (!migrationRow || migrationRow.value !== 'true') {
-    try {
-      const userDataPath = app.getPath('userData')
-      const dbPath = path.join(userDataPath, 'time-tracker.db')
-      const backupPath = path.join(userDataPath, `time-tracker.backup-${Date.now()}.db`)
-
-      if (fs.existsSync(dbPath)) {
-        try {
-          db.prepare('VACUUM INTO ?').run(backupPath)
-          console.log(`[Database Migration] Database backed up to: ${backupPath}`)
-        } catch {
-          fs.copyFileSync(dbPath, backupPath)
-          console.log(`[Database Migration] Direct file backup created at: ${backupPath}`)
-        }
+      // Add missing columns if upgrading an existing time_entries table
+      const cols = (db!.prepare('PRAGMA table_info(time_entries)').all() as { name: string }[]).map(
+        (c) => c.name
+      )
+      if (!cols.includes('duration_ms')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN duration_ms INTEGER DEFAULT 0').run()
+      }
+      if (!cols.includes('accumulated_ms')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN accumulated_ms INTEGER DEFAULT 0').run()
+      }
+      if (!cols.includes('status')) {
+        db!.prepare("ALTER TABLE time_entries ADD COLUMN status TEXT DEFAULT 'stopped'").run()
+      }
+      if (!cols.includes('pause_reason')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN pause_reason TEXT').run()
+      }
+      if (!cols.includes('paused_at')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN paused_at INTEGER').run()
+      }
+      if (!cols.includes('last_heartbeat_at')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN last_heartbeat_at INTEGER').run()
+      }
+      if (!cols.includes('recovered')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN recovered INTEGER DEFAULT 0').run()
+      }
+      if (!cols.includes('created_at')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN created_at INTEGER DEFAULT 0').run()
+      }
+      if (!cols.includes('updated_at')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN updated_at INTEGER DEFAULT 0').run()
       }
 
-      // Delete old activity rows with inaccurate durations
-      db.prepare('DELETE FROM activity_logs').run()
-      console.log('[Database Migration] Deleted legacy activity rows from before duration fix.')
+      // Backfill created_at / updated_at / last_heartbeat_at for older rows
+      db!.prepare(`
+        UPDATE time_entries
+        SET created_at = started_at
+        WHERE created_at = 0 OR created_at IS NULL
+      `).run()
+      db!.prepare(`
+        UPDATE time_entries
+        SET updated_at = COALESCE(ended_at, started_at)
+        WHERE updated_at = 0 OR updated_at IS NULL
+      `).run()
+      db!.prepare(`
+        UPDATE time_entries
+        SET last_heartbeat_at = COALESCE(last_seen_at, started_at)
+        WHERE last_heartbeat_at IS NULL
+      `).run()
 
-      db.prepare(
-        "INSERT INTO settings (key, value) VALUES ('migration_activity_cleanup_v3', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'"
-      ).run()
-    } catch (err) {
-      console.error('[Database Migration] Error during activity rows migration:', err)
-    }
+      // 4. Activity segments table (Requirement D)
+      db!.prepare(`
+        CREATE TABLE IF NOT EXISTS activity_segments (
+          id TEXT PRIMARY KEY,
+          entry_id TEXT REFERENCES time_entries(id) ON DELETE CASCADE,
+          app_name TEXT NOT NULL,
+          window_title TEXT NOT NULL,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER NOT NULL
+        )
+      `).run()
+
+      // 5. Activity logs table (retained for backward compatibility)
+      db!.prepare(`
+        CREATE TABLE IF NOT EXISTS activity_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          app_name TEXT,
+          title TEXT,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          duration_ms INTEGER DEFAULT 0,
+          category TEXT DEFAULT 'app',
+          time_entry_id TEXT
+        )
+      `).run()
+
+      // 6. Indexes (Requirement D)
+      db!.prepare(`CREATE INDEX IF NOT EXISTS idx_time_entries_started_at ON time_entries(started_at)`).run()
+      db!.prepare(`CREATE INDEX IF NOT EXISTS idx_time_entries_synced ON time_entries(synced)`).run()
+      db!.prepare(`CREATE INDEX IF NOT EXISTS idx_time_entries_status ON time_entries(status)`).run()
+      db!.prepare(`CREATE INDEX IF NOT EXISTS idx_activity_segments_entry ON activity_segments(entry_id)`).run()
+      db!.prepare(`CREATE INDEX IF NOT EXISTS idx_activity_segments_started ON activity_segments(started_at)`).run()
+
+      // Set user_version to 1
+      db!.prepare('PRAGMA user_version = 1').run()
+    })
+
+    applyV1()
+    console.log('[Database] Migration v1 applied successfully.')
+  }
+
+  if (currentVersion < 2) {
+    console.log('[Database] Applying migration v2 (sync_status, sync_attempts, last_error)...')
+    const applyV2 = db.transaction(() => {
+      const cols = (db!.prepare('PRAGMA table_info(time_entries)').all() as { name: string }[]).map(
+        (c) => c.name
+      )
+      if (!cols.includes('sync_status')) {
+        db!.prepare("ALTER TABLE time_entries ADD COLUMN sync_status TEXT DEFAULT 'pending'").run()
+      }
+      if (!cols.includes('sync_attempts')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN sync_attempts INTEGER DEFAULT 0').run()
+      }
+      if (!cols.includes('last_error')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN last_error TEXT').run()
+      }
+
+      // Convert existing rows:
+      // synced = 1 -> 'synced'
+      // synced = 0 -> 'pending' (only for closed entries)
+      if (cols.includes('synced')) {
+        db!.prepare("UPDATE time_entries SET sync_status = 'synced' WHERE synced = 1").run()
+        db!.prepare(
+          "UPDATE time_entries SET sync_status = 'pending' WHERE (synced = 0 OR synced IS NULL) AND ended_at IS NOT NULL"
+        ).run()
+      } else {
+        db!.prepare(
+          "UPDATE time_entries SET sync_status = 'pending' WHERE sync_status IS NULL AND ended_at IS NOT NULL"
+        ).run()
+      }
+
+      // Create index on sync_status
+      db!.prepare('CREATE INDEX IF NOT EXISTS idx_time_entries_sync_status ON time_entries(sync_status)').run()
+
+      // Set user_version to 2
+      db!.prepare('PRAGMA user_version = 2').run()
+    })
+
+    applyV2()
+    console.log('[Database] Migration v2 applied successfully.')
   }
 }
 
@@ -240,29 +318,6 @@ export function setSetting(key: string, value: string): void {
     .run(key, value, value)
 }
 
-/**
- * Returns the configured idle threshold in seconds.
- * Defaults to 300 (5 minutes). Clamped between 30 and 3600.
- */
-export function getIdleThreshold(): number {
-  const val = parseInt(getSetting('idle_threshold_seconds', '300'), 10)
-  if (isNaN(val) || val < 30) return 30
-  if (val > 3600) return 3600
-  return val
-}
-
-export function setIdleThreshold(seconds: number): number {
-  const clamped = Math.min(3600, Math.max(30, seconds))
-  setSetting('idle_threshold_seconds', String(clamped))
-  return clamped
-}
-
-export function getUserSettings(): UserSettings {
-  return {
-    idleThresholdSeconds: getIdleThreshold()
-  }
-}
-
 // -------------------------------------------------------------
 // Projects Methods
 // -------------------------------------------------------------
@@ -283,45 +338,176 @@ function getStartOfToday(): number {
 }
 
 /**
- * Starts a new time entry. Enforces single running entry rule inside an atomic transaction.
+ * Saves or updates a full time entry record in SQLite.
+ * Automatically marks sync_status = 'pending' and updates updated_at.
  */
-export function startEntry(projectId?: string | null): TimeEntry {
+export function saveTimeEntry(entry: TimeEntryRecord): void {
   const database = getDb()
+  const syncStatus = entry.sync_status ?? 'pending'
+  const syncAttempts = entry.sync_attempts ?? 0
+  const lastError = entry.last_error ?? null
+  const updatedAt = entry.updated_at ?? Date.now()
 
-  const runAtomicStart = database.transaction(() => {
-    // 1. Atomically stop any currently running timer
-    stopEntry()
-
-    const id = randomUUID()
-    const now = Date.now()
-    const cleanProjectId = projectId && projectId.trim() !== '' ? projectId : null
-
-    database
-      .prepare(
-        `
-        INSERT INTO time_entries (id, project_id, started_at, ended_at, idle_seconds, last_seen_at, synced, updated_at)
-        VALUES (?, ?, ?, NULL, 0, ?, 0, ?)
+  database
+    .prepare(
       `
-      )
-      .run(id, cleanProjectId, now, now, now)
-
-    return {
-      id,
-      project_id: cleanProjectId,
-      started_at: now,
-      ended_at: null,
-      idle_seconds: 0,
-      last_seen_at: now,
-      synced: 0,
-      updated_at: now
-    }
-  })
-
-  return runAtomicStart()
+      INSERT INTO time_entries (
+        id, project_id, started_at, ended_at, duration_ms, accumulated_ms,
+        status, pause_reason, paused_at, last_heartbeat_at, recovered,
+        sync_status, sync_attempts, last_error,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        project_id = excluded.project_id,
+        started_at = excluded.started_at,
+        ended_at = excluded.ended_at,
+        duration_ms = excluded.duration_ms,
+        accumulated_ms = excluded.accumulated_ms,
+        status = excluded.status,
+        pause_reason = excluded.pause_reason,
+        paused_at = excluded.paused_at,
+        last_heartbeat_at = excluded.last_heartbeat_at,
+        recovered = excluded.recovered,
+        sync_status = excluded.sync_status,
+        sync_attempts = excluded.sync_attempts,
+        last_error = excluded.last_error,
+        updated_at = excluded.updated_at
+    `
+    )
+    .run(
+      entry.id,
+      entry.project_id,
+      entry.started_at,
+      entry.ended_at,
+      entry.duration_ms,
+      entry.accumulated_ms,
+      entry.status,
+      entry.pause_reason,
+      entry.paused_at,
+      entry.last_heartbeat_at,
+      entry.recovered,
+      syncStatus,
+      syncAttempts,
+      lastError,
+      entry.created_at,
+      updatedAt
+    )
 }
 
 /**
- * Updates the last_seen_at heartbeat timestamp for a running entry.
+ * Retrieves closed entries that are pending or failed to sync,
+ * along with their child activity segments.
+ * Only closed entries (ended_at IS NOT NULL) are ever returned.
+ */
+export function getPendingClosedEntries(
+  limit: number = 100
+): Array<TimeEntryRecord & { segments: ActivitySegment[] }> {
+  const database = getDb()
+  const entries = database
+    .prepare(
+      `
+      SELECT * FROM time_entries
+      WHERE ended_at IS NOT NULL AND sync_status IN ('pending', 'failed')
+      ORDER BY updated_at ASC
+      LIMIT ?
+    `
+    )
+    .all(limit) as TimeEntryRecord[]
+
+  const getSegments = database.prepare(
+    'SELECT * FROM activity_segments WHERE entry_id = ? ORDER BY started_at ASC'
+  )
+
+  return entries.map((entry) => ({
+    ...entry,
+    segments: getSegments.all(entry.id) as ActivitySegment[]
+  }))
+}
+
+/**
+ * Marks time entries as successfully synced.
+ */
+export function markEntriesSynced(ids: string[]): void {
+  if (ids.length === 0) return
+  const database = getDb()
+  const placeholders = ids.map(() => '?').join(',')
+  database
+    .prepare(
+      `
+      UPDATE time_entries
+      SET sync_status = 'synced', last_error = NULL
+      WHERE id IN (${placeholders})
+    `
+    )
+    .run(...ids)
+}
+
+/**
+ * Marks time entries as failed with an error message and increments attempts.
+ */
+export function markEntriesFailed(failures: Array<{ id: string; error: string }>): void {
+  if (failures.length === 0) return
+  const database = getDb()
+  const stmt = database.prepare(
+    `
+    UPDATE time_entries
+    SET sync_status = 'failed',
+        sync_attempts = sync_attempts + 1,
+        last_error = ?
+    WHERE id = ?
+  `
+  )
+  const runTransaction = database.transaction((items) => {
+    for (const item of items) {
+      stmt.run(item.error, item.id)
+    }
+  })
+  runTransaction(failures)
+}
+
+/**
+ * Returns current sync status counts for the UI.
+ */
+export function getSyncStats(): {
+  pendingCount: number
+  failedCount: number
+  syncedCount: number
+  lastSyncedAt: number | null
+} {
+  const database = getDb()
+  const counts = database
+    .prepare(
+      `
+      SELECT
+        SUM(CASE WHEN sync_status = 'pending' AND ended_at IS NOT NULL THEN 1 ELSE 0 END) as pendingCount,
+        SUM(CASE WHEN sync_status = 'failed' AND ended_at IS NOT NULL THEN 1 ELSE 0 END) as failedCount,
+        SUM(CASE WHEN sync_status = 'synced' AND ended_at IS NOT NULL THEN 1 ELSE 0 END) as syncedCount
+      FROM time_entries
+    `
+    )
+    .get() as { pendingCount: number | null; failedCount: number | null; syncedCount: number | null }
+
+  const lastSyncedRow = database
+    .prepare(
+      `
+      SELECT updated_at FROM time_entries
+      WHERE sync_status = 'synced' AND ended_at IS NOT NULL
+      ORDER BY updated_at DESC
+      LIMIT 1
+    `
+    )
+    .get() as { updated_at: number } | undefined
+
+  return {
+    pendingCount: counts.pendingCount ?? 0,
+    failedCount: counts.failedCount ?? 0,
+    syncedCount: counts.syncedCount ?? 0,
+    lastSyncedAt: lastSyncedRow ? lastSyncedRow.updated_at : null
+  }
+}
+
+/**
+ * Updates the last_heartbeat_at timestamp for a running entry.
  */
 export function updateHeartbeat(entryId: string, timestamp?: number): void {
   const database = getDb()
@@ -330,141 +516,225 @@ export function updateHeartbeat(entryId: string, timestamp?: number): void {
     .prepare(
       `
       UPDATE time_entries
-      SET last_seen_at = ?, updated_at = ?
-      WHERE id = ? AND ended_at IS NULL
+      SET last_heartbeat_at = ?, updated_at = ?
+      WHERE id = ? AND status = 'running'
     `
     )
     .run(now, now, entryId)
-}
-
-/**
- * Stops an active time entry.
- * If endedAt is not provided, defaults to Date.now().
- */
-export function stopEntry(
-  entryId?: string,
-  endedAt?: number,
-  idleSeconds: number = 0
-): TimeEntry | null {
-  const database = getDb()
-  const stopTimestamp = endedAt ?? Date.now()
-  const now = Date.now()
-
-  if (entryId) {
-    database
-      .prepare(
-        `
-        UPDATE time_entries
-        SET ended_at = ?, idle_seconds = COALESCE(idle_seconds, 0) + ?, updated_at = ?
-        WHERE id = ? AND ended_at IS NULL
-      `
-      )
-      .run(stopTimestamp, idleSeconds, now, entryId)
-
-    return database
-      .prepare('SELECT * FROM time_entries WHERE id = ?')
-      .get(entryId) as TimeEntry | null
-  }
-
-  // Find currently running entry
-  const running = getRunningEntry()
-  if (!running) {
-    return null
-  }
-
-  database
-    .prepare(
-      `
-      UPDATE time_entries
-      SET ended_at = ?, idle_seconds = COALESCE(idle_seconds, 0) + ?, updated_at = ?
-      WHERE id = ?
-    `
-    )
-    .run(stopTimestamp, idleSeconds, now, running.id)
-
-  return {
-    ...running,
-    ended_at: stopTimestamp,
-    idle_seconds: (running.idle_seconds ?? 0) + idleSeconds,
-    updated_at: now
-  }
-}
-
-/**
- * Re-opens a stopped entry if the user chooses to "Keep idle time" upon returning from inactivity.
- * Resets idle_seconds to 0 so the idle interval is treated as billable worked time.
- */
-export function reopenEntry(entryId: string): TimeEntry | null {
-  const database = getDb()
-  const now = Date.now()
-
-  database
-    .prepare(
-      `
-      UPDATE time_entries
-      SET ended_at = NULL, idle_seconds = 0, last_seen_at = ?, updated_at = ?
-      WHERE id = ?
-    `
-    )
-    .run(now, now, entryId)
-
-  return getEntryById(entryId)
 }
 
 /**
  * Retrieves a single time entry by ID.
  */
-export function getEntryById(entryId: string): TimeEntry | null {
+export function getEntryById(entryId: string): TimeEntryRecord | null {
   const database = getDb()
   const row = database.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId)
-  return (row as TimeEntry) ?? null
+  return (row as TimeEntryRecord) ?? null
 }
 
 /**
- * Retrieves the currently running time entry (ended_at IS NULL).
+ * Retrieves the currently active or paused time entry if one exists.
  */
-export function getRunningEntry(): TimeEntry | null {
+export function getActiveOrPausedEntry(): TimeEntryRecord | null {
   const database = getDb()
   const row = database
     .prepare(
       `
-      SELECT id, project_id, started_at, ended_at, idle_seconds, last_seen_at, synced, updated_at
-      FROM time_entries
-      WHERE ended_at IS NULL
+      SELECT * FROM time_entries
+      WHERE status IN ('running', 'paused') OR ended_at IS NULL
+      ORDER BY updated_at DESC
       LIMIT 1
     `
     )
     .get()
-
-  return (row as TimeEntry) ?? null
+  return (row as TimeEntryRecord) ?? null
 }
 
 /**
- * Retrieves all time entries started or active today, newest first.
+ * Stops any active entry in a transaction to enforce exactly one active timer.
  */
-export function getTodayEntries(): TimeEntry[] {
+export function stopAllActiveEntries(nowTimestamp?: number): void {
+  const database = getDb()
+  const now = nowTimestamp ?? Date.now()
+  database
+    .prepare(
+      `
+      UPDATE time_entries
+      SET status = 'stopped',
+          ended_at = COALESCE(ended_at, ?),
+          duration_ms = CASE WHEN duration_ms > 0 THEN duration_ms ELSE accumulated_ms + MAX(0, ? - started_at) END,
+          updated_at = ?
+      WHERE status IN ('running', 'paused') OR ended_at IS NULL
+    `
+    )
+    .run(now, now, now)
+}
+
+/**
+ * Retrieves all time entries recorded today, newest first.
+ */
+export function getTodayEntries(): TimeEntryRecord[] {
   const database = getDb()
   const startOfToday = getStartOfToday()
 
   return database
     .prepare(
       `
-      SELECT id, project_id, started_at, ended_at, idle_seconds, last_seen_at, synced, updated_at
-      FROM time_entries
+      SELECT * FROM time_entries
       WHERE started_at >= ? OR (ended_at IS NOT NULL AND ended_at >= ?)
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday, startOfToday) as TimeEntry[]
+    .all(startOfToday, startOfToday) as TimeEntryRecord[]
 }
 
 // -------------------------------------------------------------
-// Activity Log Methods
+// Activity Segments Methods (Requirement D & C)
 // -------------------------------------------------------------
 
 /**
- * Records an activity log event. Sanitizes titles and categorizes shell noise.
+ * Inserts a new contiguous activity segment.
  */
+export function insertActivitySegment(segment: ActivitySegment): void {
+  const database = getDb()
+  database
+    .prepare(
+      `
+      INSERT INTO activity_segments (id, entry_id, app_name, window_title, started_at, ended_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `
+    )
+    .run(
+      segment.id,
+      segment.entry_id,
+      segment.app_name,
+      segment.window_title,
+      segment.started_at,
+      segment.ended_at
+    )
+}
+
+/**
+ * Merges consecutive identical samples into the active segment by extending its ended_at.
+ */
+export function extendActivitySegment(segmentId: string, endedAt: number): void {
+  const database = getDb()
+  database
+    .prepare('UPDATE activity_segments SET ended_at = ? WHERE id = ?')
+    .run(endedAt, segmentId)
+}
+
+/**
+ * Retrieves all activity segments recorded today, newest first.
+ */
+export function getTodaySegments(): ActivitySegment[] {
+  const database = getDb()
+  const startOfToday = getStartOfToday()
+
+  return database
+    .prepare(
+      `
+      SELECT * FROM activity_segments
+      WHERE started_at >= ?
+      ORDER BY started_at DESC
+    `
+    )
+    .all(startOfToday) as ActivitySegment[]
+}
+
+// -------------------------------------------------------------
+// Backward compatibility functions for existing components & tests
+// -------------------------------------------------------------
+
+export function startEntry(projectId?: string | null): TimeEntryRecord {
+  const database = getDb()
+  const now = Date.now()
+  const id = randomUUID()
+  const cleanProjectId = projectId && projectId.trim() !== '' ? projectId : null
+
+  const runAtomic = database.transaction(() => {
+    stopAllActiveEntries(now)
+    const record: TimeEntryRecord = {
+      id,
+      project_id: cleanProjectId,
+      started_at: now,
+      ended_at: null,
+      duration_ms: 0,
+      accumulated_ms: 0,
+      status: 'running',
+      pause_reason: null,
+      paused_at: null,
+      last_heartbeat_at: now,
+      recovered: 0,
+      sync_status: 'pending',
+      sync_attempts: 0,
+      last_error: null,
+      created_at: now,
+      updated_at: now
+    }
+    saveTimeEntry(record)
+    return record
+  })
+
+  return runAtomic()
+}
+
+export function stopEntry(
+  entryId?: string,
+  endedAt?: number,
+  idleSeconds: number = 0
+): TimeEntryRecord | null {
+  const now = endedAt ?? Date.now()
+
+  const targetId = entryId ?? getActiveOrPausedEntry()?.id
+  if (!targetId) return null
+
+  const existing = getEntryById(targetId)
+  if (!existing) return null
+
+  const activeElapsed =
+    existing.status === 'running'
+      ? Math.max(0, now - existing.started_at)
+      : 0
+  const totalDuration = Math.max(0, existing.accumulated_ms + activeElapsed - idleSeconds * 1000)
+
+  const updated: TimeEntryRecord = {
+    ...existing,
+    ended_at: now,
+    duration_ms: totalDuration,
+    status: 'stopped',
+    sync_status: 'pending',
+    updated_at: Date.now()
+  }
+
+  saveTimeEntry(updated)
+  return updated
+}
+
+export function reopenEntry(entryId: string): TimeEntryRecord | null {
+  const existing = getEntryById(entryId)
+  if (!existing) return null
+
+  const now = Date.now()
+  const updated: TimeEntryRecord = {
+    ...existing,
+    ended_at: null,
+    status: 'running',
+    started_at: now,
+    pause_reason: null,
+    paused_at: null,
+    last_heartbeat_at: now,
+    sync_status: 'pending',
+    updated_at: now
+  }
+  saveTimeEntry(updated)
+  return updated
+}
+
+export function getRunningEntry(): TimeEntryRecord | null {
+  return getActiveOrPausedEntry()
+}
+
 export function logActivity(
   rawAppName: string,
   rawTitle: string,
@@ -473,44 +743,13 @@ export function logActivity(
   timeEntryId: string | null = null
 ): void {
   const database = getDb()
-
   const cleanAppName = normalizeAppName(rawAppName)
   const cleanTitle = sanitizeString(rawTitle)
   const category: 'app' | 'system' = isSystemActivity(cleanAppName, cleanTitle)
     ? 'system'
     : 'app'
 
-  // Problem 4: When the screen is locked or PC suspended, don't log activity at all.
   if (cleanTitle.toLowerCase() === 'locked' || cleanAppName.toLowerCase() === 'lockapp') {
-    return
-  }
-
-  // Problem 1: The 2s rule means windows focused for less than 2s are not saved at all.
-  if (durationMs > 0 && durationMs < 2000) {
-    return
-  }
-
-  // Check if an entry with this startedAt and appName already exists; if so, update duration
-  const existing = database
-    .prepare('SELECT id, duration_ms FROM activity_logs WHERE started_at = ? AND app_name = ?')
-    .get(startedAt, cleanAppName) as { id: number; duration_ms: number } | undefined
-
-  if (existing) {
-    database
-      .prepare(
-        `
-        UPDATE activity_logs
-        SET duration_ms = ?, ended_at = ?, title = ?, category = ?
-        WHERE id = ?
-      `
-      )
-      .run(
-        Math.max(existing.duration_ms, durationMs),
-        startedAt + durationMs,
-        cleanTitle,
-        category,
-        existing.id
-      )
     return
   }
 
@@ -532,13 +771,9 @@ export function logActivity(
     )
 }
 
-/**
- * Retrieves all activity log events recorded today, newest first.
- */
 export function getTodayActivity(): ActivityLog[] {
   const database = getDb()
   const startOfToday = getStartOfToday()
-
   return database
     .prepare(
       `
@@ -549,4 +784,24 @@ export function getTodayActivity(): ActivityLog[] {
     `
     )
     .all(startOfToday) as ActivityLog[]
+}
+
+export function closeOpenActivitiesOnStartup(): void {
+  const database = getDb()
+  const lastPollAtStr = getSetting('last_poll_at', '')
+  const lastPollAt = lastPollAtStr ? parseInt(lastPollAtStr, 10) : 0
+
+  const openRows = database
+    .prepare('SELECT id, started_at FROM activity_logs WHERE ended_at IS NULL')
+    .all() as { id: number; started_at: number }[]
+
+  if (openRows.length > 0) {
+    for (const row of openRows) {
+      const closedAt = lastPollAt > row.started_at ? lastPollAt : row.started_at
+      const durationMs = Math.max(0, closedAt - row.started_at)
+      database
+        .prepare('UPDATE activity_logs SET ended_at = ?, duration_ms = ? WHERE id = ?')
+        .run(closedAt, durationMs, row.id)
+    }
+  }
 }

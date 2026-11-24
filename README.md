@@ -32,3 +32,10 @@ $ npm run build:mac
 # For Linux
 $ npm run build:linux
 ```
+
+# installation for windows
+
+npm install --ignore-scripts
+node node_modules/electron/install.js
+node scripts/prepare-native.js
+npm run dev

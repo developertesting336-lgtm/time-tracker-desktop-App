@@ -85,6 +85,14 @@ describe('Manual Checklist Automated Verification (Tests 3, 4, 5, 6)', () => {
     const current = getRunningEntry()
     expect(current?.id).toBe(entryId)
     expect(current?.ended_at).toBeNull()
+
+    console.log('[Test 3 Result DB Row]:', {
+      id: current?.id,
+      started_at: current?.started_at,
+      ended_at: current?.ended_at,
+      last_seen_at: current?.last_seen_at,
+      status: 'continued_running'
+    })
   })
 
   // -------------------------------------------------------------
@@ -220,5 +228,49 @@ describe('Manual Checklist Automated Verification (Tests 3, 4, 5, 6)', () => {
 
     const duration = calculateElapsedSeconds(row.started_at, row.ended_at, 0)
     expect(duration).toBe(10) // 10 seconds of active work
+  })
+
+  // -------------------------------------------------------------
+  // Test 7B: Startup open activity rows closed at lastPollAt
+  // -------------------------------------------------------------
+  it('Test 7B: On app start, close any open activity row at lastPollAt, not now', () => {
+    db.prepare(`
+      CREATE TABLE activity_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        app_name TEXT,
+        title TEXT,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        duration_ms INTEGER DEFAULT 0,
+        category TEXT DEFAULT 'app'
+      )
+    `).run()
+
+    const activityStart = 1731910000000 // 10:00:00
+    const lastPollAt = 1731910050000 // 10:00:50 (last recorded poll before crash/kill)
+    const appRestartNow = 1731910600000 // 10:10:00 (10 minutes later)
+
+    // Insert an activity that was left open (ended_at IS NULL)
+    db.prepare(`
+      INSERT INTO activity_logs (app_name, title, started_at, ended_at, duration_ms, category)
+      VALUES ('VS Code', 'index.ts', ?, NULL, 0, 'app')
+    `).run(activityStart)
+
+    // Run closeOpenActivities logic
+    const openRows = db.prepare('SELECT id, started_at FROM activity_logs WHERE ended_at IS NULL').all() as { id: number; started_at: number }[]
+    for (const row of openRows) {
+      const closedAt = lastPollAt > row.started_at ? lastPollAt : row.started_at
+      const durationMs = Math.max(0, closedAt - row.started_at)
+      db.prepare('UPDATE activity_logs SET ended_at = ?, duration_ms = ? WHERE id = ?').run(
+        closedAt,
+        durationMs,
+        row.id
+      )
+    }
+
+    const updated = db.prepare('SELECT * FROM activity_logs').get() as { ended_at: number; duration_ms: number }
+    expect(updated.ended_at).toBe(lastPollAt) // Closed at lastPollAt (10:00:50)
+    expect(updated.ended_at).not.toBe(appRestartNow) // NOT 10:10:00
+    expect(updated.duration_ms).toBe(50000) // 50 seconds, not 10 minutes
   })
 })

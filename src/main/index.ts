@@ -1,63 +1,60 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
-import { join } from 'path'
+import { app, shell, ipcMain, session } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import icon from '../../resources/icon.png?asset'
-import { startActivityPoller, stopActivityPoller } from './activityPoller'
+import {
+  startActivityPoller,
+  stopActivityPoller,
+  getActivityState,
+  resumePollingImmediate
+} from './activityPoller'
 import {
   initTimerService,
   startTimer,
-  stopTimer,
+  pauseTimer,
   resumeTimer,
-  getCurrentTimerState,
+  stopTimer,
+  getTimerState,
   getRecoveryNotice,
-  handleActivityChange
+  flushTimerService
 } from './timerService'
-import { startIdleService, stopIdleService } from './idleService'
+import { startPresenceService, stopPresenceService } from './services/presence'
 import {
   getProjects,
   getTodayEntries,
   getTodayActivity,
-  getUserSettings,
-  setIdleThreshold
+  getTodaySegments
 } from './db'
+import {
+  createMainWindow,
+  showMainWindow,
+  setIsAppQuitting
+} from './windowManager'
+import { initTray, destroyTray } from './tray'
+import { initAutoStart, shouldStartHidden } from './autoStart'
+import {
+  getAuthStatus,
+  registerDevice,
+  loginWithToken,
+  logoutDevice,
+  setServerUrl
+} from './auth'
+import {
+  initSyncWorker,
+  stopSyncWorker,
+  getSyncState,
+  runSync
+} from './syncWorker'
 
-// Reference to the main browser window
-let mainWindow: BrowserWindow | null = null
+// Requirement 1: Single instance lock. Second instance focuses existing window.
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
-function createWindow(): void {
-  mainWindow = new BrowserWindow({
-    title: 'Time Tracker',
-    width: 960,
-    height: 720,
-    show: false,
-    autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
-      contextIsolation: true,
-      nodeIntegration: false
-    }
+if (!gotSingleInstanceLock) {
+  console.log('[App] Another instance is already running. Quitting this instance.')
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    console.log('[App] second-instance event: showing existing window.')
+    showMainWindow()
   })
-
-  mainWindow.on('ready-to-show', () => {
-    mainWindow?.show()
-  })
-
-  mainWindow.on('closed', () => {
-    mainWindow = null
-  })
-
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-  }
 }
 
 app.whenReady().then(async () => {
@@ -65,9 +62,25 @@ app.whenReady().then(async () => {
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+    window.on('focus', () => resumePollingImmediate())
+    window.on('blur', () => resumePollingImmediate())
   })
 
-  // Initialize SQLite database and evaluate quit/reboot recovery
+  // Content Security Policy header enforcement
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const csp = is.dev
+      ? "default-src 'self' 'unsafe-inline' http: ws:; script-src 'self' 'unsafe-inline' 'unsafe-eval' http:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: http: https:;"
+      : "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';"
+
+    callback({
+      responseHeaders: {
+        ...details.responseHeaders,
+        'Content-Security-Policy': [csp]
+      }
+    })
+  })
+
+  // Initialize SQLite database and evaluate quit/crash recovery
   initTimerService()
 
   // -----------------------------------------------------------
@@ -84,41 +97,35 @@ app.whenReady().then(async () => {
     if (projectId !== undefined && projectId !== null && typeof projectId !== 'string') {
       throw new Error('Invalid projectId: expected string or null/undefined')
     }
-    return startTimer((projectId as string | null) ?? null)
+    const result = startTimer((projectId as string | null) ?? null)
+    startActivityPoller()
+    return result
+  })
+
+  ipcMain.handle('timer:pause', async (_event, reason?: unknown) => {
+    const validReason =
+      typeof reason === 'string' && ['manual', 'idle', 'locked', 'sleep'].includes(reason)
+        ? (reason as 'manual' | 'idle' | 'locked' | 'sleep')
+        : 'manual'
+    stopActivityPoller()
+    return pauseTimer(validReason)
+  })
+
+  ipcMain.handle('timer:resume', async () => {
+    return resumeTimer()
   })
 
   ipcMain.handle('timer:stop', async () => {
+    stopActivityPoller()
     return stopTimer()
   })
 
   ipcMain.handle('timer:getState', async () => {
-    return getCurrentTimerState()
+    return getTimerState()
   })
-
-  ipcMain.handle(
-    'timer:resume',
-    async (_event, args: { lastEntryId: string; keepIdle: boolean; idleSeconds?: number }) => {
-      if (!args || typeof args.lastEntryId !== 'string') {
-        throw new Error('Invalid resume arguments')
-      }
-      return resumeTimer(args.lastEntryId, Boolean(args.keepIdle), args.idleSeconds ?? 0)
-    }
-  )
 
   ipcMain.handle('timer:getRecoveryNotice', async () => {
     return getRecoveryNotice()
-  })
-
-  // Settings
-  ipcMain.handle('settings:get', async () => {
-    return getUserSettings()
-  })
-
-  ipcMain.handle('settings:setIdleThreshold', async (_event, seconds: unknown) => {
-    if (typeof seconds !== 'number' || isNaN(seconds)) {
-      throw new Error('Invalid idle threshold: expected a valid number')
-    }
-    return setIdleThreshold(seconds)
   })
 
   // Entries & Activities
@@ -130,36 +137,90 @@ app.whenReady().then(async () => {
     return getTodayActivity()
   })
 
-  createWindow()
+  ipcMain.handle('activity:getTodaySegments', async () => {
+    return getTodaySegments()
+  })
 
-  // Start polling active window: saves to SQLite + pushes changes to renderer
-  startActivityPoller((data) => {
-    handleActivityChange(data)
+  ipcMain.handle('activity:getState', async () => {
+    return getActivityState()
+  })
 
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('activity-changed', data)
+  ipcMain.handle('system:openSettings', async () => {
+    if (process.platform === 'darwin') {
+      shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
     }
   })
 
-  // Start idle detection service
-  startIdleService((idleData) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('idle-paused', idleData)
+  // -----------------------------------------------------------
+  // Device Auth & Sync IPC Handlers
+  // -----------------------------------------------------------
+  ipcMain.handle('auth:getStatus', async () => {
+    return getAuthStatus()
+  })
+
+  ipcMain.handle('auth:registerDevice', async (_event, serverUrl?: unknown, deviceName?: unknown) => {
+    const sUrl = typeof serverUrl === 'string' ? serverUrl : undefined
+    const dName = typeof deviceName === 'string' ? deviceName : undefined
+    return registerDevice(sUrl, dName)
+  })
+
+  ipcMain.handle('auth:loginWithToken', async (_event, token: unknown, serverUrl?: unknown) => {
+    if (typeof token !== 'string' || !token.trim()) {
+      return { success: false, error: 'Token string is required' }
+    }
+    const sUrl = typeof serverUrl === 'string' ? serverUrl : undefined
+    return loginWithToken(token.trim(), sUrl)
+  })
+
+  ipcMain.handle('auth:logout', async () => {
+    return logoutDevice()
+  })
+
+  ipcMain.handle('auth:setServerUrl', async (_event, url: unknown) => {
+    if (typeof url === 'string') {
+      setServerUrl(url)
     }
   })
+
+  ipcMain.handle('sync:getState', async () => {
+    return getSyncState()
+  })
+
+  ipcMain.handle('sync:trigger', async () => {
+    await runSync()
+  })
+
+  // Initialize boot auto-start and system tray
+  initAutoStart()
+  initTray()
+
+  // Initialize background sync worker
+  initSyncWorker()
+
+  // Check if launched with --hidden or wasOpenedAtLogin
+  const startHidden = shouldStartHidden()
+  createMainWindow(!startHidden)
+
+  // Start background services (independent of window visibility)
+  startActivityPoller()
+  startPresenceService()
 
   app.on('activate', function () {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    showMainWindow()
   })
+})
+
+app.on('before-quit', () => {
+  console.log('[App] before-quit event: flushing state to SQLite.')
+  setIsAppQuitting(true)
+  stopSyncWorker()
+  flushTimerService()
+  stopActivityPoller()
+  stopPresenceService()
+  destroyTray()
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
-})
-
-app.on('will-quit', () => {
-  stopActivityPoller()
-  stopIdleService()
+  // Requirement 2: 'window-all-closed' must NOT quit the app on any platform.
+  // Timer, presence service, activity poller, and DB keep running in the background.
 })

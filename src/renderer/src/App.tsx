@@ -1,100 +1,218 @@
 // src/renderer/src/App.tsx
-// Main application component with unified timestamp duration, idle resume/discard, settings, and recovery banners.
+// Main application component with unified main-process timer state,
+// activity state machine rendering, top navigation shell, and page routing.
 
-import { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import {
   Project,
   TimeEntry,
-  ActivityData,
   ActivityLog,
-  IdlePausedData
+  TimerState,
+  ActivityState,
+  SyncStateSnapshot,
+  AuthStatus
 } from '../../preload'
-import { TimerDisplay } from './components/TimerDisplay'
-import { ProjectSelector } from './components/ProjectSelector'
-import { CurrentActivityCard } from './components/CurrentActivityCard'
-import { Timeline } from './components/Timeline'
 import { TimelineActivityItem } from '../../shared/activityUtils'
-import { calculateElapsedSeconds, formatEpochTime } from '../../shared/timeUtils'
+import { formatEpochTime } from '../../shared/timeUtils'
+
+import { AppShell } from './components/layout/AppShell'
+import { NavTab } from './components/layout/TopBar'
+import { DashboardPage } from './pages/DashboardPage'
+import { TimelinePage } from './pages/TimelinePage'
+import { AccountPage } from './pages/AccountPage'
 
 function App(): React.JSX.Element {
-  // 1. Projects & Settings State
+  // 1. Navigation state
+  const [currentTab, setCurrentTab] = useState<NavTab>('dashboard')
+
+  // 2. Projects State
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
-  const [idleThreshold, setIdleThresholdState] = useState<number>(300)
-  const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false)
-  const [thresholdInputMinutes, setThresholdInputMinutes] = useState<number>(5)
 
-  // 2. Persistent Timer State (derived strictly from started_at timestamp)
-  const [isRunning, setIsRunning] = useState<boolean>(false)
-  const [isPaused, setIsPaused] = useState<boolean>(false)
-  const [startedAt, setStartedAt] = useState<number | null>(null)
-  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0)
+  // 3. Timer State driven by Main Process
+  const [timerState, setTimerState] = useState<TimerState>({
+    entryId: null,
+    projectId: null,
+    startedAt: null,
+    accumulatedMs: 0,
+    status: 'stopped',
+    pauseReason: null,
+    pausedAt: null,
+    lastHeartbeatAt: null,
+    elapsedSeconds: 0
+  })
+  const [displayElapsedSeconds, setDisplayElapsedSeconds] = useState<number>(0)
+  const timerStateRef = useRef<TimerState>(timerState)
+  timerStateRef.current = timerState
 
-  // 3. Notices & Modals
+  // 4. Activity State Machine (single source of truth from Main)
+  const [activityState, setActivityState] = useState<ActivityState>({
+    status: 'paused',
+    appName: null,
+    windowTitle: null,
+    updatedAt: Date.now()
+  })
+
+  // 5. Recovery Notice
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null)
-  const [idlePauseData, setIdlePauseData] = useState<IdlePausedData | null>(null)
 
-  // 4. Activity & Entries State
-  const [currentActivity, setCurrentActivity] = useState<ActivityData | null>(null)
-  const [timelineActivities, setTimelineActivities] = useState<TimelineActivityItem[]>([])
+  // 6. Timeline Activities & Saved Entries State
+  const [savedActivities, setSavedActivities] = useState<TimelineActivityItem[]>([])
   const [todayEntries, setTodayEntries] = useState<TimeEntry[]>([])
 
-  // Helper to refresh today's saved sessions from the database
-  const refreshTodayEntries = async (): Promise<void> => {
+  // 7. Sync & Auth States
+  const [syncState, setSyncState] = useState<SyncStateSnapshot | undefined>(undefined)
+  const [authStatus, setAuthStatus] = useState<AuthStatus | undefined>(undefined)
+
+  // Clean up any stale theme or task keys from localStorage on mount
+  useEffect(() => {
     try {
-      const entries = await window.api.getTodayEntries()
-      setTodayEntries(entries)
-    } catch (err) {
-      console.error('Failed to load today entries:', err)
+      localStorage.removeItem('theme')
+      localStorage.removeItem('time-tracker-current-task')
+      localStorage.removeItem('setting-autostart')
+      localStorage.removeItem('setting-close-to-tray')
+    } catch {
+      // ignore
     }
+  }, [])
+
+  // Guard against state updates after unmount
+  const isMountedRef = useRef<boolean>(true)
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
+  // Calculate elapsed seconds strictly from timer state
+  const computeElapsedFromState = (state: TimerState): number => {
+    if (state.status === 'running' && state.startedAt) {
+      const totalMs = state.accumulatedMs + Math.max(0, Date.now() - state.startedAt)
+      return Math.round(totalMs / 1000)
+    }
+    return Math.round(state.accumulatedMs / 1000)
   }
+
+  // Unified helper to refresh today's saved sessions and activity segments from SQLite
+  const refreshTimelineData = useCallback(async (): Promise<void> => {
+    try {
+      const [entries, rawLogs] = await Promise.all([
+        window.api.entries.getToday(),
+        window.api.activity.getToday()
+      ])
+      if (!isMountedRef.current) return
+
+      setTodayEntries(entries)
+      const mapped: TimelineActivityItem[] = rawLogs.map((log: ActivityLog) => ({
+        id: log.id,
+        appName: log.app_name,
+        title: log.title,
+        timestamp: formatEpochTime(log.started_at),
+        startedAt: log.started_at,
+        durationMs: log.duration_ms,
+        category: log.category
+      }))
+      setSavedActivities(mapped)
+    } catch (err) {
+      console.error('[App] Failed to refresh timeline data:', err)
+    }
+  }, [])
+
+  // Helper to refresh auth status
+  const refreshAuthStatus = useCallback(async (): Promise<void> => {
+    try {
+      if (window.api?.auth?.getStatus) {
+        const status = await window.api.auth.getStatus()
+        if (isMountedRef.current) {
+          setAuthStatus(status)
+        }
+      }
+    } catch (err) {
+      console.error('[App] Failed to load auth status:', err)
+    }
+  }, [])
+
+  // Helper to trigger manual sync
+  const handleTriggerSync = useCallback(async (): Promise<void> => {
+    try {
+      if (window.api?.sync?.trigger) {
+        await window.api.sync.trigger()
+      }
+    } catch (err) {
+      console.error('[App] Manual sync trigger failed:', err)
+    }
+  }, [])
+
+  // Synthesize running segment from live activityState so newest item appears at end of timeline
+  const timelineActivities = useMemo(() => {
+    if (
+      timerState.status === 'running' &&
+      activityState.status === 'tracking' &&
+      activityState.appName
+    ) {
+      const alreadySaved = savedActivities.some((item) => item.startedAt === activityState.updatedAt)
+      if (!alreadySaved) {
+        const liveItem: TimelineActivityItem = {
+          appName: activityState.appName,
+          title: activityState.windowTitle || '(No title)',
+          timestamp: formatEpochTime(activityState.updatedAt),
+          startedAt: activityState.updatedAt,
+          endedAt: null,
+          durationMs: Math.max(0, Date.now() - activityState.updatedAt),
+          category: 'app'
+        }
+        return [liveItem, ...savedActivities]
+      }
+    }
+    return savedActivities
+  }, [
+    savedActivities,
+    timerState.status,
+    activityState.status,
+    activityState.appName,
+    activityState.windowTitle,
+    activityState.updatedAt,
+    displayElapsedSeconds
+  ])
 
   // Initial load on mount
   useEffect(() => {
     async function loadInitialData(): Promise<void> {
       try {
-        // Load projects from SQLite
-        const dbProjects = await window.api.getProjects()
-        setProjects(dbProjects)
+        const dbProjects = await window.api.projects.getAll()
+        if (isMountedRef.current) {
+          setProjects(dbProjects)
+        }
 
-        // Load settings from SQLite
-        const settings = await window.api.getSettings()
-        setIdleThresholdState(settings.idleThresholdSeconds)
-        setThresholdInputMinutes(Math.round(settings.idleThresholdSeconds / 60))
-
-        // Check for any recovery notice (e.g. app was closed / computer shut down)
-        const notice = await window.api.getRecoveryNotice()
-        if (notice) {
+        const notice = await window.api.timer.getRecoveryNotice()
+        if (notice && isMountedRef.current) {
           setRecoveryNotice(notice)
         }
 
-        // Load today's completed entries
-        const entries = await window.api.getTodayEntries()
-        setTodayEntries(entries)
+        await refreshTimelineData()
+        await refreshAuthStatus()
 
-        // Load today's activity logs from SQLite
-        const savedActivities = await window.api.getTodayActivity()
-        const mappedActivities: TimelineActivityItem[] = savedActivities.map(
-          (log: ActivityLog) => ({
-            id: log.id,
-            appName: log.app_name,
-            title: log.title,
-            timestamp: formatEpochTime(log.started_at),
-            startedAt: log.started_at,
-            durationMs: log.duration_ms,
-            category: log.category
-          })
-        )
-        setTimelineActivities(mappedActivities)
+        // Load active sync state from main process
+        if (window.api?.sync?.getState) {
+          const sync = await window.api.sync.getState()
+          if (isMountedRef.current) {
+            setSyncState(sync)
+          }
+        }
 
-        // Check if a timer was already running (resumed by timerService)
-        const runningEntry = await window.api.getTimerState()
-        if (runningEntry) {
-          setStartedAt(runningEntry.started_at)
-          setSelectedProjectId(runningEntry.project_id)
-          setIsRunning(true)
-          setIsPaused(false)
-          setElapsedSeconds(calculateElapsedSeconds(runningEntry.started_at, null, 0))
+        // Load active timer state from main process
+        const state = await window.api.timer.getState()
+        if (isMountedRef.current) {
+          setTimerState(state)
+          setSelectedProjectId(state.projectId)
+          setDisplayElapsedSeconds(computeElapsedFromState(state))
+        }
+
+        // Load active activity state from main process
+        const actState = await window.api.activity.getState()
+        if (isMountedRef.current) {
+          setActivityState(actState)
         }
       } catch (error) {
         console.error('Error loading initial data from SQLite:', error)
@@ -102,325 +220,213 @@ function App(): React.JSX.Element {
     }
 
     loadInitialData()
-  }, [])
+  }, [refreshTimelineData, refreshAuthStatus])
 
-  // Timer Tick Effect:
-  // Rule: Compute elapsed time in ONE shared function from timestamps only: elapsed = endedAt - startedAt - idleMs
+  // Listen to background segmentsChanged event pushed from main process
   useEffect(() => {
-    if (!isRunning || !startedAt) {
-      if (isPaused) {
-        setElapsedSeconds(0)
+    if (!window.api?.activity?.onSegmentsChanged) return
+
+    const unsubscribe = window.api.activity.onSegmentsChanged(() => {
+      if (isMountedRef.current) {
+        refreshTimelineData()
       }
+    })
+
+    return () => unsubscribe()
+  }, [refreshTimelineData])
+
+  // Refresh state when window is shown again from background tray
+  useEffect(() => {
+    const handleWindowShown = async () => {
+      if (document.visibilityState === 'visible') {
+        try {
+          if (window.api?.timer?.getState) {
+            const state = await window.api.timer.getState()
+            if (isMountedRef.current) {
+              setTimerState(state)
+              if (state.projectId !== undefined) {
+                setSelectedProjectId(state.projectId)
+              }
+              setDisplayElapsedSeconds(computeElapsedFromState(state))
+            }
+          }
+          if (window.api?.activity?.getState) {
+            const actState = await window.api.activity.getState()
+            if (isMountedRef.current) {
+              setActivityState(actState)
+            }
+          }
+          refreshTimelineData()
+        } catch (err) {
+          console.error('[App] Error refreshing state on window shown:', err)
+        }
+      }
+    }
+
+    window.addEventListener('focus', handleWindowShown)
+    document.addEventListener('visibilitychange', handleWindowShown)
+    return () => {
+      window.removeEventListener('focus', handleWindowShown)
+      document.removeEventListener('visibilitychange', handleWindowShown)
+    }
+  }, [refreshTimelineData])
+
+  // Timer Tick Effect: Display-only ticker computed from main process timestamps
+  useEffect(() => {
+    setDisplayElapsedSeconds(computeElapsedFromState(timerState))
+
+    if (timerState.status !== 'running') {
       return
     }
 
-    // Immediately calculate initial elapsed seconds
-    setElapsedSeconds(calculateElapsedSeconds(startedAt, null, 0))
-
     const intervalId = setInterval(() => {
-      setElapsedSeconds(calculateElapsedSeconds(startedAt, null, 0))
+      setDisplayElapsedSeconds(computeElapsedFromState(timerStateRef.current))
     }, 1000)
 
-    return () => {
-      clearInterval(intervalId)
-    }
-  }, [isRunning, startedAt, isPaused])
+    return () => clearInterval(intervalId)
+  }, [timerState.status, timerState.startedAt, timerState.accumulatedMs])
 
-  // Subscribe to live active window changes from main
+  // Subscribe to timer state updates from main process
   useEffect(() => {
-    if (!window.api?.onActivityChanged) return
+    if (!window.api?.timer?.onTimerUpdate) return
 
-    const unsubscribe = window.api.onActivityChanged((activity: ActivityData) => {
-      setCurrentActivity(activity)
-
-      // Problem 4: When locked or suspended, do not add activity to timeline
-      if (activity.title === 'Locked' || activity.appName === 'LockApp') {
-        return
+    const unsubscribe = window.api.timer.onTimerUpdate((newState: TimerState) => {
+      if (!isMountedRef.current) return
+      setTimerState(newState)
+      setDisplayElapsedSeconds(computeElapsedFromState(newState))
+      if (newState.projectId !== undefined) {
+        setSelectedProjectId(newState.projectId)
       }
-
-      // Add or update timeline activities (live updates duration for currently focused app)
-      setTimelineActivities((prev) => {
-        const existingIndex = prev.findIndex((item) => item.startedAt === activity.startedAt)
-        if (existingIndex !== -1) {
-          const updated = [...prev]
-          updated[existingIndex] = {
-            ...updated[existingIndex],
-            durationMs: activity.durationMs,
-            title: activity.title || updated[existingIndex].title
-          }
-          return updated
-        }
-
-        return [
-          {
-            appName: activity.appName,
-            title: activity.title,
-            timestamp: activity.timestamp,
-            startedAt: activity.startedAt,
-            durationMs: activity.durationMs,
-            category: activity.category
-          },
-          ...prev
-        ]
-      })
+      refreshTimelineData()
     })
 
-    return () => {
-      unsubscribe()
-    }
-  }, [])
+    return () => unsubscribe()
+  }, [refreshTimelineData])
 
-  // Subscribe to idle auto-pause events
+  // Subscribe to Activity State Machine changes from main process
   useEffect(() => {
-    if (!window.api?.onIdlePaused) return
+    if (!window.api?.activity?.onStateChange) return
 
-    const unsubscribe = window.api.onIdlePaused((data: IdlePausedData) => {
-      console.log('Received idle-paused notification from main:', data)
-      setIsRunning(false)
-      setIsPaused(true)
-      setStartedAt(null)
-      setElapsedSeconds(0)
-      setIdlePauseData(data)
-      refreshTodayEntries()
+    const unsubscribe = window.api.activity.onStateChange((newState: ActivityState) => {
+      if (isMountedRef.current) {
+        setActivityState(newState)
+      }
     })
 
-    return () => {
-      unsubscribe()
-    }
+    return () => unsubscribe()
   }, [])
 
-  // Start or Stop the persistent timer in SQLite
-  const handleToggleTimer = async (): Promise<void> => {
-    if (isRunning) {
-      try {
-        await window.api.stopTimer()
-        setIsRunning(false)
-        setIsPaused(false)
-        setStartedAt(null)
-        setElapsedSeconds(0)
-        await refreshTodayEntries()
-      } catch (err) {
-        console.error('Failed to stop timer:', err)
+  // Subscribe to Sync state changes from main process
+  useEffect(() => {
+    if (!window.api?.sync?.onStateChange) return
+
+    const unsubscribe = window.api.sync.onStateChange((newSyncState: SyncStateSnapshot) => {
+      if (isMountedRef.current) {
+        setSyncState(newSyncState)
       }
-    } else {
-      try {
-        setIdlePauseData(null) // Clear any idle banner when manually starting
-        setIsPaused(false)
-        const newEntry = await window.api.startTimer(selectedProjectId)
-        setStartedAt(newEntry.started_at)
-        setElapsedSeconds(0)
-        setIsRunning(true)
-        await refreshTodayEntries()
-      } catch (err) {
-        console.error('Failed to start timer:', err)
+    })
+
+    return () => unsubscribe()
+  }, [])
+
+  // Subscribe to Auth unauthorized events
+  useEffect(() => {
+    if (!window.api?.auth?.onUnauthorized) return
+
+    const unsubscribe = window.api.auth.onUnauthorized(() => {
+      if (isMountedRef.current) {
+        refreshAuthStatus()
       }
+    })
+
+    return () => unsubscribe()
+  }, [refreshAuthStatus])
+
+  // Timer Actions
+  const handleStartTimer = async (): Promise<void> => {
+    try {
+      const newState = await window.api.timer.start(selectedProjectId)
+      setTimerState(newState)
+      await refreshTimelineData()
+    } catch (err) {
+      console.error('Failed to start timer:', err)
     }
   }
 
-  // Handle user choosing to Resume from Idle Pause
-  const handleResumeTimer = async (keepIdle: boolean): Promise<void> => {
-    if (!idlePauseData?.entryId) {
-      // Fallback: standard start
-      await handleToggleTimer()
-      return
-    }
-
+  const handlePauseTimer = async (): Promise<void> => {
     try {
-      const entry = await window.api.resumeTimer(
-        idlePauseData.entryId,
-        keepIdle,
-        idlePauseData.idleSeconds
-      )
-      setIdlePauseData(null)
-      setIsPaused(false)
-      setIsRunning(true)
-      setStartedAt(entry.started_at)
-      setSelectedProjectId(entry.project_id)
-      setElapsedSeconds(calculateElapsedSeconds(entry.started_at, null, 0))
-      await refreshTodayEntries()
+      const newState = await window.api.timer.pause('manual')
+      setTimerState(newState)
+      await refreshTimelineData()
+    } catch (err) {
+      console.error('Failed to pause timer:', err)
+    }
+  }
+
+  const handleResumeTimer = async (): Promise<void> => {
+    try {
+      const newState = await window.api.timer.resume()
+      setTimerState(newState)
+      await refreshTimelineData()
     } catch (err) {
       console.error('Failed to resume timer:', err)
     }
   }
 
-  // Save updated idle threshold settings
-  const handleSaveSettings = async (): Promise<void> => {
-    const seconds = Math.min(3600, Math.max(30, Math.round(thresholdInputMinutes * 60)))
+  const handleStopTimer = async (): Promise<void> => {
     try {
-      const updated = await window.api.setIdleThreshold(seconds)
-      setIdleThresholdState(updated)
-      setShowSettingsModal(false)
+      const newState = await window.api.timer.stop()
+      setTimerState(newState)
+      await refreshTimelineData()
     } catch (err) {
-      console.error('Failed to save settings:', err)
+      console.error('Failed to stop timer:', err)
     }
   }
 
+  const handleOpenAccount = async (): Promise<void> => {
+    setCurrentTab('account')
+  }
+
   return (
-    <div className="app-container">
-      {/* Top Header */}
-      <header className="app-header">
-        <div className="header-brand">
-          <span className="brand-icon">⏱️</span>
-          <h1 className="brand-title">Time Tracker</h1>
-        </div>
-
-        <div className="header-actions">
-          <ProjectSelector
-            projects={projects}
-            selectedProjectId={selectedProjectId}
-            onSelectProject={setSelectedProjectId}
-            disabled={isRunning}
-          />
-
-          <button
-            type="button"
-            className="settings-button"
-            title="Configure Idle Threshold"
-            onClick={() => setShowSettingsModal(true)}
-          >
-            ⚙️ Settings
-          </button>
-        </div>
-      </header>
-
-      {/* Recovery Banner (e.g. app was closed while timer ran) */}
-      {recoveryNotice && (
-        <div className="alert-banner info-banner">
-          <span className="banner-icon">ℹ️</span>
-          <span className="banner-text">{recoveryNotice}</span>
-          <button
-            type="button"
-            className="banner-dismiss"
-            onClick={() => setRecoveryNotice(null)}
-          >
-            ✕
-          </button>
-        </div>
+    <AppShell
+      currentTab={currentTab}
+      onSelectTab={setCurrentTab}
+      syncState={syncState}
+      authStatus={authStatus}
+      recoveryNotice={recoveryNotice}
+      onDismissRecoveryNotice={() => setRecoveryNotice(null)}
+      onManualSync={handleTriggerSync}
+    >
+      {currentTab === 'dashboard' && (
+        <DashboardPage
+          timerState={timerState}
+          activityState={activityState}
+          elapsedSeconds={displayElapsedSeconds}
+          projects={projects}
+          selectedProjectId={selectedProjectId}
+          onSelectProject={setSelectedProjectId}
+          onStartTimer={handleStartTimer}
+          onPauseTimer={handlePauseTimer}
+          onResumeTimer={handleResumeTimer}
+          onStopTimer={handleStopTimer}
+          todayEntries={todayEntries}
+          onOpenSettings={handleOpenAccount}
+        />
       )}
 
-      {/* Idle Paused Banner with Keep vs Discard Options */}
-      {idlePauseData && (
-        <div className="alert-banner warning-banner">
-          <div className="banner-main-text">
-            <span className="banner-icon">⚠️</span>
-            <span className="banner-text">
-              {idlePauseData.reason === 'suspend'
-                ? 'Timer was paused because the PC slept.'
-                : idlePauseData.reason === 'lock-screen'
-                  ? 'Timer was paused because the screen was locked.'
-                  : `Paused due to inactivity (${idlePauseData.idleSeconds}s idle, back-dated to ${new Date(idlePauseData.pausedAt).toLocaleTimeString()}).`}
-            </span>
-          </div>
-
-          <div className="banner-actions">
-            <button
-              type="button"
-              className="banner-action-btn primary"
-              onClick={() => handleResumeTimer(false)}
-              title="Start a new session from now (idle time excluded)"
-            >
-              Resume (discard idle)
-            </button>
-            <button
-              type="button"
-              className="banner-action-btn secondary"
-              onClick={() => handleResumeTimer(true)}
-              title="Continue session including the idle period"
-            >
-              Resume (keep idle)
-            </button>
-            <button
-              type="button"
-              className="banner-dismiss"
-              onClick={() => setIdlePauseData(null)}
-            >
-              ✕
-            </button>
-          </div>
-        </div>
+      {currentTab === 'timeline' && (
+        <TimelinePage activities={timelineActivities} />
       )}
 
-      {/* Settings Modal */}
-      {showSettingsModal && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <div className="modal-header">
-              <h3>Preferences</h3>
-              <button
-                type="button"
-                className="modal-close"
-                onClick={() => setShowSettingsModal(false)}
-              >
-                ✕
-              </button>
-            </div>
-            <div className="modal-body">
-              <label className="settings-field-label">
-                Idle Inactivity Threshold:
-                <div className="settings-input-row">
-                  <input
-                    type="number"
-                    min="0.5"
-                    max="60"
-                    step="0.5"
-                    value={thresholdInputMinutes}
-                    onChange={(e) => setThresholdInputMinutes(parseFloat(e.target.value) || 0.5)}
-                    className="settings-number-input"
-                  />
-                  <span>minutes ({Math.round(thresholdInputMinutes * 60)} seconds)</span>
-                </div>
-              </label>
-              <small className="settings-hint">
-                Current setting: {Math.round(idleThreshold / 60)} min ({idleThreshold}s). Range: 30 seconds to 60 minutes.
-              </small>
-            </div>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="button-secondary"
-                onClick={() => setShowSettingsModal(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="button-primary"
-                onClick={handleSaveSettings}
-              >
-                Save Changes
-              </button>
-            </div>
-          </div>
-        </div>
+      {currentTab === 'account' && (
+        <AccountPage
+          authStatus={authStatus}
+          syncState={syncState}
+          onRefreshAuth={refreshAuthStatus}
+          onManualSync={handleTriggerSync}
+        />
       )}
-
-      {/* Main Grid Content */}
-      <main className="app-main">
-        {/* Left Column: Timer Display & Live Current Activity */}
-        <section className="left-panel">
-          <div className="card timer-card">
-            <h3 className="card-title">Session Timer</h3>
-            <TimerDisplay
-              isRunning={isRunning}
-              isPaused={isPaused}
-              elapsedSeconds={elapsedSeconds}
-              onToggleTimer={handleToggleTimer}
-            />
-          </div>
-
-          <CurrentActivityCard activity={currentActivity} />
-        </section>
-
-        {/* Right Column: Scrollable Timeline with System Filter */}
-        <section className="right-panel">
-          <Timeline
-            activities={timelineActivities}
-            entries={todayEntries}
-            projects={projects}
-          />
-        </section>
-      </main>
-    </div>
+    </AppShell>
   )
 }
 
