@@ -45,6 +45,14 @@ import {
   runSync
 } from './syncWorker'
 
+process.on('uncaughtException', (error) => {
+  console.error('[Process] Uncaught exception:', error)
+})
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] Unhandled promise rejection:', reason)
+})
+
 // Requirement 1: Single instance lock. Second instance focuses existing window.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 
