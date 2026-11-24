@@ -55,9 +55,8 @@ if (!gotSingleInstanceLock) {
     console.log('[App] second-instance event: showing existing window.')
     showMainWindow()
   })
-}
 
-app.whenReady().then(async () => {
+  app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.electron')
 
   app.on('browser-window-created', (_, window) => {
@@ -224,3 +223,4 @@ app.on('window-all-closed', () => {
   // Requirement 2: 'window-all-closed' must NOT quit the app on any platform.
   // Timer, presence service, activity poller, and DB keep running in the background.
 })
+}
