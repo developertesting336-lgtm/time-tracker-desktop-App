@@ -15,6 +15,7 @@ import {
 } from './db'
 import { IDLE_THRESHOLD_SECONDS } from './constants'
 import { onTimerPause, onTimerResume } from './activityPoller'
+import { safeOnTimerPause, safeOnTimerResume } from './services/inputTracker'
 
 export type TimerStatus = 'running' | 'paused' | 'stopped'
 export type PauseReason = 'manual' | 'idle' | 'locked' | 'sleep' | null
@@ -177,6 +178,7 @@ export function initTimerService(): void {
       elapsedSeconds: Math.round(persisted.accumulated_ms / 1000)
     }
     onTimerPause(currentState.pauseReason || 'manual', currentState.pausedAt || now)
+    safeOnTimerPause()
     console.log(`[TimerService] Restored paused timer ${persisted.id} (${currentState.pauseReason}).`)
     return
   }
@@ -200,6 +202,7 @@ export function initTimerService(): void {
     }
     startHeartbeat(persisted.id)
     onTimerResume()
+    safeOnTimerResume(persisted.id)
     console.log(`[TimerService] Quick restart detected (< ${IDLE_THRESHOLD_SECONDS}s). Resumed timer ${persisted.id}.`)
   } else {
     // App closed / crashed long ago: close entry at last heartbeat and mark recovered
@@ -298,6 +301,7 @@ export function startTimer(projectId?: string | null): TimerState {
 
     startHeartbeat(entryId)
     onTimerResume()
+    safeOnTimerResume(entryId)
     broadcastTimerState()
 
     console.log(`[TimerService] Started timer ${entryId} (Project: ${cleanProjectId ?? 'none'})`)
@@ -350,6 +354,7 @@ export function pauseTimer(
 
   // Update activity state machine: immediately stop poller & set appName to null
   onTimerPause(reason, effectivePauseTime)
+  safeOnTimerPause()
   broadcastTimerState()
 
   console.log(`[TimerService] Paused timer ${currentState.entryId} (Reason: ${reason}, elapsed: ${currentState.elapsedSeconds}s).`)
@@ -391,6 +396,7 @@ export function resumeTimer(): TimerState {
 
   startHeartbeat(currentState.entryId)
   onTimerResume()
+  safeOnTimerResume(currentState.entryId)
   broadcastTimerState()
 
   console.log(`[TimerService] Resumed timer ${currentState.entryId} (accumulated: ${currentState.elapsedSeconds}s).`)
@@ -445,6 +451,7 @@ export function stopTimer(): TimerState {
 
   currentState = stoppedState
   onTimerPause('manual', now)
+  safeOnTimerPause()
   broadcastTimerState()
 
   console.log(`[TimerService] Stopped timer. Final duration: ${Math.round(finalDurationMs / 1000)}s.`)

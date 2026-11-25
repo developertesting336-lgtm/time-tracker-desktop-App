@@ -22,8 +22,15 @@ import {
   getTodayEntries,
   getTodayActivity,
   getTodaySegments,
+  getTodayInputTotals,
   closeDb
 } from './db'
+import {
+  initInputTracker,
+  shutdownInputTracker,
+  getInputStatus,
+  setInputTrackingEnabled
+} from './services/inputTracker'
 import {
   createMainWindow,
   showMainWindow,
@@ -198,6 +205,22 @@ if (!gotSingleInstanceLock) {
     await runSync()
   })
 
+  // Input Tracking (opt-in, privacy-safe counts only)
+  ipcMain.handle('input:getTodayTotals', async () => {
+    return getTodayInputTotals()
+  })
+
+  ipcMain.handle('input:getStatus', async () => {
+    return getInputStatus()
+  })
+
+  ipcMain.handle('input:setEnabled', async (_event, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') {
+      throw new Error('Invalid enabled: expected boolean')
+    }
+    return setInputTrackingEnabled(enabled)
+  })
+
   // Initialize boot auto-start and system tray
   initAutoStart()
   initTray()
@@ -212,6 +235,11 @@ if (!gotSingleInstanceLock) {
   // Start background services (independent of window visibility)
   startActivityPoller()
   startPresenceService()
+  try {
+    initInputTracker()
+  } catch (err) {
+    console.error('[App] Error initializing input tracker:', err)
+  }
 
   app.on('activate', function () {
     showMainWindow()
@@ -225,6 +253,11 @@ app.on('before-quit', () => {
   flushTimerService()
   stopActivityPoller()
   stopPresenceService()
+  try {
+    shutdownInputTracker()
+  } catch (err) {
+    console.error('[App] Error shutting down input tracker:', err)
+  }
   destroyTray()
   try {
     closeDb()

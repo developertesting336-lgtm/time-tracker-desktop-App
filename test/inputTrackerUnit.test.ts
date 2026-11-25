@@ -247,4 +247,21 @@ describe('inputTracker service (fake hook)', () => {
     expect(insertedBuckets).toHaveLength(1)
     expect(insertedBuckets[0]).toMatchObject({ entry_id: 'entry-running', key_count: 1 })
   })
+
+  it('safeOnTimerResume and safeOnTimerPause never throw even when underlying deps throw', () => {
+    _resetInputTrackerForTest({
+      loadHook: () => fakeHook,
+      getSetting: () => 'true',
+      setSetting: () => {},
+      insertInputBucket: () => {
+        throw new Error('db write exploded')
+      },
+      now: () => {
+        throw new Error('clock exploded')
+      }
+    })
+
+    expect(() => safeOnTimerResume('entry-err')).not.toThrow()
+    expect(() => safeOnTimerPause()).not.toThrow()
+  })
 })
