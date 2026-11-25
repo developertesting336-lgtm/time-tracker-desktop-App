@@ -58,6 +58,24 @@ export interface ActivityLog {
   time_entry_id: string | null
 }
 
+export interface InputBucketRecord {
+  id: string
+  entry_id: string
+  bucket_start: number
+  key_count: number
+  click_count: number
+  scroll_count: number
+  mouse_distance_px: number
+  sync_status?: SyncStatus
+}
+
+export interface InputTotals {
+  keys: number
+  clicks: number
+  scrolls: number
+  distancePx: number
+}
+
 // Global database instance
 let db: DatabaseSync | null = null
 
@@ -304,6 +322,32 @@ function runVersionedMigrations(): void {
     })
 
     console.log('[Database] Migration v2 applied successfully.')
+  }
+
+  if (currentVersion < 3) {
+    console.log('[Database] Applying migration v3 (input_buckets)...')
+    withTransaction(db, () => {
+      db!.prepare(`
+        CREATE TABLE IF NOT EXISTS input_buckets (
+          id TEXT PRIMARY KEY,
+          entry_id TEXT NOT NULL REFERENCES time_entries(id),
+          bucket_start INTEGER NOT NULL,
+          key_count INTEGER NOT NULL DEFAULT 0,
+          click_count INTEGER NOT NULL DEFAULT 0,
+          scroll_count INTEGER NOT NULL DEFAULT 0,
+          mouse_distance_px INTEGER NOT NULL DEFAULT 0,
+          sync_status TEXT NOT NULL DEFAULT 'pending'
+        )
+      `).run()
+
+      db!.prepare('CREATE INDEX IF NOT EXISTS idx_input_buckets_entry_id ON input_buckets(entry_id)').run()
+      db!.prepare('CREATE INDEX IF NOT EXISTS idx_input_buckets_bucket_start ON input_buckets(bucket_start)').run()
+      db!.prepare('CREATE INDEX IF NOT EXISTS idx_input_buckets_sync_status ON input_buckets(sync_status)').run()
+
+      db!.exec('PRAGMA user_version = 3;')
+    })
+
+    console.log('[Database] Migration v3 applied successfully.')
   }
 }
 
@@ -835,4 +879,105 @@ export function closeOpenActivitiesOnStartup(): void {
         .run(closedAt, durationMs, row.id)
     }
   }
+}
+
+// -------------------------------------------------------------
+// Input Buckets Methods (Phase 6.5)
+// -------------------------------------------------------------
+
+/**
+ * Inserts a 1-minute aggregate input bucket linked to a time entry.
+ */
+export function insertInputBucket(bucket: InputBucketRecord): void {
+  const database = getDb()
+  const syncStatus = bucket.sync_status ?? 'pending'
+  database
+    .prepare(
+      `
+      INSERT INTO input_buckets (
+        id, entry_id, bucket_start, key_count, click_count, scroll_count, mouse_distance_px, sync_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `
+    )
+    .run(
+      bucket.id,
+      bucket.entry_id,
+      bucket.bucket_start,
+      bucket.key_count,
+      bucket.click_count,
+      bucket.scroll_count,
+      bucket.mouse_distance_px,
+      syncStatus
+    )
+}
+
+/**
+ * Returns aggregated input totals for today (local-time start of day).
+ */
+export function getTodayInputTotals(): InputTotals {
+  const database = getDb()
+  const startOfToday = getStartOfToday()
+  const row = database
+    .prepare(
+      `
+      SELECT
+        COALESCE(SUM(key_count), 0) as keys,
+        COALESCE(SUM(click_count), 0) as clicks,
+        COALESCE(SUM(scroll_count), 0) as scrolls,
+        COALESCE(SUM(mouse_distance_px), 0) as distancePx
+      FROM input_buckets
+      WHERE bucket_start >= ?
+    `
+    )
+    .get(startOfToday) as {
+    keys: number
+    clicks: number
+    scrolls: number
+    distancePx: number
+  }
+
+  return {
+    keys: row?.keys ?? 0,
+    clicks: row?.clicks ?? 0,
+    scrolls: row?.scrolls ?? 0,
+    distancePx: row?.distancePx ?? 0
+  }
+}
+
+/**
+ * Returns pending input buckets belonging to closed time entries (ended_at IS NOT NULL),
+ * regardless of whether the parent entry is already synced or in the current batch.
+ */
+export function getPendingInputBuckets(limit: number = 500): InputBucketRecord[] {
+  const database = getDb()
+  return database
+    .prepare(
+      `
+      SELECT b.id, b.entry_id, b.bucket_start, b.key_count, b.click_count, b.scroll_count, b.mouse_distance_px, b.sync_status
+      FROM input_buckets b
+      INNER JOIN time_entries t ON t.id = b.entry_id
+      WHERE b.sync_status = 'pending' AND t.ended_at IS NOT NULL
+      ORDER BY b.bucket_start ASC
+      LIMIT ?
+    `
+    )
+    .all(limit) as unknown as InputBucketRecord[]
+}
+
+/**
+ * Marks input buckets as successfully synced.
+ */
+export function markInputBucketsSynced(ids: string[]): void {
+  if (ids.length === 0) return
+  const database = getDb()
+  const placeholders = ids.map(() => '?').join(',')
+  database
+    .prepare(
+      `
+      UPDATE input_buckets
+      SET sync_status = 'synced'
+      WHERE id IN (${placeholders})
+    `
+    )
+    .run(...ids)
 }
