@@ -5,6 +5,7 @@
 
 import { app, BrowserWindow } from 'electron'
 import { randomUUID } from 'crypto'
+import { execFile } from 'child_process'
 import {
   sanitizeString,
   normalizeAppName
@@ -16,6 +17,85 @@ import {
   setSetting
 } from './db'
 import { getTimerState, onEntryFinalized } from './timerService'
+
+export interface WindowInfo {
+  title: string
+  id: number
+  bounds: {
+    x: number
+    y: number
+    width: number
+    height: number
+  }
+  owner: {
+    name: string
+    processId: number
+    path: string
+  }
+}
+
+const POWERSHELL_ACTIVE_WINDOW_SCRIPT = `
+$sig = @"
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+[DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);
+"@
+$type = Add-Type -MemberDefinition $sig -Name "WinApi" -Namespace "Win" -PassThru
+$hwnd = $type::GetForegroundWindow()
+if ($hwnd -ne [IntPtr]::Zero) {
+    $pidOut = 0
+    [void]$type::GetWindowThreadProcessId($hwnd, [ref]$pidOut)
+    $sb = New-Object System.Text.StringBuilder 1024
+    [void]$type::GetWindowText($hwnd, $sb, 1024)
+    $title = $sb.ToString()
+    $p = Get-Process -Id $pidOut -ErrorAction SilentlyContinue
+    $pname = if ($p) { $p.ProcessName } else { "" }
+    $ppath = if ($p) { try { $p.Path } catch { "" } } else { "" }
+    [PSCustomObject]@{
+        title = $title
+        id = $hwnd.ToInt64()
+        bounds = @{ x = 0; y = 0; width = 0; height = 0 }
+        owner = @{
+            processId = $pidOut
+            name = $pname
+            path = $ppath
+        }
+    } | ConvertTo-Json -Compress
+} else {
+    Write-Output "null"
+}
+`
+
+/**
+ * Gets the active foreground window using a dependency-free PowerShell script.
+ * Returns null on error, invalid output, or after a 5s timeout.
+ */
+function getActiveWindowPowerShell(): Promise<WindowInfo | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', POWERSHELL_ACTIVE_WINDOW_SCRIPT],
+      { timeout: 5000 },
+      (err, stdout) => {
+        if (err || !stdout) {
+          resolve(null)
+          return
+        }
+        try {
+          const trimmed = stdout.trim()
+          if (!trimmed || trimmed === 'null') {
+            resolve(null)
+            return
+          }
+          const data = JSON.parse(trimmed) as WindowInfo
+          resolve(data)
+        } catch {
+          resolve(null)
+        }
+      }
+    )
+  })
+}
 
 export type ActivityStatus =
   | 'tracking'
@@ -45,8 +125,8 @@ let currentActivityState: ActivityState = {
 // Generation counter to invalidate in-flight polls that complete after lock/pause
 let pollGeneration = 0
 
-// Polling interval: 2.5 seconds
-const POLL_INTERVAL_MS = 2500
+// Polling interval: 3.0 seconds (no faster than 3s, never overlapping)
+const POLL_INTERVAL_MS = 3000
 let pollTimer: NodeJS.Timeout | null = null
 let isPolling = false
 
@@ -379,9 +459,7 @@ async function pollActiveWindow(): Promise<void> {
       setActivityState('self', null, null, now)
       return
     }
-
-    const { activeWindow } = await import('get-windows')
-    const win = await activeWindow()
+    const win = await getActiveWindowPowerShell()
 
     // Rule: Invalidate in-flight poll result that returns after lock/pause
     if (thisGen !== pollGeneration) {

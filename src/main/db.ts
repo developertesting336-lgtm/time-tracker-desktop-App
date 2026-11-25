@@ -5,7 +5,7 @@
 import { app } from 'electron'
 import path from 'path'
 import fs from 'fs'
-import Database from 'better-sqlite3'
+import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'crypto'
 import { sanitizeString, normalizeAppName, isSystemActivity } from '../shared/activityUtils'
 
@@ -59,13 +59,32 @@ export interface ActivityLog {
 }
 
 // Global database instance
-let db: Database.Database | null = null
+let db: DatabaseSync | null = null
+
+/**
+ * Helper to run a synchronous block inside a database transaction (BEGIN ... COMMIT / ROLLBACK)
+ */
+function withTransaction<T>(database: DatabaseSync, fn: () => T): T {
+  database.exec('BEGIN')
+  try {
+    const result = fn()
+    database.exec('COMMIT')
+    return result
+  } catch (err) {
+    try {
+      database.exec('ROLLBACK')
+    } catch {
+      // ignore rollback failure if transaction already failed
+    }
+    throw err
+  }
+}
 
 /**
  * Initializes and returns the SQLite database instance.
  * Ensures the database file is placed in app.getPath('userData').
  */
-export function getDb(): Database.Database {
+export function getDb(): DatabaseSync {
   if (db) {
     return db
   }
@@ -78,11 +97,11 @@ export function getDb(): Database.Database {
   const dbPath = path.join(userDataPath, 'time-tracker.db')
   console.log('[Database] Opening SQLite database at:', dbPath)
 
-  db = new Database(dbPath)
+  db = new DatabaseSync(dbPath)
 
   // Enable WAL mode for performance and concurrent safety
-  db.pragma('journal_mode = WAL')
-  db.pragma('foreign_keys = ON')
+  db.exec('PRAGMA journal_mode = WAL;')
+  db.exec('PRAGMA foreign_keys = ON;')
 
   runVersionedMigrations()
   seedDefaultProjects()
@@ -97,7 +116,7 @@ export function getDb(): Database.Database {
 export function closeDb(): void {
   try {
     if (db) {
-      if (db.open) {
+      if (db.isOpen) {
         db.close()
         console.log('[Database] SQLite database connection closed.')
       }
@@ -121,7 +140,7 @@ function runVersionedMigrations(): void {
 
   if (currentVersion < 1) {
     console.log('[Database] Applying migration v1 (schema upgrade)...')
-    const applyV1 = db.transaction(() => {
+    withTransaction(db, () => {
       // 1. Projects table
       db!.prepare(`
         CREATE TABLE IF NOT EXISTS projects (
@@ -241,16 +260,15 @@ function runVersionedMigrations(): void {
       db!.prepare(`CREATE INDEX IF NOT EXISTS idx_activity_segments_started ON activity_segments(started_at)`).run()
 
       // Set user_version to 1
-      db!.prepare('PRAGMA user_version = 1').run()
+      db!.exec('PRAGMA user_version = 1;')
     })
 
-    applyV1()
     console.log('[Database] Migration v1 applied successfully.')
   }
 
   if (currentVersion < 2) {
     console.log('[Database] Applying migration v2 (sync_status, sync_attempts, last_error)...')
-    const applyV2 = db.transaction(() => {
+    withTransaction(db, () => {
       const cols = (db!.prepare('PRAGMA table_info(time_entries)').all() as { name: string }[]).map(
         (c) => c.name
       )
@@ -282,10 +300,9 @@ function runVersionedMigrations(): void {
       db!.prepare('CREATE INDEX IF NOT EXISTS idx_time_entries_sync_status ON time_entries(sync_status)').run()
 
       // Set user_version to 2
-      db!.prepare('PRAGMA user_version = 2').run()
+      db!.exec('PRAGMA user_version = 2;')
     })
 
-    applyV2()
     console.log('[Database] Migration v2 applied successfully.')
   }
 }
@@ -306,13 +323,12 @@ function seedDefaultProjects(): void {
     ]
 
     const insert = db.prepare('INSERT INTO projects (id, name) VALUES (?, ?)')
-    const insertMany = db.transaction((projects) => {
-      for (const p of projects) {
+    withTransaction(db, () => {
+      for (const p of defaultProjects) {
         insert.run(p.id, p.name)
       }
     })
 
-    insertMany(defaultProjects)
     console.log('[Database] Seeded initial default projects.')
   }
 }
@@ -342,7 +358,7 @@ export function setSetting(key: string, value: string): void {
 
 export function getProjects(): Project[] {
   const database = getDb()
-  return database.prepare('SELECT id, name FROM projects ORDER BY name ASC').all() as Project[]
+  return database.prepare('SELECT id, name FROM projects ORDER BY name ASC').all() as unknown as Project[]
 }
 
 // -------------------------------------------------------------
@@ -430,7 +446,7 @@ export function getPendingClosedEntries(
       LIMIT ?
     `
     )
-    .all(limit) as TimeEntryRecord[]
+    .all(limit) as unknown as TimeEntryRecord[]
 
   const getSegments = database.prepare(
     'SELECT * FROM activity_segments WHERE entry_id = ? ORDER BY started_at ASC'
@@ -438,7 +454,7 @@ export function getPendingClosedEntries(
 
   return entries.map((entry) => ({
     ...entry,
-    segments: getSegments.all(entry.id) as ActivitySegment[]
+    segments: getSegments.all(entry.id) as unknown as ActivitySegment[]
   }))
 }
 
@@ -475,12 +491,11 @@ export function markEntriesFailed(failures: Array<{ id: string; error: string }>
     WHERE id = ?
   `
   )
-  const runTransaction = database.transaction((items) => {
-    for (const item of items) {
+  withTransaction(database, () => {
+    for (const item of failures) {
       stmt.run(item.error, item.id)
     }
   })
-  runTransaction(failures)
 }
 
 /**
@@ -547,7 +562,7 @@ export function updateHeartbeat(entryId: string, timestamp?: number): void {
 export function getEntryById(entryId: string): TimeEntryRecord | null {
   const database = getDb()
   const row = database.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId)
-  return (row as TimeEntryRecord) ?? null
+  return (row as unknown as TimeEntryRecord) ?? null
 }
 
 /**
@@ -565,7 +580,7 @@ export function getActiveOrPausedEntry(): TimeEntryRecord | null {
     `
     )
     .get()
-  return (row as TimeEntryRecord) ?? null
+  return (row as unknown as TimeEntryRecord) ?? null
 }
 
 /**
@@ -603,7 +618,7 @@ export function getTodayEntries(): TimeEntryRecord[] {
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday, startOfToday) as TimeEntryRecord[]
+    .all(startOfToday, startOfToday) as unknown as TimeEntryRecord[]
 }
 
 // -------------------------------------------------------------
@@ -657,7 +672,7 @@ export function getTodaySegments(): ActivitySegment[] {
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday) as ActivitySegment[]
+    .all(startOfToday) as unknown as ActivitySegment[]
 }
 
 // -------------------------------------------------------------
@@ -670,7 +685,7 @@ export function startEntry(projectId?: string | null): TimeEntryRecord {
   const id = randomUUID()
   const cleanProjectId = projectId && projectId.trim() !== '' ? projectId : null
 
-  const runAtomic = database.transaction(() => {
+  return withTransaction(database, () => {
     stopAllActiveEntries(now)
     const record: TimeEntryRecord = {
       id,
@@ -693,8 +708,6 @@ export function startEntry(projectId?: string | null): TimeEntryRecord {
     saveTimeEntry(record)
     return record
   })
-
-  return runAtomic()
 }
 
 export function stopEntry(
@@ -801,7 +814,7 @@ export function getTodayActivity(): ActivityLog[] {
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday) as ActivityLog[]
+    .all(startOfToday) as unknown as ActivityLog[]
 }
 
 export function closeOpenActivitiesOnStartup(): void {
