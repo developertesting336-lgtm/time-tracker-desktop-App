@@ -33,7 +33,8 @@
     "lucide-react": "^1.77.0",
     "postcss": "^8.5.33",
     "tailwind-merge": "^3.7.1",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.1",
