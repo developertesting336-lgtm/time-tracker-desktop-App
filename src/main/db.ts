@@ -324,8 +324,8 @@ function runVersionedMigrations(): void {
     console.log('[Database] Migration v2 applied successfully.')
   }
 
-  if (currentVersion < 3) {
-    console.log('[Database] Applying migration v3 (input_buckets)...')
+  if (currentVersion < 4) {
+    console.log('[Database] Applying migration v4 (input_buckets)...')
     withTransaction(db, () => {
       db!.prepare(`
         CREATE TABLE IF NOT EXISTS input_buckets (
@@ -344,10 +344,10 @@ function runVersionedMigrations(): void {
       db!.prepare('CREATE INDEX IF NOT EXISTS idx_input_buckets_bucket_start ON input_buckets(bucket_start)').run()
       db!.prepare('CREATE INDEX IF NOT EXISTS idx_input_buckets_sync_status ON input_buckets(sync_status)').run()
 
-      db!.exec('PRAGMA user_version = 3;')
+      db!.exec('PRAGMA user_version = 4;')
     })
 
-    console.log('[Database] Migration v3 applied successfully.')
+    console.log('[Database] Migration v4 applied successfully.')
   }
 }
 
