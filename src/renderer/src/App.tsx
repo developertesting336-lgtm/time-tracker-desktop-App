@@ -10,7 +10,10 @@ import {
   TimerState,
   ActivityState,
   SyncStateSnapshot,
-  AuthStatus
+  AuthStatus,
+  InputStats,
+  InputStatus,
+  InputTotals
 } from '../../preload'
 import { TimelineActivityItem } from '../../shared/activityUtils'
 import { formatEpochTime } from '../../shared/timeUtils'
@@ -63,6 +66,22 @@ function App(): React.JSX.Element {
   // 7. Sync & Auth States
   const [syncState, setSyncState] = useState<SyncStateSnapshot | undefined>(undefined)
   const [authStatus, setAuthStatus] = useState<AuthStatus | undefined>(undefined)
+
+  // 8. Input Tracking States (Phase 6.5)
+  const [inputTotals, setInputTotals] = useState<InputTotals>({
+    keys: 0,
+    clicks: 0,
+    scrolls: 0,
+    distancePx: 0
+  })
+  const [inputLiveStats, setInputLiveStats] = useState<InputStats | null>(null)
+  const [inputStatus, setInputStatus] = useState<InputStatus>({
+    available: true,
+    enabled: false,
+    reason: 'disabled'
+  })
+  const [inputToggleBusy, setInputToggleBusy] = useState<boolean>(false)
+  const lastInputBucketStartRef = useRef<number>(0)
 
   // Clean up any stale theme or task keys from localStorage on mount
   useEffect(() => {
@@ -214,6 +233,22 @@ function App(): React.JSX.Element {
         if (isMountedRef.current) {
           setActivityState(actState)
         }
+
+        // Load initial input tracking totals & status
+        try {
+          if (window.api?.input?.getTodayTotals && window.api?.input?.getStatus) {
+            const [totals, status] = await Promise.all([
+              window.api.input.getTodayTotals(),
+              window.api.input.getStatus()
+            ])
+            if (isMountedRef.current) {
+              setInputTotals(totals)
+              setInputStatus(status)
+            }
+          }
+        } catch (err) {
+          console.error('[App] Failed to load input tracking state:', err)
+        }
       } catch (error) {
         console.error('Error loading initial data from SQLite:', error)
       }
@@ -342,6 +377,76 @@ function App(): React.JSX.Element {
     return () => unsubscribe()
   }, [refreshAuthStatus])
 
+  // Subscribe to Input Tracking stats updates from main process
+  useEffect(() => {
+    if (!window.api?.input?.onStatsChanged) return
+
+    const unsubscribe = window.api.input.onStatsChanged((stats: InputStats) => {
+      if (!isMountedRef.current) return
+      setInputLiveStats(stats)
+      if (stats.bucketStart !== lastInputBucketStartRef.current) {
+        lastInputBucketStartRef.current = stats.bucketStart
+        window.api.input
+          .getTodayTotals()
+          .then((totals) => {
+            if (isMountedRef.current) {
+              setInputTotals(totals)
+            }
+          })
+          .catch((err) => {
+            console.error('[App] Failed to refresh input totals:', err)
+          })
+      }
+    })
+
+    return () => unsubscribe()
+  }, [])
+
+  // Refresh DB input totals and clear live bucket when timer pauses or stops
+  useEffect(() => {
+    if (timerState.status === 'running') return
+    lastInputBucketStartRef.current = 0
+    if (window.api?.input?.getTodayTotals) {
+      window.api.input
+        .getTodayTotals()
+        .then((totals) => {
+          if (isMountedRef.current) {
+            setInputLiveStats(null)
+            setInputTotals(totals)
+          }
+        })
+        .catch((err) => {
+          console.error('[App] Failed to refresh input totals on timer pause/stop:', err)
+        })
+    }
+  }, [timerState.status])
+
+  const handleToggleInputTracking = useCallback(async (enabled: boolean): Promise<void> => {
+    setInputToggleBusy(true)
+    try {
+      if (window.api?.input?.setEnabled) {
+        const nextStatus = await window.api.input.setEnabled(enabled)
+        if (isMountedRef.current) {
+          setInputStatus(nextStatus)
+        }
+        if (!enabled && window.api?.input?.getTodayTotals) {
+          const totals = await window.api.input.getTodayTotals()
+          if (isMountedRef.current) {
+            setInputLiveStats(null)
+            lastInputBucketStartRef.current = 0
+            setInputTotals(totals)
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[App] Failed to toggle input tracking:', err)
+    } finally {
+      if (isMountedRef.current) {
+        setInputToggleBusy(false)
+      }
+    }
+  }, [])
+
   // Timer Actions
   const handleStartTimer = async (): Promise<void> => {
     try {
@@ -411,6 +516,11 @@ function App(): React.JSX.Element {
           onStopTimer={handleStopTimer}
           todayEntries={todayEntries}
           onOpenSettings={handleOpenAccount}
+          inputTotals={inputTotals}
+          inputLiveStats={inputLiveStats}
+          inputStatus={inputStatus}
+          onToggleInputTracking={handleToggleInputTracking}
+          inputToggleBusy={inputToggleBusy}
         />
       )}
 

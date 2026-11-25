@@ -1,7 +1,8 @@
 import React from 'react'
-import { TimerState, ActivityState, Project, TimeEntry } from '../../../preload'
+import { TimerState, ActivityState, Project, TimeEntry, InputStats, InputStatus, InputTotals } from '../../../preload'
 import { HeroTimerCard } from '../components/features/dashboard/HeroTimerCard'
 import { LiveActivityCard } from '../components/features/dashboard/LiveActivityCard'
+import { InputActivityCard } from '../components/features/dashboard/InputActivityCard'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { getProjectColor } from '../components/features/dashboard/ProjectCombobox'
 import { formatDuration, formatTimerClock } from '../lib/utils'
@@ -20,6 +21,11 @@ interface DashboardPageProps {
   onStopTimer: () => void
   todayEntries: TimeEntry[]
   onOpenSettings?: () => void
+  inputTotals: InputTotals
+  inputLiveStats: InputStats | null
+  inputStatus: InputStatus
+  onToggleInputTracking: (enabled: boolean) => void | Promise<void>
+  inputToggleBusy?: boolean
 }
 
 export function DashboardPage({
@@ -34,7 +40,12 @@ export function DashboardPage({
   onResumeTimer,
   onStopTimer,
   todayEntries,
-  onOpenSettings
+  onOpenSettings,
+  inputTotals,
+  inputLiveStats,
+  inputStatus,
+  onToggleInputTracking,
+  inputToggleBusy
 }: DashboardPageProps): React.JSX.Element {
   const isRunning = timerState.status === 'running'
   const isPaused = timerState.status === 'paused'
@@ -76,6 +87,14 @@ export function DashboardPage({
           />
         </div>
       </div>
+
+      <InputActivityCard
+        totals={inputTotals}
+        liveStats={inputLiveStats}
+        status={inputStatus}
+        onToggle={onToggleInputTracking}
+        busy={inputToggleBusy}
+      />
 
       {/* 2. Today's Entries (Saved Sessions) Table: Full width */}
       <Card className="border-[#1e2333] bg-[#131620] shadow-xl">
