@@ -99,6 +99,36 @@ export interface Project {
   name: string
 }
 
+export type InputStatusReason =
+  | 'ok'
+  | 'disabled'
+  | 'permission-denied'
+  | 'unsupported-wayland'
+  | 'load-failed'
+  | 'crash-guard'
+
+export interface InputStatus {
+  available: boolean
+  enabled: boolean
+  reason: InputStatusReason
+}
+
+export interface InputStats {
+  keys: number
+  clicks: number
+  scrolls: number
+  distancePx: number
+  bucketStart: number
+  entryId: string | null
+}
+
+export interface InputTotals {
+  keys: number
+  clicks: number
+  scrolls: number
+  distancePx: number
+}
+
 // Named, strictly validated API bridge
 const api = {
   // Timer Service
@@ -188,6 +218,21 @@ const api = {
       ipcRenderer.on('sync:stateChanged', listener)
       return () => {
         ipcRenderer.removeListener('sync:stateChanged', listener)
+      }
+    }
+  },
+
+  // Input Tracking (opt-in, privacy-safe counts only)
+  input: {
+    getTodayTotals: (): Promise<InputTotals> => ipcRenderer.invoke('input:getTodayTotals'),
+    getStatus: (): Promise<InputStatus> => ipcRenderer.invoke('input:getStatus'),
+    setEnabled: (enabled: boolean): Promise<InputStatus> =>
+      ipcRenderer.invoke('input:setEnabled', enabled),
+    onStatsChanged: (callback: (stats: InputStats) => void): (() => void) => {
+      const listener = (_: IpcRendererEvent, stats: InputStats): void => callback(stats)
+      ipcRenderer.on('input:statsChanged', listener)
+      return () => {
+        ipcRenderer.removeListener('input:statsChanged', listener)
       }
     }
   },

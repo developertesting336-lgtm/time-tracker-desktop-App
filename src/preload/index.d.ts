@@ -97,6 +97,36 @@ export interface Project {
   name: string
 }
 
+export type InputStatusReason =
+  | 'ok'
+  | 'disabled'
+  | 'permission-denied'
+  | 'unsupported-wayland'
+  | 'load-failed'
+  | 'crash-guard'
+
+export interface InputStatus {
+  available: boolean
+  enabled: boolean
+  reason: InputStatusReason
+}
+
+export interface InputStats {
+  keys: number
+  clicks: number
+  scrolls: number
+  distancePx: number
+  bucketStart: number
+  entryId: string | null
+}
+
+export interface InputTotals {
+  keys: number
+  clicks: number
+  scrolls: number
+  distancePx: number
+}
+
 export interface Api {
   timer: {
     start: (projectId?: string | null) => Promise<TimerState>
@@ -141,6 +171,12 @@ export interface Api {
     getState: () => Promise<SyncStateSnapshot>
     trigger: () => Promise<void>
     onStateChange: (callback: (state: SyncStateSnapshot) => void) => () => void
+  }
+  input: {
+    getTodayTotals: () => Promise<InputTotals>
+    getStatus: () => Promise<InputStatus>
+    setEnabled: (enabled: boolean) => Promise<InputStatus>
+    onStatsChanged: (callback: (stats: InputStats) => void) => () => void
   }
 
   // Compatibility methods
