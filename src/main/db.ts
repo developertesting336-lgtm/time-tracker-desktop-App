@@ -64,16 +64,14 @@ export interface InputBucketRecord {
   bucket_start: number
   key_count: number
   click_count: number
-  scroll_count: number
-  mouse_distance_px: number
+  mouse_active_seconds: number
   sync_status?: SyncStatus
 }
 
 export interface InputTotals {
   keys: number
   clicks: number
-  scrolls: number
-  distancePx: number
+  mouseActiveSeconds: number
 }
 
 // Global database instance
@@ -348,6 +346,24 @@ function runVersionedMigrations(): void {
     })
 
     console.log('[Database] Migration v4 applied successfully.')
+  }
+
+  if (currentVersion < 5) {
+    console.log('[Database] Applying migration v5 (mouse_active_seconds)...')
+    withTransaction(db, () => {
+      const cols = (db!.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]).map(
+        (c) => c.name
+      )
+      if (!cols.includes('mouse_active_seconds')) {
+        db!.prepare(
+          'ALTER TABLE input_buckets ADD COLUMN mouse_active_seconds INTEGER NOT NULL DEFAULT 0'
+        ).run()
+      }
+
+      db!.exec('PRAGMA user_version = 5;')
+    })
+
+    console.log('[Database] Migration v5 applied successfully.')
   }
 }
 
@@ -895,8 +911,8 @@ export function insertInputBucket(bucket: InputBucketRecord): void {
     .prepare(
       `
       INSERT INTO input_buckets (
-        id, entry_id, bucket_start, key_count, click_count, scroll_count, mouse_distance_px, sync_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        id, entry_id, bucket_start, key_count, click_count, mouse_active_seconds, sync_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
     `
     )
     .run(
@@ -905,8 +921,7 @@ export function insertInputBucket(bucket: InputBucketRecord): void {
       bucket.bucket_start,
       bucket.key_count,
       bucket.click_count,
-      bucket.scroll_count,
-      bucket.mouse_distance_px,
+      bucket.mouse_active_seconds,
       syncStatus
     )
 }
@@ -923,8 +938,7 @@ export function getTodayInputTotals(): InputTotals {
       SELECT
         COALESCE(SUM(key_count), 0) as keys,
         COALESCE(SUM(click_count), 0) as clicks,
-        COALESCE(SUM(scroll_count), 0) as scrolls,
-        COALESCE(SUM(mouse_distance_px), 0) as distancePx
+        COALESCE(SUM(mouse_active_seconds), 0) as mouseActiveSeconds
       FROM input_buckets
       WHERE bucket_start >= ?
     `
@@ -932,15 +946,13 @@ export function getTodayInputTotals(): InputTotals {
     .get(startOfToday) as {
     keys: number
     clicks: number
-    scrolls: number
-    distancePx: number
+    mouseActiveSeconds: number
   }
 
   return {
     keys: row?.keys ?? 0,
     clicks: row?.clicks ?? 0,
-    scrolls: row?.scrolls ?? 0,
-    distancePx: row?.distancePx ?? 0
+    mouseActiveSeconds: row?.mouseActiveSeconds ?? 0
   }
 }
 
@@ -953,7 +965,7 @@ export function getPendingInputBuckets(limit: number = 500): InputBucketRecord[]
   return database
     .prepare(
       `
-      SELECT b.id, b.entry_id, b.bucket_start, b.key_count, b.click_count, b.scroll_count, b.mouse_distance_px, b.sync_status
+      SELECT b.id, b.entry_id, b.bucket_start, b.key_count, b.click_count, b.mouse_active_seconds, b.sync_status
       FROM input_buckets b
       INNER JOIN time_entries t ON t.id = b.entry_id
       WHERE b.sync_status = 'pending' AND t.ended_at IS NOT NULL

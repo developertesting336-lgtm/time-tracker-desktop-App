@@ -71,8 +71,7 @@ function App(): React.JSX.Element {
   const [inputTotals, setInputTotals] = useState<InputTotals>({
     keys: 0,
     clicks: 0,
-    scrolls: 0,
-    distancePx: 0
+    mouseActiveSeconds: 0
   })
   const [inputLiveStats, setInputLiveStats] = useState<InputStats | null>(null)
   const [inputStatus, setInputStatus] = useState<InputStatus>({

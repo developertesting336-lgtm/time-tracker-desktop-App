@@ -1,7 +1,7 @@
 // src/main/services/inputTracker.ts
 // Privacy-safe global input tracking service (Phase 6.5).
-// Counts key presses, mouse clicks, scrolls, and mouse movement distance only while timer is running.
-// Never reads, stores, logs, or transmits key codes, key characters, window contents, or per-event timestamps.
+// Counts key presses, mouse clicks, and distinct mouse-active seconds only while timer is running.
+// Never reads, stores, logs, or transmits key codes, key characters, positions, deltas, window contents, or per-event timestamps.
 
 import { randomUUID } from 'crypto'
 import { BrowserWindow, systemPreferences } from 'electron'
@@ -24,20 +24,13 @@ export interface InputStatus {
 export interface InputStats {
   keys: number
   clicks: number
-  scrolls: number
-  distancePx: number
+  mouseActiveSeconds: number
   bucketStart: number
   entryId: string | null
 }
 
-export interface UiohookMouseEvent {
-  x: number
-  y: number
-}
-
 export interface UiohookLike {
-  on(event: 'keydown' | 'mousedown' | 'wheel', listener: () => void): unknown
-  on(event: 'mousemove', listener: (e: UiohookMouseEvent) => void): unknown
+  on(event: 'keydown' | 'mousedown' | 'wheel' | 'mousemove', listener: () => void): unknown
   start(): void
   stop(): void
 }
@@ -70,9 +63,8 @@ let statusReason: InputStatusReason = 'disabled'
 let bucketStart = 0
 let keys = 0
 let clicks = 0
-let scrolls = 0
-let distancePx = 0
-let lastPos: { x: number; y: number } | null = null
+let mouseActiveSeconds = 0
+let lastMouseSec = 0
 let flushTimer: NodeJS.Timeout | null = null
 let lastBroadcastAt = 0
 
@@ -99,9 +91,8 @@ function createDefaultDeps(): Required<InputTrackerDeps> {
 function resetCounters(nowMs: number): void {
   keys = 0
   clicks = 0
-  scrolls = 0
-  distancePx = 0
-  lastPos = null
+  mouseActiveSeconds = 0
+  lastMouseSec = 0
   bucketStart = nowMs
 }
 
@@ -122,11 +113,23 @@ function scheduleBroadcast(): void {
   }
 }
 
+function markMouseActive(): void {
+  if (!tracking) return
+  const sec = Math.floor(deps.now() / 1000)
+  if (sec !== lastMouseSec) {
+    lastMouseSec = sec
+    mouseActiveSeconds++
+    scheduleBroadcast()
+  }
+}
+
 function flushBucket(): void {
   if (!currentEntryId || bucketStart === 0) return
 
-  const roundedDistance = Math.round(distancePx)
-  const hasActivity = keys > 0 || clicks > 0 || scrolls > 0 || roundedDistance > 0
+  const nowMs = deps.now()
+  const maxBucketSeconds = Math.ceil(Math.max(0, nowMs - bucketStart) / 1000)
+  const clampedMouseSeconds = Math.min(mouseActiveSeconds, maxBucketSeconds)
+  const hasActivity = keys > 0 || clicks > 0 || clampedMouseSeconds > 0
 
   if (hasActivity) {
     try {
@@ -136,15 +139,14 @@ function flushBucket(): void {
         bucket_start: bucketStart,
         key_count: keys,
         click_count: clicks,
-        scroll_count: scrolls,
-        mouse_distance_px: roundedDistance
+        mouse_active_seconds: clampedMouseSeconds
       })
     } catch (err) {
       console.error('[inputTracker] Failed to flush input bucket:', err)
     }
   }
 
-  resetCounters(deps.now())
+  resetCounters(nowMs)
 }
 
 function startCounting(): void {
@@ -166,7 +168,7 @@ function stopCounting(): void {
     clearInterval(flushTimer)
     flushTimer = null
   }
-  lastPos = null
+  lastMouseSec = 0
 }
 
 function tryInitHook(): boolean {
@@ -210,20 +212,10 @@ function tryInitHook(): boolean {
       scheduleBroadcast()
     })
     hook.on('wheel', () => {
-      if (!tracking) return
-      scrolls++
-      scheduleBroadcast()
+      markMouseActive()
     })
-    hook.on('mousemove', (e: UiohookMouseEvent) => {
-      if (!tracking) {
-        lastPos = null
-        return
-      }
-      if (lastPos) {
-        distancePx += Math.hypot(e.x - lastPos.x, e.y - lastPos.y)
-      }
-      lastPos = { x: e.x, y: e.y }
-      scheduleBroadcast()
+    hook.on('mousemove', () => {
+      markMouseActive()
     })
 
     hook.start()
@@ -377,8 +369,7 @@ export function getCurrentStats(): InputStats {
   return {
     keys,
     clicks,
-    scrolls,
-    distancePx: Math.round(distancePx),
+    mouseActiveSeconds,
     bucketStart,
     entryId: currentEntryId
   }
@@ -388,8 +379,7 @@ export function getCurrentStats(): InputStats {
  * Returns availability and opt-in status for the UI.
  */
 export function getInputStatus(): InputStatus {
-  const available =
-    statusReason === 'ok' || statusReason === 'disabled'
+  const available = statusReason === 'ok' || statusReason === 'disabled'
   return {
     available,
     enabled: featureEnabled && statusReason === 'ok',
@@ -415,9 +405,8 @@ export function _resetInputTrackerForTest(overrides?: InputTrackerDeps): void {
   bucketStart = 0
   keys = 0
   clicks = 0
-  scrolls = 0
-  distancePx = 0
-  lastPos = null
+  mouseActiveSeconds = 0
+  lastMouseSec = 0
   lastBroadcastAt = 0
   deps = { ...createDefaultDeps(), ...overrides }
 }

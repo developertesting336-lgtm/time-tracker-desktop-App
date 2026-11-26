@@ -10,16 +10,15 @@ import {
   shutdownInputTracker,
   getCurrentStats,
   getInputStatus,
-  type UiohookLike,
-  type UiohookMouseEvent
+  type UiohookLike
 } from '../src/main/services/inputTracker'
 
 class FakeUiohook implements UiohookLike {
   public started = false
   public stopped = false
-  private handlers: Record<string, Array<(e?: UiohookMouseEvent) => void>> = {}
+  private handlers: Record<string, Array<() => void>> = {}
 
-  on(event: 'keydown' | 'mousedown' | 'wheel' | 'mousemove', listener: (e?: UiohookMouseEvent) => void): this {
+  on(event: 'keydown' | 'mousedown' | 'wheel' | 'mousemove', listener: () => void): this {
     if (!this.handlers[event]) this.handlers[event] = []
     this.handlers[event].push(listener)
     return this
@@ -33,9 +32,9 @@ class FakeUiohook implements UiohookLike {
     this.stopped = true
   }
 
-  emit(event: 'keydown' | 'mousedown' | 'wheel' | 'mousemove', payload?: UiohookMouseEvent): void {
+  emit(event: 'keydown' | 'mousedown' | 'wheel' | 'mousemove'): void {
     for (const fn of this.handlers[event] ?? []) {
-      fn(payload)
+      fn()
     }
   }
 }
@@ -106,64 +105,140 @@ describe('inputTracker service (fake hook)', () => {
     fakeHook.emit('keydown')
     fakeHook.emit('mousedown')
     fakeHook.emit('wheel')
-    fakeHook.emit('mousemove', { x: 0, y: 0 })
-    fakeHook.emit('mousemove', { x: 30, y: 40 })
-    expect(getCurrentStats()).toMatchObject({ keys: 0, clicks: 0, scrolls: 0, distancePx: 0 })
+    fakeHook.emit('mousemove')
+    expect(getCurrentStats()).toMatchObject({ keys: 0, clicks: 0, mouseActiveSeconds: 0 })
 
     // Start timer -> counts
     safeOnTimerResume('entry-1')
     fakeHook.emit('keydown')
     fakeHook.emit('keydown')
     fakeHook.emit('mousedown')
+    fakeHook.emit('mousemove')
+    currentNow += 1000
     fakeHook.emit('wheel')
-    fakeHook.emit('mousemove', { x: 0, y: 0 })
-    fakeHook.emit('mousemove', { x: 3, y: 4 }) // hypot = 5
     expect(getCurrentStats()).toMatchObject({
       keys: 2,
       clicks: 1,
-      scrolls: 1,
-      distancePx: 5,
+      mouseActiveSeconds: 2,
       entryId: 'entry-1'
     })
 
     // Pause -> flushes and stops counting
+    currentNow += 1000
     safeOnTimerPause()
     expect(insertedBuckets).toHaveLength(1)
     expect(insertedBuckets[0]).toMatchObject({
       entry_id: 'entry-1',
       key_count: 2,
       click_count: 1,
-      scroll_count: 1,
-      mouse_distance_px: 5
+      mouse_active_seconds: 2
     })
 
     fakeHook.emit('keydown')
+    fakeHook.emit('mousemove')
     expect(getCurrentStats().keys).toBe(0)
+    expect(getCurrentStats().mouseActiveSeconds).toBe(0)
   })
 
-  it('resets last mouse position when tracking begins so jump across pause is not counted', () => {
+  it('counts 1,000 mouse moves in the same second as mouseActiveSeconds = 1', () => {
+    settings.set('inputTrackingEnabled', 'true')
+    initInputTracker()
+    safeOnTimerResume('entry-1')
+
+    for (let i = 0; i < 1000; i++) {
+      fakeHook.emit('mousemove')
+    }
+    expect(getCurrentStats().mouseActiveSeconds).toBe(1)
+  })
+
+  it('counts a move and a wheel in the same second as 1', () => {
+    settings.set('inputTrackingEnabled', 'true')
+    initInputTracker()
+    safeOnTimerResume('entry-1')
+
+    fakeHook.emit('mousemove')
+    fakeHook.emit('wheel')
+    expect(getCurrentStats().mouseActiveSeconds).toBe(1)
+  })
+
+  it('counts moves in 3 different seconds as 3', () => {
+    settings.set('inputTrackingEnabled', 'true')
+    initInputTracker()
+    safeOnTimerResume('entry-1')
+
+    fakeHook.emit('mousemove')
+    currentNow += 1000
+    fakeHook.emit('mousemove')
+    currentNow += 1000
+    fakeHook.emit('wheel')
+    expect(getCurrentStats().mouseActiveSeconds).toBe(3)
+  })
+
+  it('ignores events while timer is stopped, paused, or idle (0)', () => {
     settings.set('inputTrackingEnabled', 'true')
     initInputTracker()
 
-    safeOnTimerResume('entry-1')
-    fakeHook.emit('mousemove', { x: 100, y: 100 })
-    fakeHook.emit('mousemove', { x: 103, y: 104 }) // +5
-    safeOnTimerPause()
-    expect(insertedBuckets[0].mouse_distance_px).toBe(5)
+    // Stopped
+    fakeHook.emit('keydown')
+    fakeHook.emit('mousedown')
+    fakeHook.emit('mousemove')
+    fakeHook.emit('wheel')
+    expect(getCurrentStats()).toMatchObject({ keys: 0, clicks: 0, mouseActiveSeconds: 0 })
 
-    // Resume at a far away coordinate -> first move only sets baseline, distance stays 0
+    // Running then paused (including idle auto-pause path which calls safeOnTimerPause)
     safeOnTimerResume('entry-1')
-    fakeHook.emit('mousemove', { x: 900, y: 900 })
-    expect(getCurrentStats().distancePx).toBe(0)
-    fakeHook.emit('mousemove', { x: 906, y: 908 }) // +10
-    expect(getCurrentStats().distancePx).toBe(10)
+    safeOnTimerPause()
+    currentNow += 1000
+    fakeHook.emit('keydown')
+    fakeHook.emit('mousedown')
+    fakeHook.emit('mousemove')
+    fakeHook.emit('wheel')
+    expect(getCurrentStats()).toMatchObject({ keys: 0, clicks: 0, mouseActiveSeconds: 0 })
+    expect(insertedBuckets).toHaveLength(0)
+  })
+
+  it('resets lastMouseSec on bucket rollover so first event in new bucket counts even in same second', () => {
+    settings.set('inputTrackingEnabled', 'true')
+    initInputTracker()
+    safeOnTimerResume('entry-1')
+
+    fakeHook.emit('keydown')
+    fakeHook.emit('mousemove')
+    expect(getCurrentStats().mouseActiveSeconds).toBe(1)
+
+    // Rollover after 60s without advancing currentNow second: keydown makes bucket non-empty so it flushes and resets lastMouseSec
+    vi.advanceTimersByTime(60_000)
+    expect(insertedBuckets).toHaveLength(1)
+    expect(insertedBuckets[0].mouse_active_seconds).toBe(0) // clamped to 0s since currentNow didn't advance
+
+    // First event in new bucket at the exact same currentNow second still counts
+    fakeHook.emit('mousemove')
+    expect(getCurrentStats().mouseActiveSeconds).toBe(1)
+  })
+
+  it('clamps mouseActiveSeconds to the bucket duration when flushing', () => {
+    settings.set('inputTrackingEnabled', 'true')
+    initInputTracker()
+    safeOnTimerResume('entry-1')
+
+    // Simulate 5 distinct seconds of activity in a 2-second bucket window
+    fakeHook.emit('mousemove')
+    currentNow += 1000
+    fakeHook.emit('mousemove')
+    currentNow += 1000
+    fakeHook.emit('mousemove')
+    // Rewind clock slightly so bucket duration is 2s while mouseActiveSeconds=3
+    currentNow -= 500
+    safeOnTimerPause()
+
+    expect(insertedBuckets).toHaveLength(1)
+    expect(insertedBuckets[0].mouse_active_seconds).toBe(2)
   })
 
   it('skips empty buckets on 60s flush and pause, and safeOnTimerPause is a no-op when not tracking', () => {
     settings.set('inputTrackingEnabled', 'true')
     initInputTracker()
 
-    // Pause when not tracking -> no-op
     safeOnTimerPause()
     expect(insertedBuckets).toHaveLength(0)
 
@@ -182,12 +257,13 @@ describe('inputTracker service (fake hook)', () => {
 
     fakeHook.emit('keydown')
     fakeHook.emit('keydown')
-    expect(sentMessages).toHaveLength(1) // throttled within 1s
+    expect(sentMessages).toHaveLength(1)
 
     currentNow += 1000
     fakeHook.emit('keydown')
     expect(sentMessages).toHaveLength(2)
 
+    currentNow += 59_000
     vi.advanceTimersByTime(60_000)
     expect(insertedBuckets).toHaveLength(1)
     expect(insertedBuckets[0].key_count).toBe(3)
@@ -233,8 +309,8 @@ describe('inputTracker service (fake hook)', () => {
   })
 
   it('starts counting immediately when enabled while timer is already running', () => {
-    initInputTracker() // disabled by default
-    safeOnTimerResume('entry-running') // recorded even while disabled
+    initInputTracker()
+    safeOnTimerResume('entry-running')
 
     const status = setInputTrackingEnabled(true)
     expect(status).toEqual({ available: true, enabled: true, reason: 'ok' })
@@ -243,6 +319,7 @@ describe('inputTracker service (fake hook)', () => {
     fakeHook.emit('keydown')
     expect(getCurrentStats()).toMatchObject({ keys: 1, entryId: 'entry-running' })
 
+    currentNow += 1000
     safeOnTimerPause()
     expect(insertedBuckets).toHaveLength(1)
     expect(insertedBuckets[0]).toMatchObject({ entry_id: 'entry-running', key_count: 1 })

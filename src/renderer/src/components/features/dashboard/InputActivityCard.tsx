@@ -2,7 +2,7 @@ import React from 'react'
 import type { InputStats, InputStatus, InputTotals } from '../../../../../preload'
 import { Card, CardHeader, CardTitle, CardContent } from '../../ui/Card'
 import { Badge } from '../../ui/Badge'
-import { Keyboard, MousePointerClick, ArrowUpDown, Move, AlertTriangle } from 'lucide-react'
+import { Keyboard, MousePointerClick, Mouse, AlertTriangle } from 'lucide-react'
 
 interface InputActivityCardProps {
   totals: InputTotals
@@ -12,15 +12,18 @@ interface InputActivityCardProps {
   busy?: boolean
 }
 
-function formatDistancePx(px: number): string {
-  const safe = Math.max(0, Math.round(px))
-  if (safe >= 1_000_000) {
-    return `${(safe / 1_000_000).toFixed(2)}M px`
+function formatMouseActivity(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds))
+  const hours = Math.floor(safe / 3600)
+  const mins = Math.floor((safe % 3600) / 60)
+  const secs = safe % 60
+  if (hours > 0) {
+    return `${hours}h ${mins}m ${secs}s`
   }
-  if (safe >= 1000) {
-    return `${(safe / 1000).toFixed(1)}k px`
+  if (mins > 0) {
+    return `${mins}m ${secs}s`
   }
-  return `${safe} px`
+  return `${secs}s`
 }
 
 function getStatusNotice(reason: InputStatus['reason']): string | null {
@@ -50,8 +53,7 @@ export function InputActivityCard({
 
   const displayKeys = totals.keys + (liveStats?.keys ?? 0)
   const displayClicks = totals.clicks + (liveStats?.clicks ?? 0)
-  const displayScrolls = totals.scrolls + (liveStats?.scrolls ?? 0)
-  const displayDistance = totals.distancePx + (liveStats?.distancePx ?? 0)
+  const displayMouseSeconds = totals.mouseActiveSeconds + (liveStats?.mouseActiveSeconds ?? 0)
 
   const badge = isEnabled ? (
     <Badge variant="success" dot>
@@ -114,7 +116,7 @@ export function InputActivityCard({
         )}
 
         {isEnabled && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
             <div className="rounded-xl border border-[#1e2333] bg-[#090a0f] p-3.5">
               <div className="flex items-center gap-2 text-xs font-medium text-[#94a3b8] uppercase tracking-wider">
                 <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
@@ -137,21 +139,11 @@ export function InputActivityCard({
 
             <div className="rounded-xl border border-[#1e2333] bg-[#090a0f] p-3.5">
               <div className="flex items-center gap-2 text-xs font-medium text-[#94a3b8] uppercase tracking-wider">
-                <ArrowUpDown className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Scrolls</span>
+                <Mouse className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Mouse activity</span>
               </div>
               <div className="mt-1.5 text-xl font-semibold text-[#f8fafc] tabular-nums">
-                {displayScrolls.toLocaleString()}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-[#1e2333] bg-[#090a0f] p-3.5">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#94a3b8] uppercase tracking-wider">
-                <Move className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Mouse Distance</span>
-              </div>
-              <div className="mt-1.5 text-xl font-semibold text-[#f8fafc] tabular-nums">
-                {formatDistancePx(displayDistance)}
+                {formatMouseActivity(displayMouseSeconds)}
               </div>
             </div>
           </div>

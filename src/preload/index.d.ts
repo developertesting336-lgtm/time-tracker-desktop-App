@@ -114,8 +114,7 @@ export interface InputStatus {
 export interface InputStats {
   keys: number
   clicks: number
-  scrolls: number
-  distancePx: number
+  mouseActiveSeconds: number
   bucketStart: number
   entryId: string | null
 }
@@ -123,8 +122,7 @@ export interface InputStats {
 export interface InputTotals {
   keys: number
   clicks: number
-  scrolls: number
-  distancePx: number
+  mouseActiveSeconds: number
 }
 
 export interface Api {
