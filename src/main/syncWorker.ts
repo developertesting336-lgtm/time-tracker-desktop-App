@@ -9,8 +9,56 @@ import {
   markEntriesFailed,
   getSyncStats
 } from './db'
-import { getServerUrl, getInternalAuthHeader, logoutDevice, hasDeviceToken } from './auth'
+import {
+  getServerUrl,
+  getAuthStatus,
+  getAccessToken,
+  forceRefreshAccessToken,
+  markSessionExpired
+} from './auth'
+import { refreshProjects } from './projectsService'
 import { onEntryFinalized } from './timerService'
+
+export interface SyncWorkerDeps {
+  getPendingClosedEntries?: typeof getPendingClosedEntries
+  markEntriesSynced?: typeof markEntriesSynced
+  markEntriesFailed?: typeof markEntriesFailed
+  getSyncStats?: typeof getSyncStats
+  getServerUrl?: typeof getServerUrl
+  getAuthStatus?: () => { authenticated: boolean; user: { id: string } | null }
+  getAccessToken?: typeof getAccessToken
+  forceRefreshAccessToken?: typeof forceRefreshAccessToken
+  markSessionExpired?: typeof markSessionExpired
+  refreshProjects?: () => Promise<unknown>
+  fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+  broadcastSyncState?: () => void
+}
+
+let deps: Required<SyncWorkerDeps> = createDefaultDeps()
+
+function createDefaultDeps(): Required<SyncWorkerDeps> {
+  return {
+    getPendingClosedEntries,
+    markEntriesSynced,
+    markEntriesFailed,
+    getSyncStats,
+    getServerUrl,
+    getAuthStatus,
+    getAccessToken,
+    forceRefreshAccessToken,
+    markSessionExpired,
+    refreshProjects,
+    fetchFn: (url: string, init?: RequestInit) => net.fetch(url, init) as unknown as Promise<Response>,
+    broadcastSyncState
+  }
+}
+
+export function _setSyncWorkerDepsForTest(overrides?: SyncWorkerDeps): void {
+  stopSyncWorker()
+  consecutiveFailures = 0
+  lastSyncError = null
+  deps = { ...createDefaultDeps(), ...overrides }
+}
 
 // Concurrency lock
 let isSyncRunning = false
@@ -37,7 +85,7 @@ let lastSyncError: string | null = null
  * Returns current sync state snapshot.
  */
 export function getSyncState(): SyncStateSnapshot {
-  const stats = getSyncStats()
+  const stats = deps.getSyncStats()
   return {
     isSyncing: isSyncRunning,
     ...stats,
@@ -90,23 +138,19 @@ export async function runSync(): Promise<void> {
     return
   }
 
-  // Check if authenticated
-  if (!hasDeviceToken()) {
-    return
-  }
-
-  const authHeader = getInternalAuthHeader()
-  if (!authHeader) {
+  // Check if authenticated (silent no-op when signed out)
+  const authStatus = deps.getAuthStatus()
+  if (!authStatus.authenticated || !authStatus.user) {
     return
   }
 
   isSyncRunning = true
-  broadcastSyncState()
+  deps.broadcastSyncState()
 
   try {
-    // 1. Fetch pending/failed closed entries (max 100)
+    // 1. Fetch pending/failed closed entries (max 100) for current user
     // Only closed entries (ended_at IS NOT NULL) are ever queried.
-    const pendingBatch = getPendingClosedEntries(100)
+    const pendingBatch = deps.getPendingClosedEntries(100)
     if (pendingBatch.length === 0) {
       console.log('[syncWorker] No closed pending entries to sync.')
       lastSyncError = null
@@ -115,6 +159,17 @@ export async function runSync(): Promise<void> {
     }
 
     console.log(`[syncWorker] Syncing ${pendingBatch.length} closed entries to backend...`)
+
+    let token: string
+    try {
+      token = await deps.getAccessToken()
+    } catch (tokenErr) {
+      if (!deps.getAuthStatus().authenticated) {
+        lastSyncError = 'Session expired. Sign in again to sync.'
+        return
+      }
+      throw tokenErr
+    }
 
     // 2. Convert integer ms timestamps to ISO strings for wire format (Requirement 4)
     const wireEntries = pendingBatch.map((entry) => {
@@ -144,28 +199,45 @@ export async function runSync(): Promise<void> {
       }
     })
 
-    const endpoint = `${getServerUrl()}/api/sync/push`
-    const response = await net.fetch(endpoint, {
+    const endpoint = `${deps.getServerUrl()}/api/sync/push`
+    const payloadBody = JSON.stringify({ entries: wireEntries })
+
+    let response = await deps.fetchFn(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: authHeader
+        Authorization: `Bearer ${token}`
       },
-      body: JSON.stringify({ entries: wireEntries })
+      body: payloadBody
     })
 
-    // 3. Handle 401 Unauthorized: clear token, notify renderer, KEEP all local data
+    // 3. Handle 401 Unauthorized: force refresh once and retry; if still 401, mark session expired
     if (response.status === 401) {
-      console.warn('[syncWorker] Received 401 Unauthorized. Clearing device token.')
-      logoutDevice()
-      lastSyncError = 'Session expired or token invalid. Please log in again.'
-
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send('auth:unauthorized')
+      try {
+        token = await deps.forceRefreshAccessToken()
+      } catch (refreshErr) {
+        if (!deps.getAuthStatus().authenticated) {
+          lastSyncError = 'Session expired. Sign in again to sync.'
+          return
         }
+        throw refreshErr
       }
-      return
+
+      response = await deps.fetchFn(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: payloadBody
+      })
+
+      if (response.status === 401) {
+        console.warn('[syncWorker] Received 401 Unauthorized after token refresh. Marking session expired.')
+        deps.markSessionExpired()
+        lastSyncError = 'Session expired. Sign in again to sync.'
+        return
+      }
     }
 
     if (!response.ok) {
@@ -183,21 +255,24 @@ export async function runSync(): Promise<void> {
 
     // 4. Mark accepted rows 'synced' in SQLite
     if (acceptedIds.length > 0) {
-      markEntriesSynced(acceptedIds)
+      deps.markEntriesSynced(acceptedIds)
       console.log(`[syncWorker] Successfully synced ${acceptedIds.length} entries.`)
     }
 
     // 5. Mark rejected rows 'failed' with last_error in SQLite
     if (rejectedItems.length > 0) {
-      markEntriesFailed(rejectedItems)
+      deps.markEntriesFailed(rejectedItems)
       console.warn(`[syncWorker] ${rejectedItems.length} entries rejected by server.`)
     }
 
     lastSyncError = null
     consecutiveFailures = 0
 
+    // Refresh project cache after sync
+    void deps.refreshProjects()
+
     // If there are more pending entries beyond the current batch of 100, schedule next batch immediately
-    const remaining = getPendingClosedEntries(1)
+    const remaining = deps.getPendingClosedEntries(1)
     if (remaining.length > 0) {
       setTimeout(() => runSync(), 500)
     }
@@ -218,7 +293,7 @@ export async function runSync(): Promise<void> {
     }, delayMs)
   } finally {
     isSyncRunning = false
-    broadcastSyncState()
+    deps.broadcastSyncState()
   }
 }
 

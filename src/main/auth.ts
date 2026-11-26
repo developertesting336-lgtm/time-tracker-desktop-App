@@ -555,18 +555,3 @@ export async function changePassword(
   emitAuthChanged()
   return { success: true }
 }
-
-/**
- * Temporary compatibility helpers for syncWorker until Sub-task D updates syncWorker.ts.
- */
-export function hasDeviceToken(): boolean {
-  return getAuthStatus().authenticated
-}
-
-export function getInternalAuthHeader(): string | null {
-  return accessToken ? `Bearer ${accessToken}` : null
-}
-
-export function logoutDevice(): void {
-  markSessionExpired()
-}
