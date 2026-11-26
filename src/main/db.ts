@@ -12,6 +12,12 @@ import { sanitizeString, normalizeAppName, isSystemActivity } from '../shared/ac
 export interface Project {
   id: string
   name: string
+  source?: 'local' | 'server'
+  is_personal?: number
+  archived?: number
+  my_role?: string | null
+  active?: number
+  server_updated_at?: string | null
 }
 
 export type SyncStatus = 'pending' | 'synced' | 'failed'
@@ -19,6 +25,7 @@ export type SyncStatus = 'pending' | 'synced' | 'failed'
 export interface TimeEntryRecord {
   id: string
   project_id: string | null
+  user_id?: string | null
   started_at: number
   ended_at: number | null
   duration_ms: number
@@ -373,32 +380,52 @@ function runVersionedMigrations(): void {
 
     console.log('[Database] Migration v5 applied successfully.')
   }
+
+  if (currentVersion < 6) {
+    console.log('[Database] Applying migration v6 (server projects & user_id)...')
+    withTransaction(db, () => {
+      const projCols = (db!.prepare('PRAGMA table_info(projects)').all() as { name: string }[]).map(
+        (c) => c.name
+      )
+      if (!projCols.includes('source')) {
+        db!.prepare("ALTER TABLE projects ADD COLUMN source TEXT NOT NULL DEFAULT 'local'").run()
+      }
+      if (!projCols.includes('is_personal')) {
+        db!.prepare('ALTER TABLE projects ADD COLUMN is_personal INTEGER NOT NULL DEFAULT 0').run()
+      }
+      if (!projCols.includes('archived')) {
+        db!.prepare('ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0').run()
+      }
+      if (!projCols.includes('my_role')) {
+        db!.prepare('ALTER TABLE projects ADD COLUMN my_role TEXT').run()
+      }
+      if (!projCols.includes('active')) {
+        db!.prepare('ALTER TABLE projects ADD COLUMN active INTEGER NOT NULL DEFAULT 1').run()
+      }
+      if (!projCols.includes('server_updated_at')) {
+        db!.prepare('ALTER TABLE projects ADD COLUMN server_updated_at TEXT').run()
+      }
+
+      const entryCols = (db!.prepare('PRAGMA table_info(time_entries)').all() as { name: string }[]).map(
+        (c) => c.name
+      )
+      if (!entryCols.includes('user_id')) {
+        db!.prepare('ALTER TABLE time_entries ADD COLUMN user_id TEXT').run()
+      }
+      db!.prepare('CREATE INDEX IF NOT EXISTS idx_time_entries_user_id ON time_entries(user_id)').run()
+
+      db!.exec('PRAGMA user_version = 6;')
+    })
+
+    console.log('[Database] Migration v6 applied successfully.')
+  }
 }
 
 /**
- * Seeds default projects on first run if the table is empty.
+ * Legacy seed hook retained as a no-op: new databases no longer seed fake local projects.
  */
 function seedDefaultProjects(): void {
-  if (!db) return
-
-  const row = db.prepare('SELECT COUNT(*) as count FROM projects').get() as { count: number }
-  if (row.count === 0) {
-    const defaultProjects = [
-      { id: randomUUID(), name: 'General' },
-      { id: randomUUID(), name: 'Project A' },
-      { id: randomUUID(), name: 'Project B' },
-      { id: randomUUID(), name: 'Client Work' }
-    ]
-
-    const insert = db.prepare('INSERT INTO projects (id, name) VALUES (?, ?)')
-    withTransaction(db, () => {
-      for (const p of defaultProjects) {
-        insert.run(p.id, p.name)
-      }
-    })
-
-    console.log('[Database] Seeded initial default projects.')
-  }
+  // No-op: projects now come from the server cache; existing local rows are preserved as source='local'.
 }
 
 // -------------------------------------------------------------
@@ -449,18 +476,20 @@ export function saveTimeEntry(entry: TimeEntryRecord): void {
   const syncAttempts = entry.sync_attempts ?? 0
   const lastError = entry.last_error ?? null
   const updatedAt = entry.updated_at ?? Date.now()
+  const userId = entry.user_id !== undefined ? entry.user_id : getSetting('current_user_id', '') || null
 
   database
     .prepare(
       `
       INSERT INTO time_entries (
-        id, project_id, started_at, ended_at, duration_ms, accumulated_ms,
+        id, project_id, user_id, started_at, ended_at, duration_ms, accumulated_ms,
         status, pause_reason, paused_at, last_heartbeat_at, recovered,
         sync_status, sync_attempts, last_error,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         project_id = excluded.project_id,
+        user_id = COALESCE(time_entries.user_id, excluded.user_id),
         started_at = excluded.started_at,
         ended_at = excluded.ended_at,
         duration_ms = excluded.duration_ms,
@@ -479,6 +508,7 @@ export function saveTimeEntry(entry: TimeEntryRecord): void {
     .run(
       entry.id,
       entry.project_id,
+      userId,
       entry.started_at,
       entry.ended_at,
       entry.duration_ms,
@@ -497,7 +527,7 @@ export function saveTimeEntry(entry: TimeEntryRecord): void {
 }
 
 /**
- * Retrieves closed entries that are pending or failed to sync,
+ * Retrieves closed entries that are pending or failed to sync for the current user,
  * along with their child activity segments.
  * Only closed entries (ended_at IS NOT NULL) are ever returned.
  */
@@ -505,16 +535,20 @@ export function getPendingClosedEntries(
   limit: number = 100
 ): Array<TimeEntryRecord & { segments: ActivitySegment[] }> {
   const database = getDb()
+  const currentUserId = getSetting('current_user_id', '')
+  if (!currentUserId) {
+    return []
+  }
   const entries = database
     .prepare(
       `
       SELECT * FROM time_entries
-      WHERE ended_at IS NOT NULL AND sync_status IN ('pending', 'failed')
+      WHERE ended_at IS NOT NULL AND sync_status IN ('pending', 'failed') AND user_id = ?
       ORDER BY updated_at ASC
       LIMIT ?
     `
     )
-    .all(limit) as unknown as TimeEntryRecord[]
+    .all(currentUserId, limit) as unknown as TimeEntryRecord[]
 
   const getSegments = database.prepare(
     'SELECT * FROM activity_segments WHERE entry_id = ? ORDER BY started_at ASC'
@@ -1000,4 +1034,132 @@ export function markInputBucketsSynced(ids: string[]): void {
     `
     )
     .run(...ids)
+}
+
+// -------------------------------------------------------------
+// Server Project Cache & Legacy Claim Methods (Desktop Login)
+// -------------------------------------------------------------
+
+export interface ServerProjectWire {
+  id: string
+  name: string
+  is_personal: boolean
+  archived: boolean
+  my_role: string | null
+  updated_at: string
+}
+
+/**
+ * Upserts server projects for the signed-in user.
+ * Marks any previously cached server projects absent from the response as active=0 (never deletes).
+ */
+export function upsertServerProjects(_userId: string, projects: ServerProjectWire[]): void {
+  const database = getDb()
+  withTransaction(database, () => {
+    if (projects.length === 0) {
+      database.prepare("UPDATE projects SET active = 0 WHERE source = 'server'").run()
+    } else {
+      const placeholders = projects.map(() => '?').join(',')
+      database
+        .prepare(`UPDATE projects SET active = 0 WHERE source = 'server' AND id NOT IN (${placeholders})`)
+        .run(...projects.map((p) => p.id))
+    }
+
+    const stmt = database.prepare(`
+      INSERT INTO projects (id, name, source, is_personal, archived, my_role, active, server_updated_at)
+      VALUES (?, ?, 'server', ?, ?, ?, 1, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        source = 'server',
+        is_personal = excluded.is_personal,
+        archived = excluded.archived,
+        my_role = excluded.my_role,
+        active = 1,
+        server_updated_at = excluded.server_updated_at
+    `)
+
+    for (const p of projects) {
+      stmt.run(
+        p.id,
+        p.name,
+        p.is_personal ? 1 : 0,
+        p.archived ? 1 : 0,
+        p.my_role,
+        p.updated_at
+      )
+    }
+  })
+}
+
+/**
+ * Returns selectable projects for the UI: active, non-archived server projects, Personal first then by name.
+ */
+export function getSelectableProjects(): Project[] {
+  const database = getDb()
+  return database
+    .prepare(
+      `
+      SELECT id, name, source, is_personal, archived, my_role, active, server_updated_at
+      FROM projects
+      WHERE source = 'server' AND active = 1 AND archived = 0
+      ORDER BY is_personal DESC, name COLLATE NOCASE ASC
+    `
+    )
+    .all() as unknown as Project[]
+}
+
+/**
+ * Resolves a project's display name from any row (including local/archived/inactive) for history views.
+ */
+export function getProjectName(id: string | null | undefined): string | null {
+  if (!id) return null
+  const database = getDb()
+  const row = database.prepare('SELECT name FROM projects WHERE id = ?').get(id) as
+    | { name: string }
+    | undefined
+  return row ? row.name : null
+}
+
+/**
+ * Deactivates all cached server projects (used on logout or user switch).
+ */
+export function clearServerProjectCache(): void {
+  const database = getDb()
+  database.prepare("UPDATE projects SET active = 0 WHERE source = 'server'").run()
+}
+
+/**
+ * First-login claim rule:
+ * Claims NULL-owner entries once (setting legacy_claimed=1) and remaps stopped+pending+local-project
+ * entries to the user's Personal project.
+ */
+export function claimLegacyEntriesForUser(userId: string): void {
+  const database = getDb()
+  if (getSetting('legacy_claimed', '') === '1') {
+    return
+  }
+
+  const now = Date.now()
+  const personalProjectId = `personal_${userId}`
+
+  withTransaction(database, () => {
+    database.prepare('UPDATE time_entries SET user_id = ? WHERE user_id IS NULL').run(userId)
+
+    database
+      .prepare(
+        `
+        UPDATE time_entries
+        SET project_id = ?, updated_at = ?
+        WHERE user_id = ?
+          AND status = 'stopped'
+          AND sync_status = 'pending'
+          AND project_id IN (SELECT id FROM projects WHERE source = 'local')
+      `
+      )
+      .run(personalProjectId, now, userId)
+
+    database
+      .prepare("INSERT INTO settings (key, value) VALUES ('legacy_claimed', '1') ON CONFLICT(key) DO UPDATE SET value = '1'")
+      .run()
+  })
 }
