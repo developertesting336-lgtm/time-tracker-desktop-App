@@ -1,16 +1,19 @@
 import React from 'react'
 import { TopBar, NavTab } from './TopBar'
-import { SyncStateSnapshot, AuthStatus } from '../../../../preload'
-import { Info, X } from 'lucide-react'
+import { SyncStateSnapshot, AuthStatus, TimerStatus } from '../../../../preload'
+import { Info, X, AlertTriangle } from 'lucide-react'
 
 interface AppShellProps {
   currentTab: NavTab
   onSelectTab: (tab: NavTab) => void
   syncState?: SyncStateSnapshot
   authStatus?: AuthStatus
+  timerStatus?: TimerStatus
   recoveryNotice?: string | null
   onDismissRecoveryNotice?: () => void
   onManualSync?: () => void
+  onSignOut?: () => void
+  onSignInFromBanner?: () => void
   children: React.ReactNode
 }
 
@@ -19,9 +22,12 @@ export function AppShell({
   onSelectTab,
   syncState,
   authStatus,
+  timerStatus,
   recoveryNotice,
   onDismissRecoveryNotice,
   onManualSync,
+  onSignOut,
+  onSignInFromBanner,
   children
 }: AppShellProps): React.JSX.Element {
   return (
@@ -32,8 +38,31 @@ export function AppShell({
         onSelectTab={onSelectTab}
         syncState={syncState}
         authStatus={authStatus}
+        timerStatus={timerStatus}
         onManualSync={onManualSync}
+        onSignOut={onSignOut}
       />
+
+      {/* Non-blocking Session Expired Banner while timer is open */}
+      {authStatus?.sessionExpired && (
+        <div className="px-6 lg:px-8 mt-4 max-w-[1400px] w-full mx-auto">
+          <div className="px-4 py-3 rounded-xl border border-amber-500/30 bg-amber-950/35 text-amber-200 flex items-center justify-between text-sm shadow-md">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+              <span>Session expired, sign in to sync</span>
+            </div>
+            {onSignInFromBanner && (
+              <button
+                type="button"
+                onClick={onSignInFromBanner}
+                className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-medium text-xs border border-amber-500/40 cursor-pointer transition-colors"
+              >
+                Sign in
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Crash Recovery Notice Banner */}
       {recoveryNotice && (

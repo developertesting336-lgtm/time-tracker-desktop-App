@@ -1,6 +1,6 @@
 import React from 'react'
-import { CloudCheck, RefreshCw, AlertCircle, ShieldAlert } from 'lucide-react'
-import { SyncStateSnapshot, AuthStatus } from '../../../../preload'
+import { CloudCheck, RefreshCw, AlertCircle, ShieldAlert, LogOut } from 'lucide-react'
+import { SyncStateSnapshot, AuthStatus, TimerStatus } from '../../../../preload'
 
 export type NavTab = 'dashboard' | 'timeline' | 'account'
 
@@ -9,7 +9,9 @@ interface TopBarProps {
   onSelectTab: (tab: NavTab) => void
   syncState?: SyncStateSnapshot
   authStatus?: AuthStatus
+  timerStatus?: TimerStatus
   onManualSync?: () => void
+  onSignOut?: () => void
 }
 
 export function TopBar({
@@ -17,8 +19,11 @@ export function TopBar({
   onSelectTab,
   syncState,
   authStatus,
-  onManualSync
+  timerStatus = 'stopped',
+  onManualSync,
+  onSignOut
 }: TopBarProps): React.JSX.Element {
+  const timerActive = timerStatus === 'running' || timerStatus === 'paused'
   const tabs: Array<{ id: NavTab; label: string }> = [
     { id: 'dashboard', label: 'Tracker' },
     { id: 'timeline', label: 'Timeline' },
@@ -47,8 +52,29 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Right Controls: Bigger Sync Status Pill (14px) */}
+      {/* Right Controls: User info, Sign out, Sync Status Pill */}
       <div className="flex items-center gap-3 shrink-0">
+        {authStatus?.user && (
+          <div className="hidden sm:flex items-center gap-2 pr-1">
+            <span className="text-sm font-medium text-[#e2e8f0] truncate max-w-[140px]">
+              {authStatus.user.name}
+            </span>
+            <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+              {authStatus.user.role}
+            </span>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                disabled={timerActive}
+                title={timerActive ? 'Stop the timer before signing out' : 'Sign out'}
+                className="p-1.5 rounded-lg text-[#94a3b8] hover:text-[#f8fafc] hover:bg-[#181c28] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
         {authStatus && (
           <div className="flex items-center">
             {!authStatus.encryptionAvailable ? (

@@ -23,6 +23,8 @@ import { NavTab } from './components/layout/TopBar'
 import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
+import { LoginPage } from './pages/LoginPage'
+import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
 
 function App(): React.JSX.Element {
   // 1. Navigation state
@@ -66,6 +68,7 @@ function App(): React.JSX.Element {
   // 7. Sync & Auth States
   const [syncState, setSyncState] = useState<SyncStateSnapshot | undefined>(undefined)
   const [authStatus, setAuthStatus] = useState<AuthStatus | undefined>(undefined)
+  const [showReauthLogin, setShowReauthLogin] = useState<boolean>(false)
 
   // 8. Input Tracking States (Phase 6.5)
   const [inputTotals, setInputTotals] = useState<InputTotals>({
@@ -393,17 +396,26 @@ function App(): React.JSX.Element {
     return () => unsubscribe()
   }, [])
 
-  // Subscribe to Auth unauthorized events
+  // Subscribe to Auth changes & unauthorized events
   useEffect(() => {
-    if (!window.api?.auth?.onUnauthorized) return
-
-    const unsubscribe = window.api.auth.onUnauthorized(() => {
+    const unsubUnauthorized = window.api?.auth?.onUnauthorized?.(() => {
       if (isMountedRef.current) {
         refreshAuthStatus()
       }
     })
+    const unsubChanged = window.api?.auth?.onChanged?.((status: AuthStatus) => {
+      if (isMountedRef.current) {
+        setAuthStatus(status)
+        if (status.authenticated) {
+          setShowReauthLogin(false)
+        }
+      }
+    })
 
-    return () => unsubscribe()
+    return () => {
+      unsubUnauthorized?.()
+      unsubChanged?.()
+    }
   }, [refreshAuthStatus])
 
   // Subscribe to Input Tracking stats updates from main process
@@ -521,15 +533,79 @@ function App(): React.JSX.Element {
     setCurrentTab('account')
   }
 
+  const handleSignOut = async (): Promise<void> => {
+    try {
+      const res = await window.api.auth.logout()
+      if (res.success) {
+        await refreshAuthStatus()
+        const dbProjects = await window.api.projects.getAll()
+        if (isMountedRef.current) {
+          setProjects(dbProjects)
+        }
+      }
+    } catch (err) {
+      console.error('Failed to sign out:', err)
+    }
+  }
+
+  const handleLoginSuccess = async (): Promise<void> => {
+    setShowReauthLogin(false)
+    await refreshAuthStatus()
+    if (window.api?.projects?.refresh) {
+      const refreshed = await window.api.projects.refresh()
+      if (isMountedRef.current) {
+        setProjects(refreshed)
+      }
+    }
+    if (window.api?.sync?.trigger) {
+      void window.api.sync.trigger()
+    }
+  }
+
+  if (authStatus === undefined) {
+    return <div className="h-screen w-screen bg-[#090a0f]" />
+  }
+
+  const timerActive = timerState.status === 'running' || timerState.status === 'paused'
+  const mustShowLogin =
+    showReauthLogin ||
+    (!authStatus.authenticated && !authStatus.sessionExpired) ||
+    (authStatus.sessionExpired && !timerActive)
+
+  if (mustShowLogin) {
+    return (
+      <LoginPage
+        authStatus={authStatus}
+        sessionExpiredNotice={authStatus.sessionExpired}
+        onLoginSuccess={handleLoginSuccess}
+        onCancelReauth={showReauthLogin && timerActive ? () => setShowReauthLogin(false) : undefined}
+      />
+    )
+  }
+
+  if (authStatus.authenticated && authStatus.mustChangePassword) {
+    return (
+      <MustChangePasswordPage
+        authStatus={authStatus}
+        timerStatus={timerState.status}
+        onPasswordChanged={refreshAuthStatus}
+        onLoggedOut={refreshAuthStatus}
+      />
+    )
+  }
+
   return (
     <AppShell
       currentTab={currentTab}
       onSelectTab={setCurrentTab}
       syncState={syncState}
       authStatus={authStatus}
+      timerStatus={timerState.status}
       recoveryNotice={recoveryNotice}
       onDismissRecoveryNotice={() => setRecoveryNotice(null)}
       onManualSync={handleTriggerSync}
+      onSignOut={handleSignOut}
+      onSignInFromBanner={() => setShowReauthLogin(true)}
     >
       {currentTab === 'dashboard' && (
         <DashboardPage
