@@ -15,6 +15,7 @@ interface DashboardPageProps {
   projects: Project[]
   selectedProjectId: string | null
   onSelectProject: (id: string | null) => void
+  onRefreshProjects?: () => Promise<void> | void
   onStartTimer: () => void
   onPauseTimer: () => void
   onResumeTimer: () => void
@@ -35,6 +36,7 @@ export function DashboardPage({
   projects,
   selectedProjectId,
   onSelectProject,
+  onRefreshProjects,
   onStartTimer,
   onPauseTimer,
   onResumeTimer,
@@ -73,6 +75,7 @@ export function DashboardPage({
             projects={projects}
             selectedProjectId={selectedProjectId}
             onSelectProject={onSelectProject}
+            onRefreshProjects={onRefreshProjects}
             onStart={onStartTimer}
             onPause={onPauseTimer}
             onResume={onResumeTimer}

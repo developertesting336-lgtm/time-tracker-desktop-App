@@ -529,6 +529,15 @@ function App(): React.JSX.Element {
     }
   }
 
+  const handleRefreshProjects = useCallback(async (): Promise<void> => {
+    if (window.api?.projects?.refresh) {
+      const refreshed = await window.api.projects.refresh()
+      if (isMountedRef.current) {
+        setProjects(refreshed)
+      }
+    }
+  }, [])
+
   const handleOpenAccount = async (): Promise<void> => {
     setCurrentTab('account')
   }
@@ -615,6 +624,7 @@ function App(): React.JSX.Element {
           projects={projects}
           selectedProjectId={effectiveSelectedProjectId}
           onSelectProject={setSelectedProjectId}
+          onRefreshProjects={handleRefreshProjects}
           onStartTimer={handleStartTimer}
           onPauseTimer={handlePauseTimer}
           onResumeTimer={handleResumeTimer}

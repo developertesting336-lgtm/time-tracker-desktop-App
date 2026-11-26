@@ -15,6 +15,7 @@ interface HeroTimerCardProps {
   projects: Project[]
   selectedProjectId: string | null
   onSelectProject: (id: string | null) => void
+  onRefreshProjects?: () => Promise<void> | void
   onStart: () => void
   onPause: () => void
   onResume: () => void
@@ -29,6 +30,7 @@ export function HeroTimerCard({
   projects,
   selectedProjectId,
   onSelectProject,
+  onRefreshProjects,
   onStart,
   onPause,
   onResume,
@@ -141,6 +143,7 @@ export function HeroTimerCard({
             projects={projects}
             selectedProjectId={selectedProjectId}
             onSelectProject={onSelectProject}
+            onRefreshProjects={onRefreshProjects}
             disabled={isRunning}
           />
         </div>
