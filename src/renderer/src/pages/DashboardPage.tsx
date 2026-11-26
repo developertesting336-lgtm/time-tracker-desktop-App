@@ -141,7 +141,7 @@ export function DashboardPage({
                       <span className={`w-3 h-3 rounded-full shrink-0 ${getProjectColor(entry.project_id)}`} />
                       <div className="min-w-0 flex items-center gap-3 flex-wrap">
                         <span className="font-semibold text-base text-[#f8fafc] truncate">
-                          {project ? project.name : 'No Project'}
+                          {project ? project.name : entry.project_name || 'No Project'}
                         </span>
                         <span className="text-sm text-[#94a3b8]">
                           {startTime} – {endTime}

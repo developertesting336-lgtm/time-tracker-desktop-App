@@ -18,13 +18,20 @@ import {
 } from './timerService'
 import { startPresenceService, stopPresenceService } from './services/presence'
 import {
-  getProjects,
+  getSelectableProjects,
+  getProjectName,
   getTodayEntries,
   getTodayActivity,
   getTodaySegments,
   getTodayInputTotals,
   closeDb
 } from './db'
+import {
+  initProjectsService,
+  refreshProjects,
+  refreshProjectsOnFocus,
+  stopProjectsService
+} from './projectsService'
 import {
   initInputTracker,
   shutdownInputTracker,
@@ -99,10 +106,13 @@ if (!gotSingleInstanceLock) {
   // Initialize SQLite database and evaluate quit/crash recovery
   initTimerService()
 
-  // Restore user auth session if refresh token is stored
-  restoreSessionOnLaunch().catch((err) => {
-    console.error('[App] Error restoring auth session:', err instanceof Error ? err.message : String(err))
-  })
+  // Initialize projects refresh service & restore user auth session
+  initProjectsService()
+  restoreSessionOnLaunch()
+    .then(() => refreshProjects())
+    .catch((err) => {
+      console.error('[App] Error restoring auth session:', err instanceof Error ? err.message : String(err))
+    })
 
   // -----------------------------------------------------------
   // Register IPC handlers with strict main-process validation
@@ -110,7 +120,11 @@ if (!gotSingleInstanceLock) {
 
   // Projects
   ipcMain.handle('projects:getAll', async () => {
-    return getProjects()
+    return getSelectableProjects()
+  })
+
+  ipcMain.handle('projects:refresh', async () => {
+    return refreshProjects()
   })
 
   // Timer Actions
@@ -151,7 +165,10 @@ if (!gotSingleInstanceLock) {
 
   // Entries & Activities
   ipcMain.handle('entries:getToday', async () => {
-    return getTodayEntries()
+    return getTodayEntries().map((entry) => ({
+      ...entry,
+      project_name: entry.project_id ? getProjectName(entry.project_id) : null
+    }))
   })
 
   ipcMain.handle('activity:getToday', async () => {
@@ -255,6 +272,10 @@ if (!gotSingleInstanceLock) {
     console.error('[App] Error initializing input tracker:', err)
   }
 
+  app.on('browser-window-focus', () => {
+    void refreshProjectsOnFocus()
+  })
+
   app.on('activate', function () {
     showMainWindow()
   })
@@ -264,6 +285,7 @@ app.on('before-quit', () => {
   console.log('[App] before-quit event: flushing state to SQLite.')
   setIsAppQuitting(true)
   stopSyncWorker()
+  stopProjectsService()
   flushTimerService()
   stopActivityPoller()
   stopPresenceService()

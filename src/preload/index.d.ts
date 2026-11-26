@@ -88,6 +88,7 @@ export interface TimeEntry {
   synced?: number
   created_at?: number
   updated_at: number | null
+  project_name?: string | null
 }
 
 export interface ActivityLog {
@@ -104,6 +105,9 @@ export interface ActivityLog {
 export interface Project {
   id: string
   name: string
+  is_personal?: number | boolean
+  archived?: number | boolean
+  my_role?: string | null
 }
 
 export type InputStatusReason =
@@ -156,6 +160,8 @@ export interface Api {
   }
   projects: {
     getAll: () => Promise<Project[]>
+    refresh: () => Promise<Project[]>
+    onChanged: (callback: () => void) => () => void
   }
   entries: {
     getToday: () => Promise<TimeEntry[]>

@@ -135,6 +135,11 @@ export function ProjectCombobox({
                   <div className="flex items-center gap-2.5 truncate">
                     <span className={cn('w-2.5 h-2.5 rounded-full shrink-0', getProjectColor(project.id))} />
                     <span className="truncate">{project.name}</span>
+                    {Boolean(project.is_personal) && (
+                      <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 shrink-0">
+                        Personal
+                      </span>
+                    )}
                   </div>
                   {isSelected && <Check className="w-4 h-4 text-indigo-400 shrink-0" />}
                 </button>

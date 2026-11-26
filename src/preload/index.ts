@@ -90,6 +90,7 @@ export interface TimeEntry {
   synced?: number
   created_at?: number
   updated_at: number | null
+  project_name?: string | null
 }
 
 export interface ActivityLog {
@@ -106,6 +107,9 @@ export interface ActivityLog {
 export interface Project {
   id: string
   name: string
+  is_personal?: number | boolean
+  archived?: number | boolean
+  my_role?: string | null
 }
 
 export type InputStatusReason =
@@ -188,7 +192,15 @@ const api = {
 
   // Projects & Entries
   projects: {
-    getAll: (): Promise<Project[]> => ipcRenderer.invoke('projects:getAll')
+    getAll: (): Promise<Project[]> => ipcRenderer.invoke('projects:getAll'),
+    refresh: (): Promise<Project[]> => ipcRenderer.invoke('projects:refresh'),
+    onChanged: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('projects:changed', listener)
+      return () => {
+        ipcRenderer.removeListener('projects:changed', listener)
+      }
+    }
   },
   entries: {
     getToday: (): Promise<TimeEntry[]> => ipcRenderer.invoke('entries:getToday')

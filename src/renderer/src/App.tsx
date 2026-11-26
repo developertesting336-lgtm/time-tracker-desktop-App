@@ -269,6 +269,36 @@ function App(): React.JSX.Element {
     return () => unsubscribe()
   }, [refreshTimelineData])
 
+  // Listen for project list refreshes from main process
+  useEffect(() => {
+    if (!window.api?.projects?.onChanged) return
+
+    const unsubscribe = window.api.projects.onChanged(() => {
+      window.api.projects
+        .getAll()
+        .then((dbProjects) => {
+          if (isMountedRef.current) {
+            setProjects(dbProjects)
+          }
+        })
+        .catch((err) => {
+          console.error('[App] Failed to reload projects:', err)
+        })
+    })
+
+    return () => unsubscribe()
+  }, [])
+
+  // Default to Personal project when timer is stopped and selection is empty or disappeared
+  const effectiveSelectedProjectId = useMemo(() => {
+    if (timerState.status !== 'stopped') return selectedProjectId
+    if (selectedProjectId !== null && projects.some((p) => p.id === selectedProjectId)) {
+      return selectedProjectId
+    }
+    const personal = projects.find((p) => Boolean(p.is_personal))
+    return personal ? personal.id : (projects[0]?.id ?? null)
+  }, [projects, selectedProjectId, timerState.status])
+
   // Refresh state when window is shown again from background tray
   useEffect(() => {
     const handleWindowShown = async () => {
@@ -449,7 +479,7 @@ function App(): React.JSX.Element {
   // Timer Actions
   const handleStartTimer = async (): Promise<void> => {
     try {
-      const newState = await window.api.timer.start(selectedProjectId)
+      const newState = await window.api.timer.start(effectiveSelectedProjectId)
       setTimerState(newState)
       await refreshTimelineData()
     } catch (err) {
@@ -507,7 +537,7 @@ function App(): React.JSX.Element {
           activityState={activityState}
           elapsedSeconds={displayElapsedSeconds}
           projects={projects}
-          selectedProjectId={selectedProjectId}
+          selectedProjectId={effectiveSelectedProjectId}
           onSelectProject={setSelectedProjectId}
           onStartTimer={handleStartTimer}
           onPauseTimer={handlePauseTimer}
