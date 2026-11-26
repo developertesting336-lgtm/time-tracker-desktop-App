@@ -531,6 +531,7 @@ function App(): React.JSX.Element {
         <AccountPage
           authStatus={authStatus}
           syncState={syncState}
+          timerStatus={timerState.status}
           onRefreshAuth={refreshAuthStatus}
           onManualSync={handleTriggerSync}
         />

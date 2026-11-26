@@ -40,10 +40,11 @@ import { initTray, destroyTray } from './tray'
 import { initAutoStart, shouldStartHidden } from './autoStart'
 import {
   getAuthStatus,
-  registerDevice,
-  loginWithToken,
-  logoutDevice,
-  setServerUrl
+  login,
+  logout,
+  changePassword,
+  setServerUrl,
+  restoreSessionOnLaunch
 } from './auth'
 import {
   initSyncWorker,
@@ -97,6 +98,11 @@ if (!gotSingleInstanceLock) {
 
   // Initialize SQLite database and evaluate quit/crash recovery
   initTimerService()
+
+  // Restore user auth session if refresh token is stored
+  restoreSessionOnLaunch().catch((err) => {
+    console.error('[App] Error restoring auth session:', err instanceof Error ? err.message : String(err))
+  })
 
   // -----------------------------------------------------------
   // Register IPC handlers with strict main-process validation
@@ -167,34 +173,42 @@ if (!gotSingleInstanceLock) {
   })
 
   // -----------------------------------------------------------
-  // Device Auth & Sync IPC Handlers
+  // User Auth & Sync IPC Handlers
   // -----------------------------------------------------------
   ipcMain.handle('auth:getStatus', async () => {
     return getAuthStatus()
   })
 
-  ipcMain.handle('auth:registerDevice', async (_event, serverUrl?: unknown, deviceName?: unknown) => {
-    const sUrl = typeof serverUrl === 'string' ? serverUrl : undefined
-    const dName = typeof deviceName === 'string' ? deviceName : undefined
-    return registerDevice(sUrl, dName)
-  })
-
-  ipcMain.handle('auth:loginWithToken', async (_event, token: unknown, serverUrl?: unknown) => {
-    if (typeof token !== 'string' || !token.trim()) {
-      return { success: false, error: 'Token string is required' }
+  ipcMain.handle(
+    'auth:login',
+    async (_event, serverUrl: unknown, email: unknown, password: unknown) => {
+      const sUrl = typeof serverUrl === 'string' ? serverUrl : undefined
+      if (typeof email !== 'string' || typeof password !== 'string') {
+        return { success: false, error: 'Email and password are required' }
+      }
+      return login(sUrl, email, password)
     }
-    const sUrl = typeof serverUrl === 'string' ? serverUrl : undefined
-    return loginWithToken(token.trim(), sUrl)
-  })
+  )
 
   ipcMain.handle('auth:logout', async () => {
-    return logoutDevice()
+    return logout()
   })
 
-  ipcMain.handle('auth:setServerUrl', async (_event, url: unknown) => {
-    if (typeof url === 'string') {
-      setServerUrl(url)
+  ipcMain.handle(
+    'auth:changePassword',
+    async (_event, currentPassword: unknown, newPassword: unknown) => {
+      if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+        return { success: false, error: 'Current and new passwords are required' }
+      }
+      return changePassword(currentPassword, newPassword)
     }
+  )
+
+  ipcMain.handle('auth:setServerUrl', async (_event, url: unknown) => {
+    if (typeof url !== 'string') {
+      return { success: false, error: 'Server URL must be a string' }
+    }
+    return setServerUrl(url)
   })
 
   ipcMain.handle('sync:getState', async () => {

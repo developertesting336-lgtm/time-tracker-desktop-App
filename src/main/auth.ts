@@ -1,185 +1,572 @@
 // src/main/auth.ts
-// Device authentication and registration management in the main process.
-// Raw tokens are securely stored using tokenStorage and never emitted over IPC.
+// User authentication, JWT access token memory cache, single-flight refresh rotation,
+// and offline session restoration. Never logs or exposes tokens or passwords.
 
-import { net } from 'electron'
+import { BrowserWindow, net } from 'electron'
 import * as os from 'os'
 import {
-  isEncryptionAvailable,
-  storeDeviceToken,
-  hasDeviceToken,
+  claimLegacyEntriesForUser,
+  clearServerProjectCache,
+  getActiveOrPausedEntry,
+  getSetting,
+  setSetting
+} from './db'
+import {
   clearDeviceToken,
-  getDeviceToken
+  clearRefreshToken,
+  getRefreshToken,
+  isEncryptionAvailable,
+  storeRefreshToken
 } from './tokenStorage'
-import { getSetting, setSetting } from './db'
-
-export { hasDeviceToken } from './tokenStorage'
 
 export const DEFAULT_SERVER_URL = 'http://localhost:3000'
 const SERVER_URL_KEY = 'sync_server_url'
+const AUTH_USER_KEY = 'auth_user'
+const CURRENT_USER_ID_KEY = 'current_user_id'
 const DEVICE_ID_KEY = 'device_id'
-const DEVICE_NAME_KEY = 'device_name'
+
+export type UserRole = 'admin' | 'manager' | 'employee'
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  role: UserRole
+}
 
 export interface AuthStatus {
-  isAuthenticated: boolean
-  encryptionAvailable: boolean
+  authenticated: boolean
+  user: AuthUser | null
+  mustChangePassword: boolean
   serverUrl: string
-  deviceId: string | null
-  deviceName: string
-  error?: string | null
+  sessionExpired: boolean
+  encryptionAvailable: boolean
+}
+
+interface CachedUserProfile extends AuthUser {
+  mustChangePassword: boolean
+}
+
+export interface AuthDeps {
+  fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
+  now?: () => number
+  getHostname?: () => string
+  getPlatform?: () => string
+  getSetting?: (key: string, defaultValue: string) => string
+  setSetting?: (key: string, value: string) => void
+  hasOpenTimer?: () => boolean
+  claimLegacyEntries?: (userId: string) => void
+  clearProjectCache?: () => void
+  onProjectsRefresh?: () => Promise<void> | void
+  emitEvent?: (channel: 'auth:changed' | 'auth:unauthorized', payload?: unknown) => void
+}
+
+let accessToken: string | null = null
+let accessTokenExpiresAt = 0
+let sessionExpired = false
+let refreshInFlight: Promise<string> | null = null
+
+let deps: Required<AuthDeps> = createDefaultDeps()
+
+function createDefaultDeps(): Required<AuthDeps> {
+  return {
+    fetchFn: (url: string, init?: RequestInit) => net.fetch(url, init),
+    now: () => Date.now(),
+    getHostname: () => os.hostname(),
+    getPlatform: () => process.platform,
+    getSetting,
+    setSetting,
+    hasOpenTimer: () => {
+      const entry = getActiveOrPausedEntry()
+      return entry !== null && (entry.status === 'running' || entry.status === 'paused')
+    },
+    claimLegacyEntries: claimLegacyEntriesForUser,
+    clearProjectCache: clearServerProjectCache,
+    onProjectsRefresh: () => {},
+    emitEvent: (channel, payload) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send(channel, payload)
+        }
+      }
+    }
+  }
+}
+
+export function _setAuthDepsForTest(overrides?: AuthDeps): void {
+  accessToken = null
+  accessTokenExpiresAt = 0
+  sessionExpired = false
+  refreshInFlight = null
+  deps = { ...createDefaultDeps(), ...overrides }
+}
+
+export function registerProjectsRefreshHook(fn: () => Promise<void> | void): void {
+  deps.onProjectsRefresh = fn
 }
 
 /**
- * Returns current API base URL from settings (defaults to http://localhost:3000).
+ * Validates server URL: requires https unless host is localhost or 127.0.0.1.
  */
+export function validateServerUrl(rawUrl: string): { valid: boolean; url?: string; error?: string } {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) {
+    return { valid: false, error: 'Server URL is required.' }
+  }
+
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return { valid: false, error: 'Invalid server URL format.' }
+  }
+
+  const isHttps = parsed.protocol === 'https:'
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+
+  if (!isHttps && !isLocalHttp) {
+    return {
+      valid: false,
+      error: 'HTTPS is required for non-local servers (HTTP is allowed only for localhost or 127.0.0.1).'
+    }
+  }
+
+  const normalized = parsed.toString().replace(/\/+$/, '')
+  return { valid: true, url: normalized }
+}
+
 export function getServerUrl(): string {
   try {
-    const url = getSetting(SERVER_URL_KEY, DEFAULT_SERVER_URL).trim()
-    return url.replace(/\/+$/, '') || DEFAULT_SERVER_URL
+    const url = deps.getSetting(SERVER_URL_KEY, DEFAULT_SERVER_URL).trim()
+    const check = validateServerUrl(url)
+    return check.valid && check.url ? check.url : DEFAULT_SERVER_URL
   } catch {
     return DEFAULT_SERVER_URL
   }
 }
 
-/**
- * Updates stored API base URL.
- */
-export function setServerUrl(url: string): void {
+export function setServerUrl(url: string): { success: boolean; error?: string } {
+  const check = validateServerUrl(url)
+  if (!check.valid || !check.url) {
+    return { success: false, error: check.error }
+  }
+  deps.setSetting(SERVER_URL_KEY, check.url)
+  emitAuthChanged()
+  return { success: true }
+}
+
+function getCachedProfile(): CachedUserProfile | null {
   try {
-    const cleanUrl = url.trim().replace(/\/+$/, '')
-    setSetting(SERVER_URL_KEY, cleanUrl || DEFAULT_SERVER_URL)
-  } catch (err) {
-    console.error('[auth] Error setting server URL:', err)
+    const raw = deps.getSetting(AUTH_USER_KEY, '')
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<CachedUserProfile>
+    if (!parsed.id || !parsed.email || !parsed.name || !parsed.role) return null
+    return {
+      id: parsed.id,
+      email: parsed.email,
+      name: parsed.name,
+      role: parsed.role,
+      mustChangePassword: Boolean(parsed.mustChangePassword)
+    }
+  } catch {
+    return null
+  }
+}
+
+function saveCachedProfile(profile: CachedUserProfile | null): void {
+  deps.setSetting(AUTH_USER_KEY, profile ? JSON.stringify(profile) : '')
+}
+
+function emitAuthChanged(): void {
+  try {
+    deps.emitEvent('auth:changed', getAuthStatus())
+  } catch {
+    // ignore
   }
 }
 
 /**
- * Returns authentication and credential availability status.
- * Note: Raw token is strictly withheld.
+ * Returns authentication status without any tokens.
  */
 export function getAuthStatus(): AuthStatus {
-  const encAvail = isEncryptionAvailable()
+  const cached = getCachedProfile()
+  const hasStoredRefresh = getRefreshToken() !== null
+  const authenticated =
+    !sessionExpired && cached !== null && (accessToken !== null || hasStoredRefresh)
+
   return {
-    isAuthenticated: encAvail && hasDeviceToken(),
-    encryptionAvailable: encAvail,
+    authenticated,
+    user: cached
+      ? {
+          id: cached.id,
+          email: cached.email,
+          name: cached.name,
+          role: cached.role
+        }
+      : null,
+    mustChangePassword: cached?.mustChangePassword ?? false,
     serverUrl: getServerUrl(),
-    deviceId: getSetting(DEVICE_ID_KEY, '') || null,
-    deviceName: getSetting(DEVICE_NAME_KEY, os.hostname())
+    sessionExpired,
+    encryptionAvailable: isEncryptionAvailable()
   }
 }
 
 /**
- * Registers this device with the backend server and stores the returned Bearer token.
+ * Signs in with email + password, binds device, persists encrypted refresh token,
+ * claims legacy local entries, and triggers project cache refresh.
  */
-export async function registerDevice(
-  serverUrl?: string,
-  deviceName?: string
-): Promise<{ success: boolean; deviceId?: string; error?: string }> {
+export async function login(
+  serverUrl: string | undefined,
+  email: string,
+  password: string
+): Promise<{ success: boolean; status?: AuthStatus; warning?: string; error?: string }> {
+  const targetUrl = serverUrl !== undefined ? serverUrl : getServerUrl()
+  const urlCheck = validateServerUrl(targetUrl)
+  if (!urlCheck.valid || !urlCheck.url) {
+    return { success: false, error: urlCheck.error }
+  }
+
+  const normalizedEmail = email.trim().toLowerCase()
+  if (!normalizedEmail || !password) {
+    return { success: false, error: 'Email and password are required.' }
+  }
+
+  let res: Response
   try {
-    if (!isEncryptionAvailable()) {
-      return {
-        success: false,
-        error: 'OS encryption (safeStorage) is unavailable on this system. Cannot store device token.'
-      }
-    }
-
-    if (serverUrl) {
-      setServerUrl(serverUrl)
-    }
-
-    const effectiveServerUrl = getServerUrl()
-    const effectiveDeviceName = (deviceName || getSetting(DEVICE_NAME_KEY, os.hostname())).trim()
-    setSetting(DEVICE_NAME_KEY, effectiveDeviceName)
-
-    const endpoint = `${effectiveServerUrl}/api/auth/register-device`
-    console.log(`[auth] Registering device "${effectiveDeviceName}" at ${endpoint}...`)
-
-    const response = await net.fetch(endpoint, {
+    res = await deps.fetchFn(`${urlCheck.url}/api/auth/login`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        device_name: effectiveDeviceName,
-        platform: process.platform,
-        hostname: os.hostname()
+        email: normalizedEmail,
+        password,
+        device: {
+          name: deps.getHostname(),
+          platform: deps.getPlatform(),
+          hostname: deps.getHostname()
+        }
       })
     })
-
-    if (!response.ok) {
-      const errText = await response.text()
-      const message = `Registration failed with HTTP ${response.status}: ${errText || response.statusText}`
-      console.error(`[auth] ${message}`)
-      return { success: false, error: message }
-    }
-
-    const data = (await response.json()) as { token?: string; device_id?: string }
-    if (!data.token) {
-      return { success: false, error: 'Server did not return an authentication token.' }
-    }
-
-    const storeResult = storeDeviceToken(data.token)
-    if (!storeResult.success) {
-      return { success: false, error: storeResult.error }
-    }
-
-    if (data.device_id) {
-      setSetting(DEVICE_ID_KEY, data.device_id)
-    }
-
-    console.log('[auth] Device registration successful.')
-    return { success: true, deviceId: data.device_id }
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.error('[auth] Network or server error during registration:', err)
-    return { success: false, error: `Could not connect to server: ${msg}` }
+  } catch {
+    return { success: false, error: 'Cannot reach server' }
   }
-}
 
-/**
- * Manually logs in / pairs using an existing Bearer token.
- */
-export function loginWithToken(
-  token: string,
-  serverUrl?: string
-): { success: boolean; error?: string } {
-  try {
-    if (!isEncryptionAvailable()) {
-      return {
-        success: false,
-        error: 'OS encryption (safeStorage) is unavailable on this system. Cannot store token.'
-      }
-    }
-
-    if (serverUrl) {
-      setServerUrl(serverUrl)
-    }
-
-    const result = storeDeviceToken(token)
-    if (result.success) {
-      console.log('[auth] Token stored successfully via manual entry.')
-    }
-    return result
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    return { success: false, error: msg }
+  if (res.status === 401) {
+    return { success: false, error: 'Invalid email or password' }
   }
-}
 
-/**
- * Logs out the device by clearing stored tokens and credentials.
- */
-export function logoutDevice(): { success: boolean } {
+  if (!res.ok) {
+    return { success: false, error: `Sign-in failed (HTTP ${res.status})` }
+  }
+
+  const data = (await res.json()) as {
+    access_token?: string
+    refresh_token?: string
+    expires_in?: number
+    device_id?: string
+    user?: {
+      id: string
+      email: string
+      name: string
+      role: UserRole
+      must_change_password: boolean
+    }
+  }
+
+  if (!data.access_token || !data.refresh_token || !data.user) {
+    return { success: false, error: 'Invalid server response during sign-in.' }
+  }
+
+  const prevUserId = deps.getSetting(CURRENT_USER_ID_KEY, '')
+  if (prevUserId && prevUserId !== data.user.id && deps.hasOpenTimer()) {
+    return {
+      success: false,
+      error: 'Stop the timer for the other account first.'
+    }
+  }
+
+  if (prevUserId && prevUserId !== data.user.id) {
+    deps.clearProjectCache()
+  }
+
+  const expiresInSec = typeof data.expires_in === 'number' ? data.expires_in : 900
+  accessToken = data.access_token
+  accessTokenExpiresAt = deps.now() + expiresInSec * 1000
+  sessionExpired = false
+
+  const storeRes = storeRefreshToken(data.refresh_token)
   clearDeviceToken()
-  setSetting(DEVICE_ID_KEY, '')
-  console.log('[auth] Device logged out.')
+
+  deps.setSetting(SERVER_URL_KEY, urlCheck.url)
+  deps.setSetting(CURRENT_USER_ID_KEY, data.user.id)
+  if (data.device_id) {
+    deps.setSetting(DEVICE_ID_KEY, data.device_id)
+  }
+
+  saveCachedProfile({
+    id: data.user.id,
+    email: data.user.email,
+    name: data.user.name,
+    role: data.user.role,
+    mustChangePassword: Boolean(data.user.must_change_password)
+  })
+
+  deps.claimLegacyEntries(data.user.id)
+  emitAuthChanged()
+
+  try {
+    await deps.onProjectsRefresh()
+  } catch {
+    // non-blocking
+  }
+
+  return {
+    success: true,
+    status: getAuthStatus(),
+    warning: storeRes.success ? undefined : storeRes.error
+  }
+}
+
+/**
+ * Single-flight refresh rotation. Persists the new refresh token before returning.
+ */
+async function performRefresh(): Promise<string> {
+  const storedRefresh = getRefreshToken()
+  if (!storedRefresh) {
+    if (getCachedProfile()) {
+      sessionExpired = true
+      emitAuthChanged()
+    }
+    throw new Error('No refresh token available')
+  }
+
+  let res: Response
+  try {
+    res = await deps.fetchFn(`${getServerUrl()}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: storedRefresh })
+    })
+  } catch {
+    if (accessToken && deps.now() < accessTokenExpiresAt) {
+      return accessToken
+    }
+    throw new Error('Cannot reach server to refresh session')
+  }
+
+  if (res.status === 401) {
+    accessToken = null
+    accessTokenExpiresAt = 0
+    clearRefreshToken()
+    clearDeviceToken()
+    sessionExpired = true
+    deps.emitEvent('auth:unauthorized')
+    emitAuthChanged()
+    throw new Error('Session expired')
+  }
+
+  if (!res.ok) {
+    if (accessToken && deps.now() < accessTokenExpiresAt) {
+      return accessToken
+    }
+    throw new Error(`Refresh failed with HTTP ${res.status}`)
+  }
+
+  const data = (await res.json()) as {
+    access_token?: string
+    refresh_token?: string
+    expires_in?: number
+    user?: {
+      id: string
+      email: string
+      name: string
+      role: UserRole
+      must_change_password: boolean
+    }
+  }
+
+  if (!data.access_token || !data.refresh_token) {
+    throw new Error('Invalid refresh response')
+  }
+
+  // Persist rotated refresh token BEFORE returning new access token
+  storeRefreshToken(data.refresh_token)
+  const expiresInSec = typeof data.expires_in === 'number' ? data.expires_in : 900
+  accessToken = data.access_token
+  accessTokenExpiresAt = deps.now() + expiresInSec * 1000
+  sessionExpired = false
+
+  if (data.user) {
+    saveCachedProfile({
+      id: data.user.id,
+      email: data.user.email,
+      name: data.user.name,
+      role: data.user.role,
+      mustChangePassword: Boolean(data.user.must_change_password)
+    })
+  }
+
+  return accessToken
+}
+
+/**
+ * Returns a valid access token, refreshing single-flight if missing or expiring within 60s.
+ */
+export async function getAccessToken(): Promise<string> {
+  if (accessToken && deps.now() < accessTokenExpiresAt - 60_000) {
+    return accessToken
+  }
+
+  if (!refreshInFlight) {
+    refreshInFlight = performRefresh().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+/**
+ * Forces a single-flight refresh (used on HTTP 401 retry in syncWorker).
+ */
+export async function forceRefreshAccessToken(): Promise<string> {
+  if (!refreshInFlight) {
+    refreshInFlight = performRefresh().finally(() => {
+      refreshInFlight = null
+    })
+  }
+  return refreshInFlight
+}
+
+/**
+ * Marks the current session as expired without deleting local entries.
+ */
+export function markSessionExpired(): void {
+  accessToken = null
+  accessTokenExpiresAt = 0
+  clearRefreshToken()
+  clearDeviceToken()
+  sessionExpired = true
+  deps.emitEvent('auth:unauthorized')
+  emitAuthChanged()
+}
+
+/**
+ * Restores session on app launch using stored refresh token.
+ * Offline failures keep the cached session active so local tracking works.
+ */
+export async function restoreSessionOnLaunch(): Promise<void> {
+  const stored = getRefreshToken()
+  if (!stored) {
+    return
+  }
+
+  try {
+    await getAccessToken()
+    emitAuthChanged()
+  } catch {
+    // If 401 occurred, performRefresh already set sessionExpired=true.
+    // If offline/network error, keep cached user session active.
+  }
+}
+
+/**
+ * Signs out the current user. Refuses if a timer is running or paused.
+ * Never deletes local time entries.
+ */
+export async function logout(): Promise<{ success: boolean; error?: string }> {
+  if (deps.hasOpenTimer()) {
+    return { success: false, error: 'Stop the timer first before signing out.' }
+  }
+
+  const refreshToken = getRefreshToken()
+  if (refreshToken) {
+    try {
+      await deps.fetchFn(`${getServerUrl()}/api/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken })
+      })
+    } catch {
+      // Best-effort network call
+    }
+  }
+
+  accessToken = null
+  accessTokenExpiresAt = 0
+  sessionExpired = false
+  clearRefreshToken()
+  clearDeviceToken()
+  saveCachedProfile(null)
+  deps.setSetting(CURRENT_USER_ID_KEY, '')
+  deps.setSetting(DEVICE_ID_KEY, '')
+  deps.clearProjectCache()
+  emitAuthChanged()
+
   return { success: true }
 }
 
 /**
- * Exposes Bearer token internally to the sync worker module only.
+ * Changes the current user's password and clears mustChangePassword on success.
  */
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ success: boolean; error?: string }> {
+  if (!currentPassword || !newPassword || newPassword.length < 12) {
+    return { success: false, error: 'New password must be at least 12 characters.' }
+  }
+
+  let token: string
+  try {
+    token = await getAccessToken()
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : 'Not authenticated' }
+  }
+
+  let res: Response
+  try {
+    res = await deps.fetchFn(`${getServerUrl()}/api/auth/change-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword
+      })
+    })
+  } catch {
+    return { success: false, error: 'Cannot reach server' }
+  }
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      return { success: false, error: 'Current password is incorrect.' }
+    }
+    return { success: false, error: `Password change failed (HTTP ${res.status})` }
+  }
+
+  const cached = getCachedProfile()
+  if (cached) {
+    saveCachedProfile({ ...cached, mustChangePassword: false })
+  }
+  emitAuthChanged()
+  return { success: true }
+}
+
+/**
+ * Temporary compatibility helpers for syncWorker until Sub-task D updates syncWorker.ts.
+ */
+export function hasDeviceToken(): boolean {
+  return getAuthStatus().authenticated
+}
+
 export function getInternalAuthHeader(): string | null {
-  const token = getDeviceToken()
-  return token ? `Bearer ${token}` : null
+  return accessToken ? `Bearer ${accessToken}` : null
+}
+
+export function logoutDevice(): void {
+  markSessionExpired()
 }

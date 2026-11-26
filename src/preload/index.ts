@@ -46,13 +46,22 @@ export interface ActivitySegment {
 
 export type SyncStatus = 'pending' | 'synced' | 'failed'
 
+export type UserRole = 'admin' | 'manager' | 'employee'
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  role: UserRole
+}
+
 export interface AuthStatus {
-  isAuthenticated: boolean
-  encryptionAvailable: boolean
+  authenticated: boolean
+  user: AuthUser | null
+  mustChangePassword: boolean
   serverUrl: string
-  deviceId: string | null
-  deviceName: string
-  error?: string | null
+  sessionExpired: boolean
+  encryptionAvailable: boolean
 }
 
 export interface SyncStateSnapshot {
@@ -188,18 +197,27 @@ const api = {
   // Auth & Sync
   auth: {
     getStatus: (): Promise<AuthStatus> => ipcRenderer.invoke('auth:getStatus'),
-    registerDevice: (
-      serverUrl?: string,
-      deviceName?: string
-    ): Promise<{ success: boolean; deviceId?: string; error?: string }> =>
-      ipcRenderer.invoke('auth:registerDevice', serverUrl, deviceName),
-    loginWithToken: (
-      token: string,
-      serverUrl?: string
+    login: (
+      serverUrl: string | undefined,
+      email: string,
+      password: string
+    ): Promise<{ success: boolean; status?: AuthStatus; warning?: string; error?: string }> =>
+      ipcRenderer.invoke('auth:login', serverUrl, email, password),
+    logout: (): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke('auth:logout'),
+    changePassword: (
+      currentPassword: string,
+      newPassword: string
     ): Promise<{ success: boolean; error?: string }> =>
-      ipcRenderer.invoke('auth:loginWithToken', token, serverUrl),
-    logout: (): Promise<{ success: boolean }> => ipcRenderer.invoke('auth:logout'),
-    setServerUrl: (url: string): Promise<void> => ipcRenderer.invoke('auth:setServerUrl', url),
+      ipcRenderer.invoke('auth:changePassword', currentPassword, newPassword),
+    setServerUrl: (url: string): Promise<{ success: boolean; error?: string }> =>
+      ipcRenderer.invoke('auth:setServerUrl', url),
+    onChanged: (callback: (status: AuthStatus) => void): (() => void) => {
+      const listener = (_: IpcRendererEvent, status: AuthStatus): void => callback(status)
+      ipcRenderer.on('auth:changed', listener)
+      return () => {
+        ipcRenderer.removeListener('auth:changed', listener)
+      }
+    },
     onUnauthorized: (callback: () => void): (() => void) => {
       const listener = (): void => callback()
       ipcRenderer.on('auth:unauthorized', listener)

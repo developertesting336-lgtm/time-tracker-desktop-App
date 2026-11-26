@@ -44,13 +44,22 @@ export interface ActivitySegment {
 
 export type SyncStatus = 'pending' | 'synced' | 'failed'
 
+export type UserRole = 'admin' | 'manager' | 'employee'
+
+export interface AuthUser {
+  id: string
+  email: string
+  name: string
+  role: UserRole
+}
+
 export interface AuthStatus {
-  isAuthenticated: boolean
-  encryptionAvailable: boolean
+  authenticated: boolean
+  user: AuthUser | null
+  mustChangePassword: boolean
   serverUrl: string
-  deviceId: string | null
-  deviceName: string
-  error?: string | null
+  sessionExpired: boolean
+  encryptionAvailable: boolean
 }
 
 export interface SyncStateSnapshot {
@@ -153,16 +162,18 @@ export interface Api {
   }
   auth: {
     getStatus: () => Promise<AuthStatus>
-    registerDevice: (
-      serverUrl?: string,
-      deviceName?: string
-    ) => Promise<{ success: boolean; deviceId?: string; error?: string }>
-    loginWithToken: (
-      token: string,
-      serverUrl?: string
+    login: (
+      serverUrl: string | undefined,
+      email: string,
+      password: string
+    ) => Promise<{ success: boolean; status?: AuthStatus; warning?: string; error?: string }>
+    logout: () => Promise<{ success: boolean; error?: string }>
+    changePassword: (
+      currentPassword: string,
+      newPassword: string
     ) => Promise<{ success: boolean; error?: string }>
-    logout: () => Promise<{ success: boolean }>
-    setServerUrl: (url: string) => Promise<void>
+    setServerUrl: (url: string) => Promise<{ success: boolean; error?: string }>
+    onChanged: (callback: (status: AuthStatus) => void) => () => void
     onUnauthorized: (callback: () => void) => () => void
   }
   sync: {

@@ -82,7 +82,7 @@ export function TopBar({
                 <RefreshCw className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>{syncState.pendingCount} pending</span>
               </div>
-            ) : authStatus.isAuthenticated ? (
+            ) : authStatus.authenticated ? (
               <div
                 className="flex items-center gap-2 px-3.5 py-1.5 rounded-full text-sm font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 cursor-pointer hover:bg-emerald-500/25 transition-colors"
                 onClick={onManualSync}
