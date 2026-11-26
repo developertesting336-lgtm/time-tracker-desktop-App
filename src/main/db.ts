@@ -236,11 +236,19 @@ function runVersionedMigrations(): void {
         SET updated_at = COALESCE(ended_at, started_at)
         WHERE updated_at = 0 OR updated_at IS NULL
       `).run()
-      db!.prepare(`
-        UPDATE time_entries
-        SET last_heartbeat_at = COALESCE(last_seen_at, started_at)
-        WHERE last_heartbeat_at IS NULL
-      `).run()
+      if (cols.includes('last_seen_at')) {
+        db!.prepare(`
+          UPDATE time_entries
+          SET last_heartbeat_at = COALESCE(last_seen_at, started_at)
+          WHERE last_heartbeat_at IS NULL
+        `).run()
+      } else {
+        db!.prepare(`
+          UPDATE time_entries
+          SET last_heartbeat_at = started_at
+          WHERE last_heartbeat_at IS NULL
+        `).run()
+      }
 
       // 4. Activity segments table (Requirement D)
       db!.prepare(`
