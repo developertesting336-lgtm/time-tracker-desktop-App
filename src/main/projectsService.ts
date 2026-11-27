@@ -1,4 +1,4 @@
-import { BrowserWindow } from 'electron'
+import { broadcastToWindows } from './safeSend'
 import {
   getSelectableProjects,
   upsertServerProjects,
@@ -40,11 +40,7 @@ function createDefaultDeps(): Required<ProjectsServiceDeps> {
     upsertServerProjects,
     getSelectableProjects,
     emitProjectsChanged: () => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send('projects:changed')
-        }
-      }
+      broadcastToWindows('projects:changed')
     },
     now: () => Date.now()
   }

@@ -2,7 +2,8 @@
 // User authentication, JWT access token memory cache, single-flight refresh rotation,
 // and offline session restoration. Never logs or exposes tokens or passwords.
 
-import { BrowserWindow, net } from 'electron'
+import { net } from 'electron'
+import { broadcastToWindows } from './safeSend'
 import * as os from 'os'
 import {
   claimLegacyEntriesForUser,
@@ -84,11 +85,7 @@ function createDefaultDeps(): Required<AuthDeps> {
     clearProjectCache: clearServerProjectCache,
     onProjectsRefresh: () => {},
     emitEvent: (channel, payload) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          win.webContents.send(channel, payload)
-        }
-      }
+      broadcastToWindows(channel, payload)
     }
   }
 }

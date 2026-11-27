@@ -4,6 +4,7 @@
 // and state broadcast to renderer.
 
 import { app, BrowserWindow } from 'electron'
+import { broadcastToWindows } from './safeSend'
 import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
 import {
@@ -154,11 +155,7 @@ export function notifySegmentsChangedDebounced(): void {
   }
   segmentsChangedDebounceTimer = setTimeout(() => {
     segmentsChangedDebounceTimer = null
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('activity:segmentsChanged')
-      }
-    }
+    broadcastToWindows('activity:segmentsChanged')
   }, 500)
 }
 
@@ -178,12 +175,8 @@ export function getActivityState(): ActivityState {
  * Broadcasts current activity state to all open windows.
  */
 export function broadcastActivityState(): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send('activity:stateChanged', currentActivityState)
-      win.webContents.send('activity-changed', currentActivityState)
-    }
-  }
+  broadcastToWindows('activity:stateChanged', currentActivityState)
+  broadcastToWindows('activity-changed', currentActivityState)
 }
 
 /**

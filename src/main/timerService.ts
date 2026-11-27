@@ -4,7 +4,7 @@
 // heartbeat persistence to SQLite, reboot/crash recovery, and single-click resume without away time.
 
 import { randomUUID } from 'crypto'
-import { BrowserWindow } from 'electron'
+import { broadcastToWindows } from './safeSend'
 import {
   TimeEntryRecord,
   saveTimeEntry,
@@ -121,11 +121,7 @@ export function broadcastTimerState(): void {
       console.error('[timerService] Error in state listener:', err)
     }
   }
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send('timer:stateChanged', stateSnapshot)
-    }
-  }
+  broadcastToWindows('timer:stateChanged', stateSnapshot)
 }
 
 /**

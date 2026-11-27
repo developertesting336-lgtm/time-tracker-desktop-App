@@ -2,7 +2,8 @@
 // Background sync worker for batching and pushing closed entries to the backend.
 // Enforces exponential backoff with jitter, concurrency locking, and atomic state updates.
 
-import { net, BrowserWindow } from 'electron'
+import { net } from 'electron'
+import { broadcastToWindows } from './safeSend'
 import {
   getPendingEntriesForSync,
   markEntriesSynced,
@@ -113,11 +114,7 @@ export function getSyncState(): SyncStateSnapshot {
  */
 export function broadcastSyncState(): void {
   const snapshot = getSyncState()
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) {
-      win.webContents.send('sync:stateChanged', snapshot)
-    }
-  }
+  broadcastToWindows('sync:stateChanged', snapshot)
 }
 
 /**

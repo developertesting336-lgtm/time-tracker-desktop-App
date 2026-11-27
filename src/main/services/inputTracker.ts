@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'crypto'
 import { BrowserWindow, systemPreferences } from 'electron'
+import { safeSendToWindow } from '../safeSend'
 import { getSetting, insertInputBucket, setSetting } from '../db'
 
 export type InputStatusReason =
@@ -104,9 +105,7 @@ function scheduleBroadcast(): void {
   const snapshot = getCurrentStats()
   try {
     for (const win of deps.getWindows()) {
-      if (!win.isDestroyed()) {
-        win.webContents.send('input:statsChanged', snapshot)
-      }
+      safeSendToWindow(win, 'input:statsChanged', snapshot)
     }
   } catch (err) {
     console.error('[inputTracker] Failed to broadcast stats:', err)
