@@ -28,6 +28,8 @@ import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
 import { TeamView } from './pages/dashboard/TeamView'
+import { ProjectsView } from './pages/dashboard/ProjectsView'
+import { ReportsView } from './pages/dashboard/ReportsView'
 
 function App(): React.JSX.Element {
   // 1. Navigation state
@@ -700,11 +702,10 @@ function App(): React.JSX.Element {
               <OverviewView authStatus={authStatus} />
             ) : effectiveSection === 'team' ? (
               <TeamView authStatus={authStatus} />
+            ) : effectiveSection === 'projects' ? (
+              <ProjectsView />
             ) : (
-              <div className="rounded-2xl border border-[#1e2333] bg-[#0f1118] p-6">
-                <h1 className="text-lg font-semibold capitalize">{effectiveSection}</h1>
-                <p className="text-sm text-[#94a3b8] mt-1">Dashboard section loading…</p>
-              </div>
+              <ReportsView />
             )}
           </div>
         </main>
