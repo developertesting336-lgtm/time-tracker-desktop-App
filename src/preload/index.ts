@@ -227,6 +227,36 @@ export type ReportResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { status: number; message: string } }
 
+export interface TeamUser {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  is_active: boolean
+  must_change_password: boolean
+  failed_login_count: number
+  locked_until: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateUserInput {
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  temporary_password: string
+}
+
+export interface UpdateUserInput {
+  name?: string
+  role?: 'admin' | 'manager' | 'employee'
+  is_active?: boolean
+}
+
+export type UsersResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
 // Named, strictly validated API bridge
 const api = {
   // Timer Service
@@ -369,6 +399,15 @@ const api = {
       params: ReportsQueryParams
     ): Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>> =>
       ipcRenderer.invoke('reports:byDay', params)
+  },
+
+  // Admin User Management
+  users: {
+    list: (): Promise<UsersResult<TeamUser[]>> => ipcRenderer.invoke('users:list'),
+    create: (input: CreateUserInput): Promise<UsersResult<TeamUser>> =>
+      ipcRenderer.invoke('users:create', input),
+    update: (userId: string, updates: UpdateUserInput): Promise<UsersResult<TeamUser>> =>
+      ipcRenderer.invoke('users:update', userId, updates)
   },
 
   // Backward compatibility flat functions

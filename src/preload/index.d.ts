@@ -225,6 +225,36 @@ export type ReportResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { status: number; message: string } }
 
+export interface TeamUser {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  is_active: boolean
+  must_change_password: boolean
+  failed_login_count: number
+  locked_until: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateUserInput {
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  temporary_password: string
+}
+
+export interface UpdateUserInput {
+  name?: string
+  role?: 'admin' | 'manager' | 'employee'
+  is_active?: boolean
+}
+
+export type UsersResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
 export interface Api {
   timer: {
     start: (projectId?: string | null) => Promise<TimerState>
@@ -292,6 +322,11 @@ export interface Api {
     byDay: (
       params: ReportsQueryParams
     ) => Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>>
+  }
+  users: {
+    list: () => Promise<UsersResult<TeamUser[]>>
+    create: (input: CreateUserInput) => Promise<UsersResult<TeamUser>>
+    update: (userId: string, updates: UpdateUserInput) => Promise<UsersResult<TeamUser>>
   }
 
   // Compatibility methods

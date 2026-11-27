@@ -69,6 +69,13 @@ import {
   fetchReportByDay,
   ReportsQueryParams
 } from './reportsService'
+import {
+  listUsers,
+  createUser,
+  updateUser,
+  CreateUserInput,
+  UpdateUserInput
+} from './usersService'
 
 process.on('uncaughtException', (error) => {
   console.error('[Process] Uncaught exception:', error)
@@ -270,6 +277,17 @@ if (!gotSingleInstanceLock) {
   })
   ipcMain.handle('reports:byDay', async (_event, params: ReportsQueryParams) => {
     return fetchReportByDay(params)
+  })
+
+  // Admin User Management IPC Handlers
+  ipcMain.handle('users:list', async () => {
+    return listUsers()
+  })
+  ipcMain.handle('users:create', async (_event, input: CreateUserInput) => {
+    return createUser(input)
+  })
+  ipcMain.handle('users:update', async (_event, userId: string, updates: UpdateUserInput) => {
+    return updateUser(userId, updates)
   })
 
   // Input Tracking (opt-in, privacy-safe counts only)
