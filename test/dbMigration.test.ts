@@ -28,7 +28,13 @@ describe('Database migrations & v6 layer (db.ts)', () => {
 
     const db = getDb()
     const uv1 = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv1).toBe(6)
+    expect(uv1).toBe(7)
+
+    const bucketCols = (
+      db.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]
+    ).map((c) => c.name)
+    expect(bucketCols).toContain('sync_attempts')
+    expect(bucketCols).toContain('last_error')
 
     const tables = (
       db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]
@@ -51,10 +57,10 @@ describe('Database migrations & v6 layer (db.ts)', () => {
 
     closeDb()
 
-    // Second launch against same DB: no throw, user_version remains 6
+    // Second launch against same DB: no throw, user_version remains 7
     const db2 = getDb()
     const uv2 = (db2.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv2).toBe(6)
+    expect(uv2).toBe(7)
   })
 
   it('preserves last_seen_at -> last_heartbeat_at backfill on legacy DBs', async () => {
@@ -77,7 +83,7 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     const { getDb } = await import('../src/main/db')
     const db = getDb()
     const uv = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv).toBe(6)
+    expect(uv).toBe(7)
 
     const row = db
       .prepare('SELECT last_heartbeat_at FROM time_entries WHERE id = ?')
@@ -134,7 +140,12 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     } = await import('../src/main/db')
 
     const db = getDb()
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(6)
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(7)
+    const bucketCols = (
+      db.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]
+    ).map((c) => c.name)
+    expect(bucketCols).toContain('sync_attempts')
+    expect(bucketCols).toContain('last_error')
     expect(getProjectName('local-1')).toBe('General')
     expect(getSelectableProjects()).toEqual([]) // local projects hidden from selector
 

@@ -348,6 +348,7 @@ export function pauseTimer(
       pause_reason: reason,
       paused_at: effectivePauseTime,
       last_heartbeat_at: effectivePauseTime,
+      sync_status: 'pending',
       updated_at: now
     })
   }
@@ -390,6 +391,7 @@ export function resumeTimer(): TimerState {
       pause_reason: null,
       paused_at: null,
       last_heartbeat_at: now,
+      sync_status: 'pending',
       updated_at: now
     })
   }

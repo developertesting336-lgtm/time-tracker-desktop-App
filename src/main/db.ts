@@ -73,6 +73,8 @@ export interface InputBucketRecord {
   click_count: number
   mouse_active_seconds: number
   sync_status?: SyncStatus
+  sync_attempts?: number
+  last_error?: string | null
 }
 
 export interface InputTotals {
@@ -419,6 +421,27 @@ function runVersionedMigrations(): void {
 
     console.log('[Database] Migration v6 applied successfully.')
   }
+
+  if (currentVersion < 7) {
+    console.log('[Database] Applying migration v7 (input_buckets sync_attempts, last_error)...')
+    withTransaction(db, () => {
+      const bucketCols = (
+        db!.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]
+      ).map((c) => c.name)
+      if (!bucketCols.includes('sync_attempts')) {
+        db!.prepare(
+          'ALTER TABLE input_buckets ADD COLUMN sync_attempts INTEGER NOT NULL DEFAULT 0'
+        ).run()
+      }
+      if (!bucketCols.includes('last_error')) {
+        db!.prepare('ALTER TABLE input_buckets ADD COLUMN last_error TEXT').run()
+      }
+
+      db!.exec('PRAGMA user_version = 7;')
+    })
+
+    console.log('[Database] Migration v7 applied successfully.')
+  }
 }
 
 /**
@@ -651,7 +674,7 @@ export function updateHeartbeat(entryId: string, timestamp?: number): void {
     .prepare(
       `
       UPDATE time_entries
-      SET last_heartbeat_at = ?, updated_at = ?
+      SET last_heartbeat_at = ?, updated_at = ?, sync_status = 'pending'
       WHERE id = ? AND status = 'running'
     `
     )
@@ -698,6 +721,7 @@ export function stopAllActiveEntries(nowTimestamp?: number): void {
       SET status = 'stopped',
           ended_at = COALESCE(ended_at, ?),
           duration_ms = CASE WHEN duration_ms > 0 THEN duration_ms ELSE accumulated_ms + MAX(0, ? - started_at) END,
+          sync_status = 'pending',
           updated_at = ?
       WHERE status IN ('running', 'paused') OR ended_at IS NULL
     `
