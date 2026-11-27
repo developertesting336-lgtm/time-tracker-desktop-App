@@ -241,6 +241,7 @@ const api = {
   sync: {
     getState: (): Promise<SyncStateSnapshot> => ipcRenderer.invoke('sync:getState'),
     trigger: (): Promise<void> => ipcRenderer.invoke('sync:trigger'),
+    notifyOnline: (): void => ipcRenderer.send('network:online'),
     onStateChange: (callback: (state: SyncStateSnapshot) => void): (() => void) => {
       const listener = (_: IpcRendererEvent, state: SyncStateSnapshot): void => callback(state)
       ipcRenderer.on('sync:stateChanged', listener)

@@ -185,6 +185,7 @@ export interface Api {
   sync: {
     getState: () => Promise<SyncStateSnapshot>
     trigger: () => Promise<void>
+    notifyOnline: () => void
     onStateChange: (callback: (state: SyncStateSnapshot) => void) => () => void
   }
   input: {

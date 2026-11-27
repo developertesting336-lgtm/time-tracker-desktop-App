@@ -418,6 +418,15 @@ function App(): React.JSX.Element {
     }
   }, [refreshAuthStatus])
 
+  // Notify main process when browser/OS network comes back online
+  useEffect(() => {
+    const handleOnline = (): void => {
+      window.api?.sync?.notifyOnline?.()
+    }
+    window.addEventListener('online', handleOnline)
+    return () => window.removeEventListener('online', handleOnline)
+  }, [])
+
   // Subscribe to Input Tracking stats updates from main process
   useEffect(() => {
     if (!window.api?.input?.onStatsChanged) return

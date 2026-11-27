@@ -375,6 +375,26 @@ function stopRunningSyncInterval(): void {
 }
 
 /**
+ * Bounded sync flush for app quit: runs sync through the single-flight guard
+ * and resolves within timeoutMs so quit never hangs.
+ */
+export async function flushSyncOnQuit(timeoutMs: number = 2000): Promise<void> {
+  let timer: NodeJS.Timeout | null = null
+  try {
+    await Promise.race([
+      runSync().catch(() => {}),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+      })
+    ])
+  } finally {
+    if (timer) {
+      clearTimeout(timer)
+    }
+  }
+}
+
+/**
  * Initializes sync worker event hooks and periodic intervals.
  */
 export function initSyncWorker(): void {
@@ -384,15 +404,21 @@ export function initSyncWorker(): void {
     void runSync()
   })
 
-  // Hook 2: Sync every 2 minutes while a timer is running
+  // Hook 2: Sync every 2 minutes while a timer is running, and sync on pause
+  let lastStatus = getTimerState().status
   onTimerStateChange((state) => {
     if (state.status === 'running') {
       startRunningSyncInterval()
     } else {
       stopRunningSyncInterval()
     }
+    if (state.status === 'paused' && lastStatus !== 'paused') {
+      console.log('[syncWorker] Timer paused. Triggering sync.')
+      void runSync()
+    }
+    lastStatus = state.status
   })
-  if (getTimerState().status === 'running') {
+  if (lastStatus === 'running') {
     startRunningSyncInterval()
   }
 

@@ -13,7 +13,7 @@ import {
   onSystemIdle,
   startActivityPoller
 } from '../activityPoller'
-import { resetBackoffAndTrigger } from '../syncWorker'
+import { resetBackoffAndTrigger, runSync } from '../syncWorker'
 
 let idleCheckInterval: NodeJS.Timeout | null = null
 let isPresenceRunning = false
@@ -60,6 +60,8 @@ function handleSuspend(): void {
   if (timer.status === 'running') {
     pauseTimer('sleep', suspendTime)
   }
+
+  void runSync()
 }
 
 /**

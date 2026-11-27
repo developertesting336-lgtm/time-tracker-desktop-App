@@ -57,7 +57,9 @@ import {
   initSyncWorker,
   stopSyncWorker,
   getSyncState,
-  runSync
+  runSync,
+  flushSyncOnQuit,
+  resetBackoffAndTrigger
 } from './syncWorker'
 
 process.on('uncaughtException', (error) => {
@@ -110,6 +112,7 @@ if (!gotSingleInstanceLock) {
   initProjectsService()
   restoreSessionOnLaunch()
     .then(() => refreshProjects())
+    .then(() => runSync())
     .catch((err) => {
       console.error('[App] Error restoring auth session:', err instanceof Error ? err.message : String(err))
     })
@@ -236,6 +239,11 @@ if (!gotSingleInstanceLock) {
     await runSync()
   })
 
+  ipcMain.on('network:online', () => {
+    console.log('[App] Network online detected. Resetting sync backoff and triggering sync.')
+    resetBackoffAndTrigger()
+  })
+
   // Input Tracking (opt-in, privacy-safe counts only)
   ipcMain.handle('input:getTodayTotals', async () => {
     return getTodayInputTotals()
@@ -281,11 +289,15 @@ if (!gotSingleInstanceLock) {
   })
 })
 
-app.on('before-quit', () => {
-  console.log('[App] before-quit event: flushing state to SQLite.')
+let isQuittingFlushDone = false
+
+app.on('before-quit', (e) => {
+  if (isQuittingFlushDone) return
+  e.preventDefault()
+  isQuittingFlushDone = true
+
+  console.log('[App] before-quit event: flushing state to SQLite and running bounded sync.')
   setIsAppQuitting(true)
-  stopSyncWorker()
-  stopProjectsService()
   flushTimerService()
   stopActivityPoller()
   stopPresenceService()
@@ -294,12 +306,20 @@ app.on('before-quit', () => {
   } catch (err) {
     console.error('[App] Error shutting down input tracker:', err)
   }
-  destroyTray()
-  try {
-    closeDb()
-  } catch (err) {
-    console.error('[App] Error closing SQLite database on quit:', err)
-  }
+
+  flushSyncOnQuit(2000)
+    .catch(() => {})
+    .finally(() => {
+      stopSyncWorker()
+      stopProjectsService()
+      destroyTray()
+      try {
+        closeDb()
+      } catch (err) {
+        console.error('[App] Error closing SQLite database on quit:', err)
+      }
+      app.quit()
+    })
 })
 
 app.on('window-all-closed', () => {
