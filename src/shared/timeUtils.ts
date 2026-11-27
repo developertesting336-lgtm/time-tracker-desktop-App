@@ -35,6 +35,19 @@ export function formatTime(totalSeconds: number): string {
 }
 
 /**
+ * Formats a duration in milliseconds as "hh:mm" (floored whole minutes).
+ */
+export function formatDurationHhMm(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+    return '00:00'
+  }
+  const totalMinutes = Math.floor(durationMs / 60_000)
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
+}
+
+/**
  * Formats a duration in seconds into a friendly human-readable string.
  * Examples: "30s", "4m 3s", "1h 15m 20s", "1h 15m".
  */
