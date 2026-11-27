@@ -92,6 +92,7 @@ describe('syncWorker user-token tests', () => {
         .fn()
         .mockReturnValueOnce([makeEntry('e-1'), makeEntry('e-2')])
         .mockReturnValueOnce([]),
+      getPendingInputBuckets: () => [],
       markEntriesSynced: (ids) => synced.push(...ids),
       markEntriesFailed: (items) => failed.push(...items),
       getSyncStats: () => ({ pendingCount: 0, failedCount: 1, syncedCount: 1, lastSyncedAt: 2000 }),
@@ -134,6 +135,7 @@ describe('syncWorker user-token tests', () => {
         .fn()
         .mockReturnValueOnce([makeEntry('e-1')])
         .mockReturnValueOnce([]),
+      getPendingInputBuckets: () => [],
       markEntriesSynced: (ids) => synced.push(...ids),
       markEntriesFailed: () => {},
       getSyncStats: () => ({ pendingCount: 0, failedCount: 0, syncedCount: 1, lastSyncedAt: 2000 }),
@@ -163,6 +165,7 @@ describe('syncWorker user-token tests', () => {
         expiredCalls += 1
       },
       getPendingClosedEntries: () => [makeEntry('e-1')],
+      getPendingInputBuckets: () => [],
       markEntriesSynced: () => {},
       markEntriesFailed: () => {},
       getSyncStats: () => ({ pendingCount: 1, failedCount: 0, syncedCount: 0, lastSyncedAt: null }),

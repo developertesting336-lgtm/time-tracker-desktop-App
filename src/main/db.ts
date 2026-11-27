@@ -1055,24 +1055,32 @@ export function getTodayInputTotals(): InputTotals {
   }
 }
 
+export const MAX_BUCKET_SYNC_ATTEMPTS = 5
+
 /**
- * Returns pending input buckets belonging to closed time entries (ended_at IS NOT NULL),
- * regardless of whether the parent entry is already synced or in the current batch.
+ * Returns pending (or retryable failed) input buckets for the current user's time entries.
+ * Only buckets for open or closed entries belonging to the current user are returned.
  */
 export function getPendingInputBuckets(limit: number = 500): InputBucketRecord[] {
   const database = getDb()
+  const currentUserId = getSetting('current_user_id', '')
+  if (!currentUserId) {
+    return []
+  }
   return database
     .prepare(
       `
-      SELECT b.id, b.entry_id, b.bucket_start, b.key_count, b.click_count, b.mouse_active_seconds, b.sync_status
+      SELECT b.id, b.entry_id, b.bucket_start, b.key_count, b.click_count,
+             b.mouse_active_seconds, b.sync_status, b.sync_attempts, b.last_error
       FROM input_buckets b
       INNER JOIN time_entries t ON t.id = b.entry_id
-      WHERE b.sync_status = 'pending' AND t.ended_at IS NOT NULL
+      WHERE t.user_id = ?
+        AND (b.sync_status = 'pending' OR (b.sync_status = 'failed' AND b.sync_attempts < ?))
       ORDER BY b.bucket_start ASC
       LIMIT ?
     `
     )
-    .all(limit) as unknown as InputBucketRecord[]
+    .all(currentUserId, MAX_BUCKET_SYNC_ATTEMPTS, limit) as unknown as InputBucketRecord[]
 }
 
 /**
@@ -1086,11 +1094,33 @@ export function markInputBucketsSynced(ids: string[]): void {
     .prepare(
       `
       UPDATE input_buckets
-      SET sync_status = 'synced'
+      SET sync_status = 'synced', last_error = NULL
       WHERE id IN (${placeholders})
     `
     )
     .run(...ids)
+}
+
+/**
+ * Marks rejected input buckets as failed, recording the reason and incrementing sync_attempts.
+ */
+export function markInputBucketsFailed(failures: Array<{ id: string; error: string }>): void {
+  if (failures.length === 0) return
+  const database = getDb()
+  const stmt = database.prepare(
+    `
+    UPDATE input_buckets
+    SET sync_status = 'failed',
+        sync_attempts = sync_attempts + 1,
+        last_error = ?
+    WHERE id = ?
+  `
+  )
+  withTransaction(database, () => {
+    for (const item of failures) {
+      stmt.run(item.error, item.id)
+    }
+  })
 }
 
 // -------------------------------------------------------------

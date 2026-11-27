@@ -7,6 +7,9 @@ import {
   getPendingEntriesForSync,
   markEntriesSynced,
   markEntriesFailed,
+  getPendingInputBuckets,
+  markInputBucketsSynced,
+  markInputBucketsFailed,
   getSyncStats
 } from './db'
 import {
@@ -23,6 +26,9 @@ export interface SyncWorkerDeps {
   getPendingClosedEntries?: typeof getPendingEntriesForSync
   markEntriesSynced?: typeof markEntriesSynced
   markEntriesFailed?: typeof markEntriesFailed
+  getPendingInputBuckets?: typeof getPendingInputBuckets
+  markInputBucketsSynced?: typeof markInputBucketsSynced
+  markInputBucketsFailed?: typeof markInputBucketsFailed
   getSyncStats?: typeof getSyncStats
   getServerUrl?: typeof getServerUrl
   getAuthStatus?: () => { authenticated: boolean; user: { id: string } | null }
@@ -41,6 +47,9 @@ function createDefaultDeps(): Required<SyncWorkerDeps> {
     getPendingClosedEntries: getPendingEntriesForSync,
     markEntriesSynced,
     markEntriesFailed,
+    getPendingInputBuckets,
+    markInputBucketsSynced,
+    markInputBucketsFailed,
     getSyncStats,
     getServerUrl,
     getAuthStatus,
@@ -148,17 +157,19 @@ export async function runSync(): Promise<void> {
   deps.broadcastSyncState()
 
   try {
-    // 1. Fetch pending/failed closed entries (max 100) for current user
-    // Only closed entries (ended_at IS NOT NULL) are ever queried.
+    // 1. Fetch pending/failed entries (max 100) and pending input buckets (max 500)
     const pendingBatch = deps.getPendingClosedEntries(100)
-    if (pendingBatch.length === 0) {
-      console.log('[syncWorker] No closed pending entries to sync.')
+    const pendingBuckets = deps.getPendingInputBuckets(500)
+    if (pendingBatch.length === 0 && pendingBuckets.length === 0) {
+      console.log('[syncWorker] No pending entries or buckets to sync.')
       lastSyncError = null
       consecutiveFailures = 0
       return
     }
 
-    console.log(`[syncWorker] Syncing ${pendingBatch.length} closed entries to backend...`)
+    console.log(
+      `[syncWorker] Syncing ${pendingBatch.length} entries and ${pendingBuckets.length} input buckets to backend...`
+    )
 
     let token: string
     try {
@@ -199,8 +210,21 @@ export async function runSync(): Promise<void> {
       }
     })
 
+    const wireBuckets = pendingBuckets.map((b) => ({
+      id: b.id,
+      entry_id: b.entry_id,
+      bucket_start: new Date(b.bucket_start).toISOString(),
+      key_count: Math.max(0, Math.trunc(b.key_count)),
+      click_count: Math.max(0, Math.trunc(b.click_count)),
+      mouse_active_seconds: Math.min(3600, Math.max(0, Math.trunc(b.mouse_active_seconds)))
+    }))
+
     const endpoint = `${deps.getServerUrl()}/api/sync/push`
-    const payloadBody = JSON.stringify({ entries: wireEntries })
+    const payload: Record<string, unknown> = { entries: wireEntries }
+    if (wireBuckets.length > 0) {
+      payload.input_buckets = wireBuckets
+    }
+    const payloadBody = JSON.stringify(payload)
 
     let response = await deps.fetchFn(endpoint, {
       method: 'POST',
@@ -248,10 +272,14 @@ export async function runSync(): Promise<void> {
     const result = (await response.json()) as {
       accepted_ids?: string[]
       rejected?: Array<{ id: string; error: string }>
+      accepted_input_bucket_ids?: string[]
+      rejected_input_buckets?: Array<{ id: string; error: string }>
     }
 
     const acceptedIds = result.accepted_ids || []
     const rejectedItems = result.rejected || []
+    const acceptedBucketIds = result.accepted_input_bucket_ids || []
+    const rejectedBucketItems = result.rejected_input_buckets || []
 
     // 4. Mark accepted rows 'synced' in SQLite
     if (acceptedIds.length > 0) {
@@ -265,15 +293,29 @@ export async function runSync(): Promise<void> {
       console.warn(`[syncWorker] ${rejectedItems.length} entries rejected by server.`)
     }
 
+    // 6. Mark accepted/rejected input_buckets in SQLite
+    if (acceptedBucketIds.length > 0) {
+      deps.markInputBucketsSynced(acceptedBucketIds)
+      console.log(`[syncWorker] Successfully synced ${acceptedBucketIds.length} input buckets.`)
+    }
+
+    if (rejectedBucketItems.length > 0) {
+      deps.markInputBucketsFailed(rejectedBucketItems)
+      for (const item of rejectedBucketItems) {
+        console.warn(`[syncWorker] Input bucket ${item.id} rejected: ${item.error}`)
+      }
+    }
+
     lastSyncError = null
     consecutiveFailures = 0
 
     // Refresh project cache after sync
     void deps.refreshProjects()
 
-    // If there are more pending entries beyond the current batch of 100, schedule next batch immediately
-    const remaining = deps.getPendingClosedEntries(1)
-    if (remaining.length > 0) {
+    // If there are more pending entries or buckets beyond the current batch, schedule next batch
+    const remainingEntries = deps.getPendingClosedEntries(1)
+    const remainingBuckets = deps.getPendingInputBuckets(1)
+    if (remainingEntries.length > 0 || remainingBuckets.length > 0) {
       setTimeout(() => runSync(), 500)
     }
   } catch (err) {
