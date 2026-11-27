@@ -61,6 +61,13 @@ import {
   flushSyncOnQuit,
   resetBackoffAndTrigger
 } from './syncWorker'
+import {
+  fetchReportSummary,
+  fetchReportByUser,
+  fetchReportByProject,
+  fetchReportByDay,
+  ReportsQueryParams
+} from './reportsService'
 
 process.on('uncaughtException', (error) => {
   console.error('[Process] Uncaught exception:', error)
@@ -242,6 +249,20 @@ if (!gotSingleInstanceLock) {
   ipcMain.on('network:online', () => {
     console.log('[App] Network online detected. Resetting sync backoff and triggering sync.')
     resetBackoffAndTrigger()
+  })
+
+  // Admin / Manager Reports IPC Handlers
+  ipcMain.handle('reports:summary', async (_event, params: ReportsQueryParams) => {
+    return fetchReportSummary(params)
+  })
+  ipcMain.handle('reports:byUser', async (_event, params: ReportsQueryParams) => {
+    return fetchReportByUser(params)
+  })
+  ipcMain.handle('reports:byProject', async (_event, params: ReportsQueryParams) => {
+    return fetchReportByProject(params)
+  })
+  ipcMain.handle('reports:byDay', async (_event, params: ReportsQueryParams) => {
+    return fetchReportByDay(params)
   })
 
   // Input Tracking (opt-in, privacy-safe counts only)

@@ -140,6 +140,93 @@ export interface InputTotals {
   mouseActiveSeconds: number
 }
 
+export interface ReportsQueryParams {
+  from: string
+  to: string
+  project_id?: string
+  user_id?: string
+  limit?: number
+  offset?: number
+}
+
+export interface InputTotalsReport {
+  key_count: number
+  click_count: number
+  mouse_active_seconds: number
+}
+
+export interface OpenReportEntry {
+  id: string
+  user_id: string | null
+  user_name: string | null
+  user_email: string | null
+  project_id: string | null
+  project_name: string | null
+  device_name?: string | null
+  status: string
+  started_at: string
+}
+
+export interface ReportSummaryResponse {
+  from: string
+  to: string
+  totals: {
+    entry_count: number
+    total_duration_ms: number
+    flagged_entries_count: number
+    input_totals: InputTotalsReport
+  }
+  open_entries: {
+    count: number
+    entries: OpenReportEntry[]
+  }
+}
+
+export interface ReportByUserItem {
+  user_id: string | null
+  user_name: string
+  user_email: string | null
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  devices_used?: string[]
+  input_totals: InputTotalsReport
+}
+
+export interface ReportByProjectItem {
+  project_id: string | null
+  project_name: string
+  is_personal: boolean
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  input_totals: InputTotalsReport
+}
+
+export interface ReportByDayItem {
+  date: string
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  input_totals: InputTotalsReport
+}
+
+export interface PaginatedReportResponse<T> {
+  from: string
+  to: string
+  total: number
+  limit: number
+  offset: number
+  items: T[]
+}
+
+export type ReportResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
 // Named, strictly validated API bridge
 const api = {
   // Timer Service
@@ -264,6 +351,24 @@ const api = {
         ipcRenderer.removeListener('input:statsChanged', listener)
       }
     }
+  },
+
+  // Admin / Manager Reports
+  reports: {
+    summary: (params: ReportsQueryParams): Promise<ReportResult<ReportSummaryResponse>> =>
+      ipcRenderer.invoke('reports:summary', params),
+    byUser: (
+      params: ReportsQueryParams
+    ): Promise<ReportResult<PaginatedReportResponse<ReportByUserItem>>> =>
+      ipcRenderer.invoke('reports:byUser', params),
+    byProject: (
+      params: ReportsQueryParams
+    ): Promise<ReportResult<PaginatedReportResponse<ReportByProjectItem>>> =>
+      ipcRenderer.invoke('reports:byProject', params),
+    byDay: (
+      params: ReportsQueryParams
+    ): Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>> =>
+      ipcRenderer.invoke('reports:byDay', params)
   },
 
   // Backward compatibility flat functions
