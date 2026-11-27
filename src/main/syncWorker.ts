@@ -4,7 +4,7 @@
 
 import { net, BrowserWindow } from 'electron'
 import {
-  getPendingClosedEntries,
+  getPendingEntriesForSync,
   markEntriesSynced,
   markEntriesFailed,
   getSyncStats
@@ -20,7 +20,7 @@ import { refreshProjects } from './projectsService'
 import { onEntryFinalized } from './timerService'
 
 export interface SyncWorkerDeps {
-  getPendingClosedEntries?: typeof getPendingClosedEntries
+  getPendingClosedEntries?: typeof getPendingEntriesForSync
   markEntriesSynced?: typeof markEntriesSynced
   markEntriesFailed?: typeof markEntriesFailed
   getSyncStats?: typeof getSyncStats
@@ -38,7 +38,7 @@ let deps: Required<SyncWorkerDeps> = createDefaultDeps()
 
 function createDefaultDeps(): Required<SyncWorkerDeps> {
   return {
-    getPendingClosedEntries,
+    getPendingClosedEntries: getPendingEntriesForSync,
     markEntriesSynced,
     markEntriesFailed,
     getSyncStats,
@@ -186,8 +186,8 @@ export async function runSync(): Promise<void> {
         id: entry.id,
         project_id: entry.project_id,
         started_at: new Date(entry.started_at).toISOString(),
-        ended_at: entry.ended_at ? new Date(entry.ended_at).toISOString() : new Date().toISOString(),
-        duration_ms: entry.duration_ms,
+        ended_at: entry.ended_at ? new Date(entry.ended_at).toISOString() : null,
+        duration_ms: entry.ended_at ? entry.duration_ms : null,
         accumulated_ms: entry.accumulated_ms,
         status: entry.status,
         pause_reason: entry.pause_reason,

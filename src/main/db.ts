@@ -584,6 +584,39 @@ export function getPendingClosedEntries(
 }
 
 /**
+ * Retrieves pending or failed time entries (both open and closed) for the current user,
+ * along with their child activity segments.
+ */
+export function getPendingEntriesForSync(
+  limit: number = 100
+): Array<TimeEntryRecord & { segments: ActivitySegment[] }> {
+  const database = getDb()
+  const currentUserId = getSetting('current_user_id', '')
+  if (!currentUserId) {
+    return []
+  }
+  const entries = database
+    .prepare(
+      `
+      SELECT * FROM time_entries
+      WHERE sync_status IN ('pending', 'failed') AND user_id = ?
+      ORDER BY updated_at ASC
+      LIMIT ?
+    `
+    )
+    .all(currentUserId, limit) as unknown as TimeEntryRecord[]
+
+  const getSegments = database.prepare(
+    'SELECT * FROM activity_segments WHERE entry_id = ? ORDER BY started_at ASC'
+  )
+
+  return entries.map((entry) => ({
+    ...entry,
+    segments: getSegments.all(entry.id) as unknown as ActivitySegment[]
+  }))
+}
+
+/**
  * Marks time entries as successfully synced.
  */
 export function markEntriesSynced(ids: string[]): void {
