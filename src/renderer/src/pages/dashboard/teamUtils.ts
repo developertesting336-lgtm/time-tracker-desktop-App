@@ -5,15 +5,26 @@ export type TeamRoleFilter = 'all' | UserRole
 export type TeamStatusFilter = 'all' | 'active' | 'inactive'
 export type TeamSortOption = 'created_desc' | 'name_asc' | 'name_desc' | 'role_asc'
 
+export function scheduleDebounced(
+  prevTimer: ReturnType<typeof setTimeout> | null,
+  delayMs: number,
+  fn: () => void
+): ReturnType<typeof setTimeout> {
+  if (prevTimer !== null) {
+    clearTimeout(prevTimer)
+  }
+  return setTimeout(fn, delayMs)
+}
+
 export function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState<T>(value)
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const timer = scheduleDebounced(null, delayMs, () => {
       setDebounced(value)
-    }, delayMs)
+    })
     return () => {
-      window.clearTimeout(timer)
+      clearTimeout(timer)
     }
   }, [value, delayMs])
 
