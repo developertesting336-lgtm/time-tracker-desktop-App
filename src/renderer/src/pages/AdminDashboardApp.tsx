@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import {
   AuthStatus,
+  PaginatedReportResponse,
+  ReportByDayItem,
+  ReportByProjectItem,
+  ReportByUserItem,
   ReportSummaryResponse
 } from '../../../preload'
 import { formatDurationHhMm } from '../../../shared/timeUtils'
@@ -9,6 +13,7 @@ import { Button } from '../components/ui/Button'
 import { RefreshCw, AlertCircle, Clock, Activity, Flag } from 'lucide-react'
 
 type DashboardTab = 'summary' | 'by-user' | 'by-project' | 'by-day'
+const PAGE_LIMIT = 20
 
 function getDefaultUtcDates(): { from: string; to: string } {
   const now = new Date()
@@ -24,13 +29,17 @@ export function AdminDashboardApp(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<DashboardTab>('summary')
   const [fromDate, setFromDate] = useState(defaults.from)
   const [toDate, setToDate] = useState(defaults.to)
+  const [offset, setOffset] = useState(0)
 
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
+  const [byUser, setByUser] = useState<PaginatedReportResponse<ReportByUserItem> | null>(null)
+  const [byProject, setByProject] = useState<PaginatedReportResponse<ReportByProjectItem> | null>(null)
+  const [byDay, setByDay] = useState<PaginatedReportResponse<ReportByDayItem> | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const loadSummary = useCallback(async (): Promise<void> => {
+  const loadCurrentView = useCallback(async (): Promise<void> => {
     setLoading(true)
     setError(null)
     try {
@@ -45,33 +54,72 @@ export function AdminDashboardApp(): React.JSX.Element {
         return
       }
 
-      const res = await window.api.reports.summary({ from: fromDate, to: toDate })
-      if (!res.ok) {
-        setError(res.error.message)
-        return
+      if (activeTab === 'summary') {
+        const res = await window.api.reports.summary({ from: fromDate, to: toDate })
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        setSummary(res.data)
+      } else if (activeTab === 'by-user') {
+        const res = await window.api.reports.byUser({
+          from: fromDate,
+          to: toDate,
+          limit: PAGE_LIMIT,
+          offset
+        })
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        setByUser(res.data)
+      } else if (activeTab === 'by-project') {
+        const res = await window.api.reports.byProject({
+          from: fromDate,
+          to: toDate,
+          limit: PAGE_LIMIT,
+          offset
+        })
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        setByProject(res.data)
+      } else {
+        const res = await window.api.reports.byDay({
+          from: fromDate,
+          to: toDate,
+          limit: PAGE_LIMIT,
+          offset
+        })
+        if (!res.ok) {
+          setError(res.error.message)
+          return
+        }
+        setByDay(res.data)
       }
-      setSummary(res.data)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load summary.')
+      setError(err instanceof Error ? err.message : 'Failed to load report.')
     } finally {
       setLoading(false)
     }
-  }, [fromDate, toDate])
+  }, [activeTab, fromDate, toDate, offset])
 
   useEffect(() => {
     let cancelled = false
     Promise.resolve().then(() => {
       if (!cancelled) {
-        void loadSummary()
+        void loadCurrentView()
       }
     })
     return () => {
       cancelled = true
     }
-  }, [loadSummary])
+  }, [loadCurrentView])
 
   const openEntries = summary?.open_entries.entries ?? []
   const hasDeviceColumn = openEntries.some((e) => e.device_name !== undefined)
+  const hasUserDevicesColumn = (byUser?.items ?? []).some((u) => Array.isArray(u.devices_used))
 
   return (
     <div className="min-h-screen w-screen bg-[#090a0f] text-[#f8fafc] p-6">
@@ -94,7 +142,10 @@ export function AdminDashboardApp(): React.JSX.Element {
               <input
                 type="date"
                 value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
+                onChange={(e) => {
+                  setFromDate(e.target.value)
+                  setOffset(0)
+                }}
                 className="px-2.5 py-1.5 rounded-lg border border-[#2e354a] bg-[#0f1118] text-sm text-[#f8fafc]"
               />
             </label>
@@ -103,14 +154,17 @@ export function AdminDashboardApp(): React.JSX.Element {
               <input
                 type="date"
                 value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
+                onChange={(e) => {
+                  setToDate(e.target.value)
+                  setOffset(0)
+                }}
                 className="px-2.5 py-1.5 rounded-lg border border-[#2e354a] bg-[#0f1118] text-sm text-[#f8fafc]"
               />
             </label>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void loadSummary()}
+              onClick={() => void loadCurrentView()}
               disabled={loading}
               className="gap-1.5"
             >
@@ -133,7 +187,10 @@ export function AdminDashboardApp(): React.JSX.Element {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => {
+                setActiveTab(tab.id)
+                setOffset(0)
+              }}
               className={`px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer transition-colors ${
                 activeTab === tab.id
                   ? 'bg-indigo-600 text-white'
@@ -271,6 +328,243 @@ export function AdminDashboardApp(): React.JSX.Element {
             ) : null}
           </div>
         )}
+
+        {activeTab === 'by-user' && !error && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Time by User (Closed Entries)</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {loading && !byUser ? (
+                <div className="text-sm text-[#94a3b8] py-8 text-center">Loading users report…</div>
+              ) : !byUser || byUser.items.length === 0 ? (
+                <div className="text-sm text-[#94a3b8] py-8 text-center">
+                  No user time entries in this UTC date range.
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="text-xs uppercase text-[#94a3b8] border-b border-[#1e2333]">
+                        <tr>
+                          <th className="px-4 py-3">User</th>
+                          <th className="px-4 py-3">Duration (hh:mm)</th>
+                          <th className="px-4 py-3">Entries</th>
+                          <th className="px-4 py-3">Flagged</th>
+                          <th className="px-4 py-3">Open</th>
+                          <th className="px-4 py-3">Inputs (keys / clicks / active s)</th>
+                          {hasUserDevicesColumn && <th className="px-4 py-3">Devices</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1e2333]">
+                        {byUser.items.map((item, idx) => (
+                          <tr key={item.user_id ?? `user-${idx}`}>
+                            <td className="px-4 py-3 font-medium">
+                              <div>{item.user_name || 'Unknown'}</div>
+                              {item.user_email && (
+                                <div className="text-xs text-[#94a3b8]">{item.user_email}</div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold">
+                              {formatDurationHhMm(item.total_duration_ms)}
+                            </td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.entry_count}</td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.flagged_entries_count}</td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.open_entries_count}</td>
+                            <td className="px-4 py-3 font-mono text-xs text-[#94a3b8]">
+                              {item.input_totals.key_count.toLocaleString()} /{' '}
+                              {item.input_totals.click_count.toLocaleString()} /{' '}
+                              {item.input_totals.mouse_active_seconds.toLocaleString()}s
+                            </td>
+                            {hasUserDevicesColumn && (
+                              <td className="px-4 py-3 text-[#94a3b8]">
+                                {item.devices_used && item.devices_used.length > 0
+                                  ? item.devices_used.join(', ')
+                                  : '—'}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationBar
+                    total={byUser.total}
+                    limit={byUser.limit}
+                    offset={byUser.offset}
+                    loading={loading}
+                    onPrev={() => setOffset((prev) => Math.max(0, prev - PAGE_LIMIT))}
+                    onNext={() => setOffset((prev) => prev + PAGE_LIMIT)}
+                  />
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {activeTab === 'by-project' && !error && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Time by Project (Closed Entries)</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {loading && !byProject ? (
+                <div className="text-sm text-[#94a3b8] py-8 text-center">Loading projects report…</div>
+              ) : !byProject || byProject.items.length === 0 ? (
+                <div className="text-sm text-[#94a3b8] py-8 text-center">
+                  No project time entries in this UTC date range.
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="text-xs uppercase text-[#94a3b8] border-b border-[#1e2333]">
+                        <tr>
+                          <th className="px-4 py-3">Project</th>
+                          <th className="px-4 py-3">Scope</th>
+                          <th className="px-4 py-3">Duration (hh:mm)</th>
+                          <th className="px-4 py-3">Entries</th>
+                          <th className="px-4 py-3">Flagged</th>
+                          <th className="px-4 py-3">Open</th>
+                          <th className="px-4 py-3">Inputs (keys / clicks / active s)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1e2333]">
+                        {byProject.items.map((item, idx) => (
+                          <tr key={item.project_id ?? `project-${idx}`}>
+                            <td className="px-4 py-3 font-medium">
+                              {item.project_name || 'No Project'}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-[#94a3b8]">
+                              {item.is_personal ? 'Personal' : 'Team'}
+                            </td>
+                            <td className="px-4 py-3 font-mono font-semibold">
+                              {formatDurationHhMm(item.total_duration_ms)}
+                            </td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.entry_count}</td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.flagged_entries_count}</td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.open_entries_count}</td>
+                            <td className="px-4 py-3 font-mono text-xs text-[#94a3b8]">
+                              {item.input_totals.key_count.toLocaleString()} /{' '}
+                              {item.input_totals.click_count.toLocaleString()} /{' '}
+                              {item.input_totals.mouse_active_seconds.toLocaleString()}s
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationBar
+                    total={byProject.total}
+                    limit={byProject.limit}
+                    offset={byProject.offset}
+                    loading={loading}
+                    onPrev={() => setOffset((prev) => Math.max(0, prev - PAGE_LIMIT))}
+                    onNext={() => setOffset((prev) => prev + PAGE_LIMIT)}
+                  />
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {activeTab === 'by-day' && !error && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Time by Day (UTC, Closed Entries)</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {loading && !byDay ? (
+                <div className="text-sm text-[#94a3b8] py-8 text-center">Loading daily report…</div>
+              ) : !byDay || byDay.items.length === 0 ? (
+                <div className="text-sm text-[#94a3b8] py-8 text-center">
+                  No daily time entries in this UTC date range.
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="text-xs uppercase text-[#94a3b8] border-b border-[#1e2333]">
+                        <tr>
+                          <th className="px-4 py-3">Date (UTC)</th>
+                          <th className="px-4 py-3">Duration (hh:mm)</th>
+                          <th className="px-4 py-3">Entries</th>
+                          <th className="px-4 py-3">Flagged</th>
+                          <th className="px-4 py-3">Open</th>
+                          <th className="px-4 py-3">Inputs (keys / clicks / active s)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1e2333]">
+                        {byDay.items.map((item) => (
+                          <tr key={item.date}>
+                            <td className="px-4 py-3 font-mono font-medium">{item.date}</td>
+                            <td className="px-4 py-3 font-mono font-semibold">
+                              {formatDurationHhMm(item.total_duration_ms)}
+                            </td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.entry_count}</td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.flagged_entries_count}</td>
+                            <td className="px-4 py-3 text-[#cbd5e1]">{item.open_entries_count}</td>
+                            <td className="px-4 py-3 font-mono text-xs text-[#94a3b8]">
+                              {item.input_totals.key_count.toLocaleString()} /{' '}
+                              {item.input_totals.click_count.toLocaleString()} /{' '}
+                              {item.input_totals.mouse_active_seconds.toLocaleString()}s
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationBar
+                    total={byDay.total}
+                    limit={byDay.limit}
+                    offset={byDay.offset}
+                    loading={loading}
+                    onPrev={() => setOffset((prev) => Math.max(0, prev - PAGE_LIMIT))}
+                    onNext={() => setOffset((prev) => prev + PAGE_LIMIT)}
+                  />
+                </>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PaginationBar(props: {
+  total: number
+  limit: number
+  offset: number
+  loading: boolean
+  onPrev: () => void
+  onNext: () => void
+}): React.JSX.Element {
+  const { total, limit, offset, loading, onPrev, onNext } = props
+  const start = total === 0 ? 0 : offset + 1
+  const end = Math.min(offset + limit, total)
+  return (
+    <div className="flex items-center justify-between pt-4 mt-4 border-t border-[#1e2333] text-xs text-[#94a3b8]">
+      <span>
+        Showing {start}–{end} of {total}
+      </span>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onPrev}
+          disabled={loading || offset <= 0}
+        >
+          Previous
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onNext}
+          disabled={loading || offset + limit >= total}
+        >
+          Next
+        </Button>
       </div>
     </div>
   )
