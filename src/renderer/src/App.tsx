@@ -25,8 +25,16 @@ import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
+import { AdminDashboardApp } from './pages/AdminDashboardApp'
 
 function App(): React.JSX.Element {
+  const isDashboardView =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('view') === 'dashboard'
+
+  if (isDashboardView) {
+    return <AdminDashboardApp />
+  }
   // 1. Navigation state
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard')
 
@@ -624,6 +632,9 @@ function App(): React.JSX.Element {
       onManualSync={handleTriggerSync}
       onSignOut={handleSignOut}
       onSignInFromBanner={() => setShowReauthLogin(true)}
+      onOpenDashboard={() => {
+        void window.api?.dashboard?.open?.()
+      }}
     >
       {currentTab === 'dashboard' && (
         <DashboardPage

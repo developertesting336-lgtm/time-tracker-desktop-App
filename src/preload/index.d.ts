@@ -293,6 +293,9 @@ export interface Api {
       params: ReportsQueryParams
     ) => Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>>
   }
+  dashboard: {
+    open: () => Promise<{ opened: boolean; error?: string }>
+  }
 
   // Compatibility methods
   startTimer: (projectId?: string | null) => Promise<TimerState>

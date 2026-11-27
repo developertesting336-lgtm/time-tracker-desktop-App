@@ -14,6 +14,7 @@ interface AppShellProps {
   onManualSync?: () => void
   onSignOut?: () => void
   onSignInFromBanner?: () => void
+  onOpenDashboard?: () => void
   children: React.ReactNode
 }
 
@@ -28,6 +29,7 @@ export function AppShell({
   onManualSync,
   onSignOut,
   onSignInFromBanner,
+  onOpenDashboard,
   children
 }: AppShellProps): React.JSX.Element {
   return (
@@ -41,6 +43,7 @@ export function AppShell({
         timerStatus={timerStatus}
         onManualSync={onManualSync}
         onSignOut={onSignOut}
+        onOpenDashboard={onOpenDashboard}
       />
 
       {/* Non-blocking Session Expired Banner while timer is open */}

@@ -41,7 +41,9 @@ import {
 import {
   createMainWindow,
   showMainWindow,
-  setIsAppQuitting
+  setIsAppQuitting,
+  openDashboardWindow,
+  closeDashboardWindow
 } from './windowManager'
 import { initTray, destroyTray } from './tray'
 import { initAutoStart, shouldStartHidden } from './autoStart'
@@ -264,6 +266,9 @@ if (!gotSingleInstanceLock) {
   ipcMain.handle('reports:byDay', async (_event, params: ReportsQueryParams) => {
     return fetchReportByDay(params)
   })
+  ipcMain.handle('dashboard:open', async () => {
+    return openDashboardWindow()
+  })
 
   // Input Tracking (opt-in, privacy-safe counts only)
   ipcMain.handle('input:getTodayTotals', async () => {
@@ -333,6 +338,7 @@ app.on('before-quit', (e) => {
     .finally(() => {
       stopSyncWorker()
       stopProjectsService()
+      closeDashboardWindow()
       destroyTray()
       try {
         closeDb()

@@ -1,5 +1,5 @@
 import React from 'react'
-import { CloudCheck, RefreshCw, AlertCircle, ShieldAlert, LogOut } from 'lucide-react'
+import { CloudCheck, RefreshCw, AlertCircle, ShieldAlert, LogOut, BarChart3 } from 'lucide-react'
 import { SyncStateSnapshot, AuthStatus, TimerStatus } from '../../../../preload'
 
 export type NavTab = 'dashboard' | 'timeline' | 'account'
@@ -12,6 +12,7 @@ interface TopBarProps {
   timerStatus?: TimerStatus
   onManualSync?: () => void
   onSignOut?: () => void
+  onOpenDashboard?: () => void
 }
 
 export function TopBar({
@@ -21,9 +22,13 @@ export function TopBar({
   authStatus,
   timerStatus = 'stopped',
   onManualSync,
-  onSignOut
+  onSignOut,
+  onOpenDashboard
 }: TopBarProps): React.JSX.Element {
   const timerActive = timerStatus === 'running' || timerStatus === 'paused'
+  const canOpenDashboard =
+    Boolean(authStatus?.authenticated) &&
+    (authStatus?.user?.role === 'admin' || authStatus?.user?.role === 'manager')
   const tabs: Array<{ id: NavTab; label: string }> = [
     { id: 'dashboard', label: 'Tracker' },
     { id: 'timeline', label: 'Timeline' },
@@ -52,8 +57,19 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Right Controls: User info, Sign out, Sync Status Pill */}
+      {/* Right Controls: Dashboard button (admin/manager), User info, Sign out, Sync Status Pill */}
       <div className="flex items-center gap-3 shrink-0">
+        {canOpenDashboard && onOpenDashboard && (
+          <button
+            type="button"
+            onClick={onOpenDashboard}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-600/30 cursor-pointer transition-colors"
+            title="Open Admin/Manager Dashboard"
+          >
+            <BarChart3 className="w-4 h-4" />
+            <span>Dashboard</span>
+          </button>
+        )}
         {authStatus?.user && (
           <div className="hidden sm:flex items-center gap-2 pr-1">
             <span className="text-sm font-medium text-[#e2e8f0] truncate max-w-[140px]">
