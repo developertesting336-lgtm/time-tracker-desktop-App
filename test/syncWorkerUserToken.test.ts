@@ -18,7 +18,9 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('../src/main/timerService', () => ({
-  onEntryFinalized: vi.fn()
+  onEntryFinalized: vi.fn(),
+  onTimerStateChange: vi.fn(),
+  getTimerState: () => ({ status: 'stopped' })
 }))
 
 import { _setSyncWorkerDepsForTest, runSync, getSyncState } from '../src/main/syncWorker'

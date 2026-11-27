@@ -20,7 +20,7 @@ import {
   markSessionExpired
 } from './auth'
 import { refreshProjects } from './projectsService'
-import { onEntryFinalized } from './timerService'
+import { onEntryFinalized, onTimerStateChange, getTimerState } from './timerService'
 
 export interface SyncWorkerDeps {
   getPendingClosedEntries?: typeof getPendingEntriesForSync
@@ -64,20 +64,26 @@ function createDefaultDeps(): Required<SyncWorkerDeps> {
 
 export function _setSyncWorkerDepsForTest(overrides?: SyncWorkerDeps): void {
   stopSyncWorker()
+  inFlightSync = null
+  syncQueuedWhileRunning = false
   consecutiveFailures = 0
   lastSyncError = null
   deps = { ...createDefaultDeps(), ...overrides }
 }
 
-// Concurrency lock
+// Concurrency lock & single-flight queue
 let isSyncRunning = false
+let inFlightSync: Promise<void> | null = null
+let syncQueuedWhileRunning = false
 
 // Exponential backoff configuration (30s doubling, capped at 15 min = 900s)
 const BASE_BACKOFF_MS = 30 * 1000
 const MAX_BACKOFF_MS = 15 * 60 * 1000
+const RUNNING_SYNC_INTERVAL_MS = 2 * 60 * 1000
 let consecutiveFailures = 0
 let retryTimer: NodeJS.Timeout | null = null
 let fallbackPeriodicInterval: NodeJS.Timeout | null = null
+let runningSyncInterval: NodeJS.Timeout | null = null
 
 export interface SyncStateSnapshot {
   isSyncing: boolean
@@ -137,16 +143,28 @@ export function resetBackoffAndTrigger(): void {
 }
 
 /**
- * Main sync execution routine.
- * Pushes closed pending entries in batches of up to 100.
+ * Main sync execution routine with single-flight guard.
+ * If a sync is already in progress, queues at most one follow-up run.
  */
 export async function runSync(): Promise<void> {
-  // Prevent concurrent executions
-  if (isSyncRunning) {
-    console.log('[syncWorker] Sync already in progress, skipping duplicate trigger.')
-    return
+  if (inFlightSync) {
+    syncQueuedWhileRunning = true
+    console.log('[syncWorker] Sync already in progress, queued single follow-up trigger.')
+    return inFlightSync
   }
 
+  inFlightSync = executeSyncCycle().finally(() => {
+    inFlightSync = null
+    if (syncQueuedWhileRunning) {
+      syncQueuedWhileRunning = false
+      void runSync()
+    }
+  })
+
+  return inFlightSync
+}
+
+async function executeSyncCycle(): Promise<void> {
   // Check if authenticated (silent no-op when signed out)
   const authStatus = deps.getAuthStatus()
   if (!authStatus.authenticated || !authStatus.user) {
@@ -339,24 +357,53 @@ export async function runSync(): Promise<void> {
   }
 }
 
+function startRunningSyncInterval(): void {
+  if (runningSyncInterval) return
+  runningSyncInterval = setInterval(() => {
+    void runSync()
+  }, RUNNING_SYNC_INTERVAL_MS)
+  if (typeof runningSyncInterval.unref === 'function') {
+    runningSyncInterval.unref()
+  }
+}
+
+function stopRunningSyncInterval(): void {
+  if (runningSyncInterval) {
+    clearInterval(runningSyncInterval)
+    runningSyncInterval = null
+  }
+}
+
 /**
- * Initializes sync worker event hooks and periodic fallback interval.
+ * Initializes sync worker event hooks and periodic intervals.
  */
 export function initSyncWorker(): void {
   // Hook 1: Whenever a timer entry is stopped or recovered
   onEntryFinalized((_entryId) => {
     console.log('[syncWorker] Timer entry finalized. Triggering sync.')
-    runSync()
+    void runSync()
   })
 
-  // Hook 2: Periodic fallback interval (every 5 minutes)
+  // Hook 2: Sync every 2 minutes while a timer is running
+  onTimerStateChange((state) => {
+    if (state.status === 'running') {
+      startRunningSyncInterval()
+    } else {
+      stopRunningSyncInterval()
+    }
+  })
+  if (getTimerState().status === 'running') {
+    startRunningSyncInterval()
+  }
+
+  // Hook 3: Periodic fallback interval (every 5 minutes)
   fallbackPeriodicInterval = setInterval(() => {
-    runSync()
+    void runSync()
   }, 5 * 60 * 1000)
 
   // Run initial sync on startup
   setTimeout(() => {
-    runSync()
+    void runSync()
   }, 3000)
 
   console.log('[syncWorker] Sync worker initialized.')
@@ -366,6 +413,7 @@ export function initSyncWorker(): void {
  * Cleans up intervals and timers upon shutdown.
  */
 export function stopSyncWorker(): void {
+  stopRunningSyncInterval()
   if (retryTimer) {
     clearTimeout(retryTimer)
     retryTimer = null
@@ -375,4 +423,5 @@ export function stopSyncWorker(): void {
     fallbackPeriodicInterval = null
   }
   isSyncRunning = false
+  syncQueuedWhileRunning = false
 }
