@@ -370,9 +370,6 @@ const api = {
     ): Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>> =>
       ipcRenderer.invoke('reports:byDay', params)
   },
-  dashboard: {
-    open: (): Promise<{ opened: boolean; error?: string }> => ipcRenderer.invoke('dashboard:open')
-  },
 
   // Backward compatibility flat functions
   startTimer: (projectId?: string | null): Promise<TimerState> =>

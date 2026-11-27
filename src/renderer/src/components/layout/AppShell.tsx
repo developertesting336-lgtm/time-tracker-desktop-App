@@ -14,7 +14,7 @@ interface AppShellProps {
   onManualSync?: () => void
   onSignOut?: () => void
   onSignInFromBanner?: () => void
-  onOpenDashboard?: () => void
+  embedded?: boolean
   children: React.ReactNode
 }
 
@@ -29,11 +29,15 @@ export function AppShell({
   onManualSync,
   onSignOut,
   onSignInFromBanner,
-  onOpenDashboard,
+  embedded = false,
   children
 }: AppShellProps): React.JSX.Element {
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#090a0f] text-[#f8fafc]">
+    <div
+      className={`flex flex-col overflow-hidden bg-[#090a0f] text-[#f8fafc] ${
+        embedded ? 'h-full w-full' : 'h-screen w-screen'
+      }`}
+    >
       {/* Top Navigation & Status Bar */}
       <TopBar
         currentTab={currentTab}
@@ -43,7 +47,6 @@ export function AppShell({
         timerStatus={timerStatus}
         onManualSync={onManualSync}
         onSignOut={onSignOut}
-        onOpenDashboard={onOpenDashboard}
       />
 
       {/* Non-blocking Session Expired Banner while timer is open */}

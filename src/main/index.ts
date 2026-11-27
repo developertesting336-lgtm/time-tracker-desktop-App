@@ -42,8 +42,7 @@ import {
   createMainWindow,
   showMainWindow,
   setIsAppQuitting,
-  openDashboardWindow,
-  closeDashboardWindow
+  syncMainWindowSizeForRole
 } from './windowManager'
 import { initTray, destroyTray } from './tray'
 import { initAutoStart, shouldStartHidden } from './autoStart'
@@ -215,12 +214,18 @@ if (!gotSingleInstanceLock) {
       if (typeof email !== 'string' || typeof password !== 'string') {
         return { success: false, error: 'Email and password are required' }
       }
-      return login(sUrl, email, password)
+      const result = await login(sUrl, email, password)
+      if (result.success) {
+        syncMainWindowSizeForRole()
+      }
+      return result
     }
   )
 
   ipcMain.handle('auth:logout', async () => {
-    return logout()
+    const result = await logout()
+    syncMainWindowSizeForRole()
+    return result
   })
 
   ipcMain.handle(
@@ -265,9 +270,6 @@ if (!gotSingleInstanceLock) {
   })
   ipcMain.handle('reports:byDay', async (_event, params: ReportsQueryParams) => {
     return fetchReportByDay(params)
-  })
-  ipcMain.handle('dashboard:open', async () => {
-    return openDashboardWindow()
   })
 
   // Input Tracking (opt-in, privacy-safe counts only)
@@ -338,7 +340,6 @@ app.on('before-quit', (e) => {
     .finally(() => {
       stopSyncWorker()
       stopProjectsService()
-      closeDashboardWindow()
       destroyTray()
       try {
         closeDb()

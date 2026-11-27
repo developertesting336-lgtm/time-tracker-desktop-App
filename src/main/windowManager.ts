@@ -7,11 +7,35 @@ import { is } from '@electron-toolkit/utils'
 import { resumePollingImmediate, broadcastActivityState } from './activityPoller'
 import { broadcastTimerState } from './timerService'
 import { getAuthStatus } from './auth'
-import { canAccessReports } from './reportsService'
 
 let mainWindow: BrowserWindow | null = null
-let dashboardWindow: BrowserWindow | null = null
 let isQuitting = false
+
+function getWindowDimensionsForRole(): {
+  width: number
+  height: number
+  minWidth: number
+  minHeight: number
+} {
+  const status = getAuthStatus()
+  const isAdminOrManager =
+    status.authenticated &&
+    (status.user?.role === 'admin' || status.user?.role === 'manager')
+
+  if (isAdminOrManager) {
+    return { width: 1200, height: 760, minWidth: 960, minHeight: 640 }
+  }
+  return { width: 1200, height: 800, minWidth: 900, minHeight: 600 }
+}
+
+export function syncMainWindowSizeForRole(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const dims = getWindowDimensionsForRole()
+  mainWindow.setMinimumSize(dims.minWidth, dims.minHeight)
+  if (!mainWindow.isMaximized() && !mainWindow.isFullScreen()) {
+    mainWindow.setSize(dims.width, dims.height)
+  }
+}
 
 /**
  * Returns current isQuitting flag.
@@ -47,13 +71,14 @@ export function createMainWindow(showInitially: boolean = true): BrowserWindow {
   }
 
   nativeTheme.themeSource = 'dark'
+  const dims = getWindowDimensionsForRole()
 
   mainWindow = new BrowserWindow({
     title: 'Time Tracker',
-    width: 1200,
-    height: 800,
-    minWidth: 900,
-    minHeight: 600,
+    width: dims.width,
+    height: dims.height,
+    minWidth: dims.minWidth,
+    minHeight: dims.minHeight,
     backgroundColor: '#090a0f',
     show: false,
     autoHideMenuBar: true,
@@ -164,82 +189,4 @@ export function hideMainWindow(): void {
   } catch (err) {
     console.error('[windowManager] Error hiding main window:', err)
   }
-}
-
-/**
- * Opens the Admin/Manager Reports Dashboard in a separate BrowserWindow.
- * Enforces role gate in main process.
- */
-export function openDashboardWindow(): { opened: boolean; error?: string } {
-  const status = getAuthStatus()
-  if (!canAccessReports(status)) {
-    return {
-      opened: false,
-      error: 'Forbidden: dashboard access requires admin or manager role.'
-    }
-  }
-
-  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
-    if (dashboardWindow.isMinimized()) {
-      dashboardWindow.restore()
-    }
-    dashboardWindow.show()
-    dashboardWindow.focus()
-    return { opened: true }
-  }
-
-  nativeTheme.themeSource = 'dark'
-
-  dashboardWindow = new BrowserWindow({
-    title: 'Time Tracker — Dashboard',
-    width: 1280,
-    height: 860,
-    minWidth: 960,
-    minHeight: 640,
-    backgroundColor: '#090a0f',
-    show: false,
-    autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon: join(__dirname, '../../resources/icon.png') } : {}),
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false
-    }
-  })
-
-  dashboardWindow.on('ready-to-show', () => {
-    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
-      dashboardWindow.show()
-      dashboardWindow.focus()
-    }
-  })
-
-  dashboardWindow.on('closed', () => {
-    dashboardWindow = null
-  })
-
-  dashboardWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
-
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    const baseUrl = process.env['ELECTRON_RENDERER_URL']
-    const sep = baseUrl.includes('?') ? '&' : '?'
-    dashboardWindow.loadURL(`${baseUrl}${sep}view=dashboard`)
-  } else {
-    dashboardWindow.loadFile(join(__dirname, '../renderer/index.html'), {
-      query: { view: 'dashboard' }
-    })
-  }
-
-  return { opened: true }
-}
-
-export function closeDashboardWindow(): void {
-  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
-    dashboardWindow.close()
-  }
-  dashboardWindow = null
 }

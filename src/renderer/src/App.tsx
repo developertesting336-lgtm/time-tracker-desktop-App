@@ -19,24 +19,18 @@ import { TimelineActivityItem } from '../../shared/activityUtils'
 import { formatEpochTime } from '../../shared/timeUtils'
 
 import { AppShell } from './components/layout/AppShell'
+import { SidebarShell, SidebarSection } from './components/layout/SidebarShell'
 import { NavTab } from './components/layout/TopBar'
 import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
-import { AdminDashboardApp } from './pages/AdminDashboardApp'
 
 function App(): React.JSX.Element {
-  const isDashboardView =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('view') === 'dashboard'
-
-  if (isDashboardView) {
-    return <AdminDashboardApp />
-  }
   // 1. Navigation state
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard')
+  const [sidebarSection, setSidebarSection] = useState<SidebarSection>('overview')
 
   // 2. Projects State
   const [projects, setProjects] = useState<Project[]>([])
@@ -620,7 +614,7 @@ function App(): React.JSX.Element {
     )
   }
 
-  return (
+  const timerContent = (
     <AppShell
       currentTab={currentTab}
       onSelectTab={setCurrentTab}
@@ -632,9 +626,10 @@ function App(): React.JSX.Element {
       onManualSync={handleTriggerSync}
       onSignOut={handleSignOut}
       onSignInFromBanner={() => setShowReauthLogin(true)}
-      onOpenDashboard={() => {
-        void window.api?.dashboard?.open?.()
-      }}
+      embedded={
+        Boolean(authStatus.authenticated) &&
+        (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
+      }
     >
       {currentTab === 'dashboard' && (
         <DashboardPage
@@ -673,6 +668,40 @@ function App(): React.JSX.Element {
         />
       )}
     </AppShell>
+  )
+
+  const isAdminOrManager =
+    Boolean(authStatus.authenticated) &&
+    (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
+
+  if (!isAdminOrManager) {
+    return timerContent
+  }
+
+  const effectiveSection: SidebarSection =
+    sidebarSection === 'team' && authStatus.user?.role !== 'admin' ? 'overview' : sidebarSection
+
+  return (
+    <SidebarShell
+      activeSection={effectiveSection}
+      onSelectSection={setSidebarSection}
+      authStatus={authStatus}
+      timerStatus={timerState.status}
+      onSignOut={handleSignOut}
+    >
+      {effectiveSection === 'timer' ? (
+        timerContent
+      ) : (
+        <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+          <div className="max-w-[1200px] mx-auto">
+            <div className="rounded-2xl border border-[#1e2333] bg-[#0f1118] p-6">
+              <h1 className="text-lg font-semibold capitalize">{effectiveSection}</h1>
+              <p className="text-sm text-[#94a3b8] mt-1">Dashboard section loading…</p>
+            </div>
+          </div>
+        </main>
+      )}
+    </SidebarShell>
   )
 }
 
