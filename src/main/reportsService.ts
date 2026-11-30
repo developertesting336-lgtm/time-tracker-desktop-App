@@ -13,6 +13,7 @@ const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/
 export interface ReportsQueryParams {
   from: string
   to: string
+  tz?: string
   project_id?: string
   user_id?: string
   limit?: number
@@ -235,6 +236,9 @@ async function fetchReport<T>(
     limit: String(normalized.limit),
     offset: String(normalized.offset)
   })
+  if (typeof rawParams.tz === 'string' && rawParams.tz.trim()) {
+    qs.set('tz', rawParams.tz.trim())
+  }
   if (normalized.project_id) qs.set('project_id', normalized.project_id)
   if (normalized.user_id) qs.set('user_id', normalized.user_id)
 

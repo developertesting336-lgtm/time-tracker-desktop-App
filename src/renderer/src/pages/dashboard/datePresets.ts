@@ -19,6 +19,32 @@ export function getUtcDateRangeForPreset(
   }
 }
 
+function formatLocalYmd(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function getLocalDateRangeForPreset(
+  preset: Exclude<DatePreset, 'custom'>,
+  now: Date = new Date()
+): { from: string; to: string } {
+  const to = formatLocalYmd(now)
+  const fromDate = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+
+  if (preset === '7d') {
+    fromDate.setDate(fromDate.getDate() - 6)
+  } else if (preset === '30d') {
+    fromDate.setDate(fromDate.getDate() - 29)
+  }
+
+  return {
+    from: formatLocalYmd(fromDate),
+    to
+  }
+}
+
 export function formatLastUpdatedHhMm(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0')
   const mm = String(date.getMinutes()).padStart(2, '0')

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   AlertCircle,
   Clock,
@@ -26,7 +26,7 @@ import { formatDurationHhMm } from '../../../../shared/timeUtils'
 import { Card, CardContent } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { DashboardTopBar } from './DashboardTopBar'
-import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
+import { DatePreset, getLocalDateRangeForPreset } from './datePresets'
 import { useDebouncedValue } from './teamUtils'
 import { CreateUserModal } from './CreateUserModal'
 import { EditUserModal, EditableUserTarget } from './EditUserModal'
@@ -76,7 +76,11 @@ export function OverviewView({
 }: OverviewViewProps): React.JSX.Element {
   const isAdmin = authStatus.user?.role === 'admin'
   const currentUserId = authStatus.user?.id ?? ''
-  const initialRange = getUtcDateRangeForPreset('7d')
+  const userTimeZone = useMemo(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    []
+  )
+  const initialRange = getLocalDateRangeForPreset('7d')
 
   const [preset, setPreset] = useState<DatePreset>('7d')
   const [fromDate, setFromDate] = useState(initialRange.from)
@@ -96,20 +100,30 @@ export function OverviewView({
   const [byUserToday, setByUserToday] = useState<ReportByUserItem[]>([])
   const [teamUsers, setTeamUsers] = useState<TeamUser[] | null>(null)
   const [loading, setLoading] = useState(true)
+  const loadingRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
 
   const loadOverview = useCallback(async (): Promise<void> => {
+    if (loadingRef.current) return
+    loadingRef.current = true
     setLoading(true)
     setError(null)
     try {
-      const todayRange = getUtcDateRangeForPreset('today')
+      const todayRange = getLocalDateRangeForPreset('today')
       const [summaryRes, rangeUsersRes, todayUsersRes, usersRes] = await Promise.all([
-        window.api.reports.summary({ from: fromDate, to: toDate }),
-        window.api.reports.byUser({ from: fromDate, to: toDate, limit: 200, offset: 0 }),
+        window.api.reports.summary({ from: fromDate, to: toDate, tz: userTimeZone }),
+        window.api.reports.byUser({
+          from: fromDate,
+          to: toDate,
+          tz: userTimeZone,
+          limit: 200,
+          offset: 0
+        }),
         window.api.reports.byUser({
           from: todayRange.from,
           to: todayRange.to,
+          tz: userTimeZone,
           limit: 200,
           offset: 0
         }),
@@ -132,9 +146,22 @@ export function OverviewView({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load overview.')
     } finally {
+      loadingRef.current = false
       setLoading(false)
     }
-  }, [fromDate, toDate, isAdmin])
+  }, [fromDate, toDate, userTimeZone, isAdmin])
+
+  useEffect(() => {
+    if (!autoRefresh) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !loadingRef.current) {
+        void loadOverview()
+      }
+    }, 60_000)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [autoRefresh, loadOverview])
 
   useEffect(() => {
     let cancelled = false
@@ -262,30 +289,10 @@ export function OverviewView({
     <div className="space-y-4">
       <DashboardTopBar
         title="Admin Dashboard & Employee Activity"
-        subtitle="Monitor real-time tracking status, clicks, keystrokes, and work time (UTC)."
-        preset={preset}
-        fromDate={fromDate}
-        toDate={toDate}
-        onPresetChange={(nextPreset, range) => {
-          setPreset(nextPreset)
-          if (range) {
-            setFromDate(range.from)
-            setToDate(range.to)
-          }
-        }}
-        onFromChange={(from) => {
-          setPreset('custom')
-          setFromDate(from)
-        }}
-        onToChange={(to) => {
-          setPreset('custom')
-          setToDate(to)
-        }}
+        subtitle={`Monitor real-time tracking status, clicks, keystrokes, and work time (${userTimeZone}).`}
         loading={loading}
         lastUpdatedAt={lastUpdatedAt}
         onRefresh={() => void loadOverview()}
-        autoRefresh={autoRefresh}
-        onToggleAutoRefresh={setAutoRefresh}
         onAddNewUser={
           isAdmin ? () => (onAddNewUser ? onAddNewUser() : setShowCreateModal(true)) : undefined
         }
@@ -440,6 +447,75 @@ export function OverviewView({
                     className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                   />
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-0.5">
+                    {(
+                      [
+                        { id: 'today', label: 'Today' },
+                        { id: '7d', label: '7 days' },
+                        { id: '30d', label: '30 days' },
+                        { id: 'custom', label: 'Custom' }
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setPreset(p.id)
+                          if (p.id !== 'custom') {
+                            const r = getLocalDateRangeForPreset(p.id)
+                            setFromDate(r.from)
+                            setToDate(r.to)
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-[6px] text-xs font-medium cursor-pointer transition-colors ${
+                          preset === p.id
+                            ? 'bg-[var(--accent-primary)] text-white'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {preset === 'custom' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="date"
+                        aria-label="From date"
+                        value={fromDate}
+                        onChange={(e) => {
+                          setPreset('custom')
+                          setFromDate(e.target.value)
+                        }}
+                        className="px-2 py-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)]"
+                      />
+                      <span className="text-xs text-[var(--text-muted)]">–</span>
+                      <input
+                        type="date"
+                        aria-label="To date"
+                        value={toDate}
+                        onChange={(e) => {
+                          setPreset('custom')
+                          setToDate(e.target.value)
+                        }}
+                        className="px-2 py-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)]"
+                      />
+                    </div>
+                  )}
+
+                  <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-app)] text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoRefresh}
+                      onChange={(e) => setAutoRefresh(e.target.checked)}
+                      className="accent-[var(--accent-primary)] cursor-pointer"
+                    />
+                    <span>Auto 60s</span>
+                  </label>
+                </div>
               </div>
 
               {filteredRows.length === 0 ? (
@@ -554,11 +630,23 @@ export function OverviewView({
                               </td>
 
                               <td className="px-3 py-2.5 font-semibold tabular-nums text-xs text-[var(--text-primary)] whitespace-nowrap">
-                                {formatDurationHhMm(row.todayDurationMs)}
+                                {row.trackingStatus !== 'stopped' && row.todayDurationMs === 0 ? (
+                                  <span className="text-[var(--text-muted)] font-normal">
+                                    In progress
+                                  </span>
+                                ) : (
+                                  formatDurationHhMm(row.todayDurationMs)
+                                )}
                               </td>
 
                               <td className="px-3 py-2.5 font-semibold tabular-nums text-xs text-[var(--text-primary)] whitespace-nowrap">
-                                {formatDurationHhMm(row.totalDurationMs)}
+                                {row.trackingStatus !== 'stopped' && row.totalDurationMs === 0 ? (
+                                  <span className="text-[var(--text-muted)] font-normal">
+                                    In progress
+                                  </span>
+                                ) : (
+                                  formatDurationHhMm(row.totalDurationMs)
+                                )}
                               </td>
 
                               <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">

@@ -143,6 +143,7 @@ export interface InputTotals {
 export interface ReportsQueryParams {
   from: string
   to: string
+  tz?: string
   project_id?: string
   user_id?: string
   limit?: number
