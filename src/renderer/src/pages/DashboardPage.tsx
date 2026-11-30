@@ -1,5 +1,6 @@
-import React from 'react'
+import React, { useState, useEffect } from 'react'
 import { TimerState, ActivityState, Project, TimeEntry, InputStats, InputStatus, InputTotals } from '../../../preload'
+import { computeLiveElapsedSeconds } from '../../../shared/timeUtils'
 import { HeroTimerCard } from '../components/features/dashboard/HeroTimerCard'
 import { LiveActivityCard } from '../components/features/dashboard/LiveActivityCard'
 import { InputActivityCard } from '../components/features/dashboard/InputActivityCard'
@@ -48,15 +49,63 @@ export function DashboardPage({
   const isRunning = timerState.status === 'running'
   const isPaused = timerState.status === 'paused'
 
-  // Total seconds tracked across completed entries
-  const totalEntriesSeconds = todayEntries.reduce((acc, entry) => {
-    return acc + Math.round((entry.duration_ms ?? 0) / 1000)
-  }, 0)
-
   // Show the last 10 entries (most recent first)
   const last10Entries = [...todayEntries]
     .sort((a, b) => b.started_at - a.started_at)
     .slice(0, 10)
+
+  const hasRunningEntry =
+    isRunning || last10Entries.some((entry) => entry.status === 'running')
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
+
+  useEffect(() => {
+    if (!hasRunningEntry) return
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now())
+    }, 1000)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [hasRunningEntry])
+
+  const getEntryElapsedSeconds = (entry: TimeEntry): number => {
+    if (
+      entry.id === timerState.entryId &&
+      (timerState.status === 'running' || timerState.status === 'paused')
+    ) {
+      return computeLiveElapsedSeconds(
+        {
+          status: timerState.status,
+          startedAt: timerState.startedAt,
+          accumulatedMs: timerState.accumulatedMs,
+          durationMs: entry.duration_ms
+        },
+        nowMs
+      )
+    }
+    return computeLiveElapsedSeconds(
+      {
+        status: entry.status,
+        startedAt: entry.started_at,
+        accumulatedMs: entry.accumulated_ms,
+        durationMs: entry.duration_ms
+      },
+      nowMs
+    )
+  }
+
+  const hasOpenEntryInTotal = todayEntries.some(
+    (entry) =>
+      (entry.id === timerState.entryId && (isRunning || isPaused)) ||
+      entry.status === 'running' ||
+      entry.status === 'paused'
+  )
+
+  // Total seconds tracked across today's entries (includes live open entry once)
+  const totalEntriesSeconds = todayEntries.reduce((acc, entry) => {
+    return acc + getEntryElapsedSeconds(entry)
+  }, 0)
 
   return (
     <div className="space-y-6">
@@ -104,6 +153,7 @@ export function DashboardPage({
             <span>Showing last {Math.min(10, todayEntries.length)}</span>
             <span className="font-mono font-semibold text-base text-[#f8fafc] bg-[#1e2330] px-3 py-1 rounded-lg border border-[#2e354a]">
               Total: {formatDuration(totalEntriesSeconds)}
+              {hasOpenEntryInTotal ? ' (live)' : ''}
             </span>
           </div>
         </CardHeader>
@@ -119,7 +169,7 @@ export function DashboardPage({
             <div className="divide-y divide-[#1e2333]">
               {last10Entries.map((entry) => {
                 const project = projects.find((p) => p.id === entry.project_id)
-                const durationSecs = Math.round((entry.duration_ms ?? 0) / 1000)
+                const durationSecs = getEntryElapsedSeconds(entry)
                 const startTime = new Date(entry.started_at).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit'

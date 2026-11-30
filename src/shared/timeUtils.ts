@@ -21,6 +21,36 @@ export function calculateElapsedSeconds(
   return Math.round(diffMs / 1000)
 }
 
+export interface LiveElapsedInput {
+  status?: string | null
+  startedAt?: number | null
+  accumulatedMs?: number | null
+  durationMs?: number | null
+}
+
+/**
+ * Computes elapsed seconds for a timer or time entry, clamping negative values to 0.
+ * - running: accumulatedMs + max(0, nowMs - startedAt)
+ * - paused: frozen at accumulatedMs
+ * - stopped: stored durationMs
+ */
+export function computeLiveElapsedSeconds(
+  input: LiveElapsedInput,
+  nowMs: number = Date.now()
+): number {
+  const safeAccumulated = Math.max(0, input.accumulatedMs ?? 0)
+  const safeDuration = Math.max(0, input.durationMs ?? 0)
+
+  if (input.status === 'running' && input.startedAt != null) {
+    const totalMs = safeAccumulated + Math.max(0, nowMs - input.startedAt)
+    return Math.max(0, Math.round(totalMs / 1000))
+  }
+  if (input.status === 'paused') {
+    return Math.max(0, Math.round(safeAccumulated / 1000))
+  }
+  return Math.max(0, Math.round(safeDuration / 1000))
+}
+
 /**
  * Formats a duration in seconds into digital clock format: "HH:MM:SS".
  */

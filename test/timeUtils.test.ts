@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   calculateElapsedSeconds,
+  computeLiveElapsedSeconds,
   formatTime,
   formatDuration
 } from '../src/shared/timeUtils'
@@ -64,5 +65,51 @@ describe('calculateElapsedSeconds (Bug 1)', () => {
     expect(formatTime(0)).toBe('00:00:00')
     expect(formatTime(65)).toBe('00:01:05')
     expect(formatTime(3665)).toBe('01:01:05')
+  })
+})
+
+describe('computeLiveElapsedSeconds', () => {
+  it('computes live elapsed seconds for running entries and clamps clock skew to 0', () => {
+    expect(
+      computeLiveElapsedSeconds(
+        { status: 'running', startedAt: 1_000_000, accumulatedMs: 0, durationMs: 0 },
+        1_045_000
+      )
+    ).toBe(45)
+
+    // Clock moved backwards -> clamped to 0
+    expect(
+      computeLiveElapsedSeconds(
+        { status: 'running', startedAt: 1_000_000, accumulatedMs: 0, durationMs: 0 },
+        990_000
+      )
+    ).toBe(0)
+  })
+
+  it('freezes paused entries at accumulatedMs regardless of nowMs', () => {
+    expect(
+      computeLiveElapsedSeconds(
+        { status: 'paused', startedAt: 1_000_000, accumulatedMs: 120_000, durationMs: 0 },
+        5_000_000
+      )
+    ).toBe(120)
+  })
+
+  it('returns stored durationMs for stopped entries', () => {
+    expect(
+      computeLiveElapsedSeconds(
+        { status: 'stopped', startedAt: 1_000_000, accumulatedMs: 120_000, durationMs: 305_000 },
+        5_000_000
+      )
+    ).toBe(305)
+  })
+
+  it('computes paused-then-resumed entries by adding accumulatedMs and current running delta', () => {
+    expect(
+      computeLiveElapsedSeconds(
+        { status: 'running', startedAt: 2_000_000, accumulatedMs: 120_000, durationMs: 0 },
+        2_015_000
+      )
+    ).toBe(135)
   })
 })

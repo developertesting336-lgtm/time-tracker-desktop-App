@@ -16,7 +16,7 @@ import {
   InputTotals
 } from '../../preload'
 import { TimelineActivityItem } from '../../shared/activityUtils'
-import { formatEpochTime } from '../../shared/timeUtils'
+import { computeLiveElapsedSeconds, formatEpochTime } from '../../shared/timeUtils'
 
 import { AppShell } from './components/layout/AppShell'
 import { NavTab } from './components/layout/TopBar'
@@ -112,11 +112,11 @@ function App(): React.JSX.Element {
 
   // Calculate elapsed seconds strictly from timer state
   const computeElapsedFromState = (state: TimerState): number => {
-    if (state.status === 'running' && state.startedAt) {
-      const totalMs = state.accumulatedMs + Math.max(0, Date.now() - state.startedAt)
-      return Math.round(totalMs / 1000)
-    }
-    return Math.round(state.accumulatedMs / 1000)
+    return computeLiveElapsedSeconds({
+      status: state.status,
+      startedAt: state.startedAt,
+      accumulatedMs: state.accumulatedMs
+    })
   }
 
   // Unified helper to refresh today's saved sessions and activity segments from SQLite
