@@ -471,198 +471,213 @@ export function OverviewView({
                 </div>
               ) : (
                 <>
-                  <div className="overflow-x-auto max-h-[420px]">
-                    <table className="w-full text-sm text-left border-collapse">
+                  <div className="overflow-x-auto">
+                    <table className="table-fixed w-full min-w-[920px] text-sm text-left border-collapse">
                       <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
                         <tr>
-                          <th className="px-4 py-3 whitespace-nowrap">User</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Tracking Status</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Today&apos;s Time</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Total Time</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Clicks (Today / Total)</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Keys (Today / Total)</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Mouse Motion</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Screenshots</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Details</th>
-                          {isAdmin && <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>}
+                          <th className="w-[22%] px-3 py-3 leading-tight">User</th>
+                          <th className="w-[11%] px-3 py-3 leading-tight">Tracking Status</th>
+                          <th className="w-[8%] px-3 py-3 leading-tight">Today&apos;s Time</th>
+                          <th className="w-[8%] px-3 py-3 leading-tight">Total Time</th>
+                          <th className="w-[10%] px-3 py-3 leading-tight">Clicks (Today / Total)</th>
+                          <th className="w-[10%] px-3 py-3 leading-tight">Keys (Today / Total)</th>
+                          <th className="w-[9%] px-3 py-3 leading-tight">Mouse Motion</th>
+                          <th className="w-[22%] px-3 py-3 text-right leading-tight sticky right-0 z-20 bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] shadow-[var(--shadow-sm)]">
+                            Actions
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)]">
                         {pagedRows.map((row) => {
-                        const isSelf = row.userId === currentUserId
-                        return (
-                          <tr
-                            key={row.key}
-                            className="hover:bg-[var(--bg-row-hover)] transition-colors"
-                          >
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-3 min-w-[180px]">
-                                <div className="w-8 h-8 rounded-[var(--radius-full)] bg-[var(--accent-muted)] text-[var(--accent-text)] flex items-center justify-center text-xs font-bold shrink-0">
-                                  {getInitials(row.name)}
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="font-medium text-[var(--text-primary)] truncate max-w-[130px]">
-                                      {row.name}
-                                    </span>
-                                    <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)]">
-                                      {row.role}
-                                    </span>
-                                    {!row.isActive && (
-                                      <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-danger-bg)] text-[var(--color-danger)] border border-[var(--color-danger)]/30">
-                                        Inactive
+                          const isSelf = row.userId === currentUserId
+                          const handle = getHandle(row.email, row.name)
+                          return (
+                            <tr
+                              key={row.key}
+                              className="group hover:bg-[var(--bg-row-hover)] transition-colors"
+                            >
+                              <td className="px-3 py-2.5">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-8 h-8 rounded-[var(--radius-full)] bg-[var(--accent-muted)] text-[var(--accent-text)] flex items-center justify-center text-xs font-bold shrink-0">
+                                    {getInitials(row.name)}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <span
+                                        className="font-medium text-[var(--text-primary)] truncate"
+                                        title={row.name}
+                                      >
+                                        {row.name}
                                       </span>
-                                    )}
+                                      <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)] shrink-0">
+                                        {row.role}
+                                      </span>
+                                      {!row.isActive && (
+                                        <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-danger-bg)] text-[var(--color-danger)] border border-[var(--color-danger)]/30 shrink-0">
+                                          Inactive
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div
+                                      className="text-xs text-[var(--text-muted)] truncate"
+                                      title={row.email ?? handle}
+                                    >
+                                      {handle}
+                                    </div>
                                   </div>
-                                  <div className="text-xs text-[var(--text-muted)] truncate max-w-[170px]">
-                                    {getHandle(row.email, row.name)}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              {row.trackingStatus === 'running' ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--color-success-bg)] text-[var(--color-success)] border border-[var(--color-success)]/30">
-                                  <Play className="w-3 h-3" />
-                                  <span>Running · In progress</span>
-                                </span>
-                              ) : row.trackingStatus === 'paused' ? (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30">
-                                  <Pause className="w-3 h-3" />
-                                  <span>Paused · In progress</span>
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
-                                  <Square className="w-3 h-3" />
-                                  <span>Stopped</span>
-                                </span>
-                              )}
-                            </td>
-
-                            <td className="px-4 py-3 font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
-                              {formatDurationHhMm(row.todayDurationMs)}
-                            </td>
-
-                            <td className="px-4 py-3 font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
-                              {formatDurationHhMm(row.totalDurationMs)}
-                            </td>
-
-                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                              <div className="inline-flex items-center gap-1.5 text-xs">
-                                <MousePointerClick className="w-3.5 h-3.5 text-[var(--color-info)]" />
-                                <span className="font-semibold text-[var(--text-primary)]">
-                                  {row.todayClicks.toLocaleString()}
-                                </span>
-                                <span className="text-[var(--text-muted)]">
-                                  / {row.totalClicks.toLocaleString()}
-                                </span>
-                              </div>
-                            </td>
-
-                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
-                              <div className="inline-flex items-center gap-1.5 text-xs">
-                                <Keyboard className="w-3.5 h-3.5 text-[var(--color-info)]" />
-                                <span className="font-semibold text-[var(--text-primary)]">
-                                  {row.todayKeys.toLocaleString()}
-                                </span>
-                                <span className="text-[var(--text-muted)]">
-                                  / {row.totalKeys.toLocaleString()}
-                                </span>
-                              </div>
-                            </td>
-
-                            <td className="px-4 py-3 text-xs tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
-                              {row.todayMouseSeconds.toLocaleString()}s today
-                            </td>
-
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setScreenshotUser({
-                                    name: row.name,
-                                    handle: getHandle(row.email, row.name)
-                                  })
-                                }
-                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-success)] hover:underline cursor-pointer"
-                              >
-                                <Camera className="w-3.5 h-3.5" />
-                                <span>Screenshots</span>
-                              </button>
-                            </td>
-
-                            <td className="px-4 py-3 whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setDetailsUser({
-                                    id: row.userId,
-                                    name: row.name,
-                                    handle: getHandle(row.email, row.name),
-                                    role: row.role
-                                  })
-                                }
-                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                <span>Details</span>
-                              </button>
-                            </td>
-
-                            {isAdmin && (
-                              <td className="px-4 py-3 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    disabled={!row.userId}
-                                    onClick={() => {
-                                      if (!row.userId) return
-                                      setEditingUser({
-                                        id: row.userId,
-                                        name: row.name,
-                                        handle: getHandle(row.email, row.name),
-                                        role: row.role as UserRole
-                                      })
-                                    }}
-                                    title="Edit user"
-                                    aria-label={`Edit ${row.name}`}
-                                    className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (!row.userId) return
-                                      setDeactivatingUser({
-                                        id: row.userId,
-                                        name: row.name,
-                                        handle: getHandle(row.email, row.name)
-                                      })
-                                    }}
-                                    disabled={isSelf || !row.userId || !row.isActive}
-                                    title={
-                                      isSelf
-                                        ? 'You cannot deactivate your own account'
-                                        : !row.isActive
-                                          ? 'User is already deactivated'
-                                          : 'Deactivate user'
-                                    }
-                                    aria-label={`Deactivate ${row.name}`}
-                                    className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-danger)] hover:bg-[var(--color-danger-bg)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
                                 </div>
                               </td>
-                            )}
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                {row.trackingStatus === 'running' ? (
+                                  <span
+                                    title="In progress"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--color-success-bg)] text-[var(--color-success)] border border-[var(--color-success)]/30"
+                                  >
+                                    <Play className="w-3 h-3 shrink-0" />
+                                    <span>Running</span>
+                                  </span>
+                                ) : row.trackingStatus === 'paused' ? (
+                                  <span
+                                    title="In progress"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30"
+                                  >
+                                    <Pause className="w-3 h-3 shrink-0" />
+                                    <span>Paused</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                                    <Square className="w-3 h-3 shrink-0" />
+                                    <span>Stopped</span>
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="px-3 py-2.5 font-semibold tabular-nums text-xs text-[var(--text-primary)] whitespace-nowrap">
+                                {formatDurationHhMm(row.todayDurationMs)}
+                              </td>
+
+                              <td className="px-3 py-2.5 font-semibold tabular-nums text-xs text-[var(--text-primary)] whitespace-nowrap">
+                                {formatDurationHhMm(row.totalDurationMs)}
+                              </td>
+
+                              <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
+                                <div className="inline-flex items-center gap-1 text-xs">
+                                  <MousePointerClick className="w-3.5 h-3.5 text-[var(--color-info)] shrink-0" />
+                                  <span className="font-semibold text-[var(--text-primary)]">
+                                    {row.todayClicks.toLocaleString()}
+                                  </span>
+                                  <span className="text-[var(--text-muted)]">
+                                    / {row.totalClicks.toLocaleString()}
+                                  </span>
+                                </div>
+                              </td>
+
+                              <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
+                                <div className="inline-flex items-center gap-1 text-xs">
+                                  <Keyboard className="w-3.5 h-3.5 text-[var(--color-info)] shrink-0" />
+                                  <span className="font-semibold text-[var(--text-primary)]">
+                                    {row.todayKeys.toLocaleString()}
+                                  </span>
+                                  <span className="text-[var(--text-muted)]">
+                                    / {row.totalKeys.toLocaleString()}
+                                  </span>
+                                </div>
+                              </td>
+
+                              <td className="px-3 py-2.5 text-xs tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
+                                {row.todayMouseSeconds.toLocaleString()}s
+                              </td>
+
+                              <td className="px-3 py-2.5 sticky right-0 z-10 bg-[var(--bg-surface)] group-hover:bg-[var(--bg-row-hover)] border-l border-[var(--border-subtle)] shadow-[var(--shadow-sm)] transition-colors">
+                                <div className="flex items-center justify-end gap-2 flex-nowrap">
+                                  <button
+                                    type="button"
+                                    title="Screenshots"
+                                    aria-label={`Screenshots for ${row.name}`}
+                                    onClick={() =>
+                                      setScreenshotUser({
+                                        name: row.name,
+                                        handle
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 p-1.5 xl:px-1.5 xl:py-1 rounded-[var(--radius-sm)] text-xs font-medium text-[var(--color-success)] hover:bg-[var(--color-success-bg)] cursor-pointer transition-colors"
+                                  >
+                                    <Camera className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="hidden xl:inline">Screenshots</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    title="Details"
+                                    aria-label={`Details for ${row.name}`}
+                                    onClick={() =>
+                                      setDetailsUser({
+                                        id: row.userId,
+                                        name: row.name,
+                                        handle,
+                                        role: row.role
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 p-1.5 xl:px-1.5 xl:py-1 rounded-[var(--radius-sm)] text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent-muted)] cursor-pointer transition-colors"
+                                  >
+                                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="hidden xl:inline">Details</span>
+                                  </button>
+
+                                  {isAdmin && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={!row.userId}
+                                        onClick={() => {
+                                          if (!row.userId) return
+                                          setEditingUser({
+                                            id: row.userId,
+                                            name: row.name,
+                                            handle,
+                                            role: row.role as UserRole
+                                          })
+                                        }}
+                                        title="Edit user"
+                                        aria-label={`Edit ${row.name}`}
+                                        className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (!row.userId) return
+                                          setDeactivatingUser({
+                                            id: row.userId,
+                                            name: row.name,
+                                            handle
+                                          })
+                                        }}
+                                        disabled={isSelf || !row.userId || !row.isActive}
+                                        title={
+                                          isSelf
+                                            ? 'You cannot deactivate your own account'
+                                            : !row.isActive
+                                              ? 'User is already deactivated'
+                                              : 'Deactivate user'
+                                        }
+                                        aria-label={`Deactivate ${row.name}`}
+                                        className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-danger)] hover:bg-[var(--color-danger-bg)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
 
                 {/* Pagination & Count Footer */}
                 <div className="border-t border-[var(--border-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
