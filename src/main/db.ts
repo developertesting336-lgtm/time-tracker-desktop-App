@@ -551,6 +551,21 @@ export function setSetting(key: string, value: string): void {
     .run(key, value, value)
 }
 
+export function getCurrentUserId(): string | null {
+  const uid = getSetting('current_user_id', '').trim()
+  return uid ? uid : null
+}
+
+export function getUserSetting(userId: string | null, key: string, defaultValue: string): string {
+  if (!userId) return defaultValue
+  return getSetting(`user:${userId}:${key}`, defaultValue)
+}
+
+export function setUserSetting(userId: string | null, key: string, value: string): void {
+  if (!userId) return
+  setSetting(`user:${userId}:${key}`, value)
+}
+
 // -------------------------------------------------------------
 // Projects Methods
 // -------------------------------------------------------------
@@ -870,16 +885,18 @@ export function getTodayEntries(): TimeEntryRecord[] {
  */
 export function insertActivitySegment(segment: ActivitySegment): void {
   const database = getDb()
+  const userId = segment.user_id !== undefined ? segment.user_id : getCurrentUserId()
   database
     .prepare(
       `
-      INSERT INTO activity_segments (id, entry_id, app_name, window_title, started_at, ended_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO activity_segments (id, entry_id, user_id, app_name, window_title, started_at, ended_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `
     )
     .run(
       segment.id,
       segment.entry_id,
+      userId,
       segment.app_name,
       segment.window_title,
       segment.started_at,
@@ -1011,9 +1028,11 @@ export function logActivity(
   rawTitle: string,
   startedAt: number,
   durationMs: number = 0,
-  timeEntryId: string | null = null
+  timeEntryId: string | null = null,
+  userIdOverride?: string | null
 ): void {
   const database = getDb()
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
   const cleanAppName = normalizeAppName(rawAppName)
   const cleanTitle = sanitizeString(rawTitle)
   const category: 'app' | 'system' = isSystemActivity(cleanAppName, cleanTitle)
@@ -1027,8 +1046,8 @@ export function logActivity(
   database
     .prepare(
       `
-      INSERT INTO activity_logs (app_name, title, started_at, ended_at, duration_ms, category, time_entry_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO activity_logs (app_name, title, started_at, ended_at, duration_ms, category, time_entry_id, user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `
     )
     .run(
@@ -1038,7 +1057,8 @@ export function logActivity(
       startedAt + durationMs,
       durationMs,
       category,
-      timeEntryId
+      timeEntryId,
+      userId
     )
 }
 
@@ -1087,17 +1107,19 @@ export function closeOpenActivitiesOnStartup(): void {
 export function insertInputBucket(bucket: InputBucketRecord): void {
   const database = getDb()
   const syncStatus = bucket.sync_status ?? 'pending'
+  const userId = bucket.user_id !== undefined ? bucket.user_id : getCurrentUserId()
   database
     .prepare(
       `
       INSERT INTO input_buckets (
-        id, entry_id, bucket_start, key_count, click_count, mouse_active_seconds, sync_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        id, entry_id, user_id, bucket_start, key_count, click_count, mouse_active_seconds, sync_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `
     )
     .run(
       bucket.id,
       bucket.entry_id,
+      userId,
       bucket.bucket_start,
       bucket.key_count,
       bucket.click_count,
@@ -1221,23 +1243,28 @@ export interface ServerProjectWire {
  * Upserts server projects for the signed-in user.
  * Marks any previously cached server projects absent from the response as active=0 (never deletes).
  */
-export function upsertServerProjects(_userId: string, projects: ServerProjectWire[]): void {
+export function upsertServerProjects(userId: string, projects: ServerProjectWire[]): void {
   const database = getDb()
   withTransaction(database, () => {
     if (projects.length === 0) {
-      database.prepare("UPDATE projects SET active = 0 WHERE source = 'server'").run()
+      database
+        .prepare("UPDATE projects SET active = 0 WHERE source = 'server' AND user_id = ?")
+        .run(userId)
     } else {
       const placeholders = projects.map(() => '?').join(',')
       database
-        .prepare(`UPDATE projects SET active = 0 WHERE source = 'server' AND id NOT IN (${placeholders})`)
-        .run(...projects.map((p) => p.id))
+        .prepare(
+          `UPDATE projects SET active = 0 WHERE source = 'server' AND user_id = ? AND id NOT IN (${placeholders})`
+        )
+        .run(userId, ...projects.map((p) => p.id))
     }
 
     const stmt = database.prepare(`
-      INSERT INTO projects (id, name, source, is_personal, archived, my_role, active, server_updated_at)
-      VALUES (?, ?, 'server', ?, ?, ?, 1, ?)
+      INSERT INTO projects (id, name, user_id, source, is_personal, archived, my_role, active, server_updated_at)
+      VALUES (?, ?, ?, 'server', ?, ?, ?, 1, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
+        user_id = excluded.user_id,
         source = 'server',
         is_personal = excluded.is_personal,
         archived = excluded.archived,
@@ -1250,6 +1277,7 @@ export function upsertServerProjects(_userId: string, projects: ServerProjectWir
       stmt.run(
         p.id,
         p.name,
+        userId,
         p.is_personal ? 1 : 0,
         p.archived ? 1 : 0,
         p.my_role,
