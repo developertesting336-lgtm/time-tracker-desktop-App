@@ -12,6 +12,7 @@ import { sanitizeString, normalizeAppName, isSystemActivity } from '../shared/ac
 export interface Project {
   id: string
   name: string
+  user_id?: string | null
   source?: 'local' | 'server'
   is_personal?: number
   archived?: number
@@ -48,6 +49,7 @@ export interface TimeEntryRecord {
 export interface ActivitySegment {
   id: string
   entry_id: string | null
+  user_id?: string | null
   app_name: string
   window_title: string
   started_at: number
@@ -63,11 +65,13 @@ export interface ActivityLog {
   duration_ms: number
   category: 'app' | 'system'
   time_entry_id: string | null
+  user_id?: string | null
 }
 
 export interface InputBucketRecord {
   id: string
   entry_id: string
+  user_id?: string | null
   bucket_start: number
   key_count: number
   click_count: number
@@ -441,6 +445,83 @@ function runVersionedMigrations(): void {
     })
 
     console.log('[Database] Migration v7 applied successfully.')
+  }
+
+  if (currentVersion < 8) {
+    console.log('[Database] Applying migration v8 (per-user scoping columns & backfill)...')
+    withTransaction(db, () => {
+      const addUserIdCol = (table: string): void => {
+        const cols = (db!.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+          (c) => c.name
+        )
+        if (!cols.includes('user_id')) {
+          db!.prepare(`ALTER TABLE ${table} ADD COLUMN user_id TEXT`).run()
+        }
+        db!.prepare(`CREATE INDEX IF NOT EXISTS idx_${table}_user_id ON ${table}(user_id)`).run()
+      }
+
+      addUserIdCol('projects')
+      addUserIdCol('activity_segments')
+      addUserIdCol('activity_logs')
+      addUserIdCol('input_buckets')
+
+      const countNull = (table: string): number => {
+        const r = db!
+          .prepare(`SELECT COUNT(*) AS cnt FROM ${table} WHERE user_id IS NULL`)
+          .get() as { cnt: number }
+        return r?.cnt ?? 0
+      }
+
+      const beforeCounts = {
+        time_entries: countNull('time_entries'),
+        projects: countNull('projects'),
+        activity_segments: countNull('activity_segments'),
+        activity_logs: countNull('activity_logs'),
+        input_buckets: countNull('input_buckets')
+      }
+
+      // Backfill child rows from their parent time_entries row where linked; never guess or delete.
+      db!
+        .prepare(
+          `UPDATE input_buckets
+           SET user_id = (SELECT t.user_id FROM time_entries t WHERE t.id = input_buckets.entry_id)
+           WHERE user_id IS NULL AND entry_id IS NOT NULL`
+        )
+        .run()
+
+      db!
+        .prepare(
+          `UPDATE activity_segments
+           SET user_id = (SELECT t.user_id FROM time_entries t WHERE t.id = activity_segments.entry_id)
+           WHERE user_id IS NULL AND entry_id IS NOT NULL`
+        )
+        .run()
+
+      db!
+        .prepare(
+          `UPDATE activity_logs
+           SET user_id = (SELECT t.user_id FROM time_entries t WHERE t.id = activity_logs.time_entry_id)
+           WHERE user_id IS NULL AND time_entry_id IS NOT NULL`
+        )
+        .run()
+
+      const afterCounts = {
+        time_entries: countNull('time_entries'),
+        projects: countNull('projects'),
+        activity_segments: countNull('activity_segments'),
+        activity_logs: countNull('activity_logs'),
+        input_buckets: countNull('input_buckets')
+      }
+
+      console.log(
+        '[Database] Migration v8 NULL user_id counts before/after backfill:',
+        JSON.stringify({ before: beforeCounts, after: afterCounts })
+      )
+
+      db!.exec('PRAGMA user_version = 8;')
+    })
+
+    console.log('[Database] Migration v8 applied successfully.')
   }
 }
 
