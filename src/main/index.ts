@@ -67,6 +67,7 @@ import {
   fetchReportByUser,
   fetchReportByProject,
   fetchReportByDay,
+  fetchUserDetails,
   ReportsQueryParams
 } from './reportsService'
 import {
@@ -278,6 +279,9 @@ if (!gotSingleInstanceLock) {
   })
   ipcMain.handle('reports:byDay', async (_event, params: ReportsQueryParams) => {
     return fetchReportByDay(params)
+  })
+  ipcMain.handle('reports:userDetails', async (_event, userId: string) => {
+    return fetchUserDetails(userId)
   })
 
   // Admin User Management IPC Handlers

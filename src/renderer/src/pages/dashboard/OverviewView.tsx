@@ -31,11 +31,11 @@ import { CreateUserModal } from './CreateUserModal'
 import { EditUserModal, EditableUserTarget } from './EditUserModal'
 import { DeactivateUserModal, DeactivateUserTarget } from './DeactivateUserModal'
 import { ScreenshotModal, ScreenshotModalTarget } from './ScreenshotModal'
+import { UserDetailsModal, UserDetailsTarget } from './UserDetailsModal'
 
 interface OverviewViewProps {
   authStatus: AuthStatus
   onAddNewUser?: () => void
-  onViewReports?: () => void
 }
 
 interface TeamActivityRow {
@@ -71,8 +71,7 @@ function getHandle(email: string | null, name: string): string {
 
 export function OverviewView({
   authStatus,
-  onAddNewUser,
-  onViewReports
+  onAddNewUser
 }: OverviewViewProps): React.JSX.Element {
   const isAdmin = authStatus.user?.role === 'admin'
   const currentUserId = authStatus.user?.id ?? ''
@@ -87,6 +86,7 @@ export function OverviewView({
   const [editingUser, setEditingUser] = useState<EditableUserTarget | null>(null)
   const [deactivatingUser, setDeactivatingUser] = useState<DeactivateUserTarget | null>(null)
   const [screenshotUser, setScreenshotUser] = useState<ScreenshotModalTarget | null>(null)
+  const [detailsUser, setDetailsUser] = useState<UserDetailsTarget | null>(null)
 
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
@@ -559,7 +559,14 @@ export function OverviewView({
                             <td className="px-4 py-3 whitespace-nowrap">
                               <button
                                 type="button"
-                                onClick={onViewReports}
+                                onClick={() =>
+                                  setDetailsUser({
+                                    id: row.userId,
+                                    name: row.name,
+                                    handle: getHandle(row.email, row.name),
+                                    role: row.role
+                                  })
+                                }
                                 className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
                               >
                                 <Eye className="w-3.5 h-3.5" />
@@ -707,6 +714,10 @@ export function OverviewView({
       <ScreenshotModal
         user={screenshotUser}
         onClose={() => setScreenshotUser(null)}
+      />
+      <UserDetailsModal
+        user={detailsUser}
+        onClose={() => setDetailsUser(null)}
       />
     </div>
   )

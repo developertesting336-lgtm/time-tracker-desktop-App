@@ -316,3 +316,146 @@ export async function fetchReportByDay(
 ): Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>> {
   return fetchReport<PaginatedReportResponse<ReportByDayItem>>('by-day', params)
 }
+
+export interface UserSessionItem {
+  id: string
+  started_at: string
+  ended_at: string | null
+  duration_ms: number
+  status: string
+  click_count: number
+  key_count: number
+  mouse_active_seconds: number
+}
+
+export interface UserActivitySegmentItem {
+  id: string
+  app_name: string
+  window_title: string
+  started_at: string
+  ended_at: string
+  duration_ms: number
+}
+
+export interface UserDetailsResponse {
+  supported: boolean
+  sessions: UserSessionItem[]
+  segments: UserActivitySegmentItem[]
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export async function fetchUserDetails(
+  userId: string
+): Promise<ReportResult<UserDetailsResponse>> {
+  const status = deps.getAuthStatus()
+  if (!status.authenticated || !status.user) {
+    return { ok: false, error: { status: 401, message: 'Not authenticated.' } }
+  }
+  if (!canAccessReports(status)) {
+    return {
+      ok: false,
+      error: { status: 403, message: 'Forbidden: dashboard access requires admin or manager role.' }
+    }
+  }
+  if (typeof userId !== 'string' || !UUID_REGEX.test(userId.trim())) {
+    return { ok: false, error: { status: 400, message: 'Invalid user ID.' } }
+  }
+
+  const targetUserId = userId.trim()
+  if (status.user.role === 'manager' && targetUserId !== status.user.id) {
+    return { ok: true, data: { supported: false, sessions: [], segments: [] } }
+  }
+
+  let token: string
+  try {
+    token = await deps.getAccessToken()
+  } catch {
+    return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
+  }
+
+  const url = `${status.serverUrl}/api/entries?limit=200`
+  const doFetch = async (bearerToken: string): Promise<Response> =>
+    deps.fetchFn(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${bearerToken}` }
+    })
+
+  let res: Response
+  try {
+    res = await doFetch(token)
+  } catch {
+    return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
+  }
+
+  if (res.status === 401) {
+    try {
+      token = await deps.forceRefreshAccessToken()
+      res = await doFetch(token)
+    } catch {
+      deps.markSessionExpired()
+      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
+    }
+    if (res.status === 401) {
+      deps.markSessionExpired()
+      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
+    }
+  }
+
+  if (!res.ok) {
+    return { ok: false, error: { status: res.status, message: `Request failed (HTTP ${res.status})` } }
+  }
+
+  interface RawEntry {
+    id: string
+    user_id?: string | null
+    started_at: string
+    ended_at?: string | null
+    duration_ms?: number | null
+    status?: string
+    input_totals?: {
+      click_count?: number
+      key_count?: number
+      mouse_active_seconds?: number
+    }
+    activity_segments?: Array<{
+      id: string
+      app_name: string
+      window_title: string
+      started_at: string
+      ended_at: string
+    }>
+  }
+
+  const payload = (await res.json()) as { entries?: RawEntry[] }
+  const userEntries = (Array.isArray(payload.entries) ? payload.entries : [])
+    .filter((e) => e.user_id === targetUserId)
+    .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
+    .slice(0, 20)
+
+  const sessions: UserSessionItem[] = userEntries.map((e) => ({
+    id: e.id,
+    started_at: e.started_at,
+    ended_at: e.ended_at ?? null,
+    duration_ms: Number(e.duration_ms ?? 0),
+    status: e.status ?? 'stopped',
+    click_count: Number(e.input_totals?.click_count ?? 0),
+    key_count: Number(e.input_totals?.key_count ?? 0),
+    mouse_active_seconds: Number(e.input_totals?.mouse_active_seconds ?? 0)
+  }))
+
+  const segments: UserActivitySegmentItem[] = userEntries
+    .flatMap((e) => (Array.isArray(e.activity_segments) ? e.activity_segments : []))
+    .map((s) => ({
+      id: s.id,
+      app_name: s.app_name,
+      window_title: s.window_title,
+      started_at: s.started_at,
+      ended_at: s.ended_at,
+      duration_ms: Math.max(0, new Date(s.ended_at).getTime() - new Date(s.started_at).getTime())
+    }))
+    .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
+    .slice(0, 50)
+
+  return { ok: true, data: { supported: true, sessions, segments } }
+}

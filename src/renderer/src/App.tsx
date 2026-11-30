@@ -703,12 +703,7 @@ function App(): React.JSX.Element {
               ))}
           </div>
 
-          {effectiveAdminSection === 'overview' && (
-            <OverviewView
-              authStatus={authStatus}
-              onViewReports={() => setAdminSection('reports')}
-            />
-          )}
+          {effectiveAdminSection === 'overview' && <OverviewView authStatus={authStatus} />}
           {effectiveAdminSection === 'team' && <TeamView authStatus={authStatus} />}
           {effectiveAdminSection === 'projects' && <ProjectsView />}
           {effectiveAdminSection === 'reports' && <ReportsView />}

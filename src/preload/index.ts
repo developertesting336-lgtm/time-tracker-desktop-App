@@ -227,6 +227,32 @@ export type ReportResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { status: number; message: string } }
 
+export interface UserSessionItem {
+  id: string
+  started_at: string
+  ended_at: string | null
+  duration_ms: number
+  status: string
+  click_count: number
+  key_count: number
+  mouse_active_seconds: number
+}
+
+export interface UserActivitySegmentItem {
+  id: string
+  app_name: string
+  window_title: string
+  started_at: string
+  ended_at: string
+  duration_ms: number
+}
+
+export interface UserDetailsResponse {
+  supported: boolean
+  sessions: UserSessionItem[]
+  segments: UserActivitySegmentItem[]
+}
+
 export interface TeamUser {
   id: string
   email: string
@@ -398,7 +424,9 @@ const api = {
     byDay: (
       params: ReportsQueryParams
     ): Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>> =>
-      ipcRenderer.invoke('reports:byDay', params)
+      ipcRenderer.invoke('reports:byDay', params),
+    userDetails: (userId: string): Promise<ReportResult<UserDetailsResponse>> =>
+      ipcRenderer.invoke('reports:userDetails', userId)
   },
 
   // Admin User Management
