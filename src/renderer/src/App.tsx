@@ -26,11 +26,9 @@ import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
-import { TeamView } from './pages/dashboard/TeamView'
 import { ProjectsView } from './pages/dashboard/ProjectsView'
-import { ReportsView } from './pages/dashboard/ReportsView'
 
-type AdminSubSection = 'overview' | 'team' | 'projects' | 'reports'
+type AdminSubSection = 'overview' | 'projects'
 
 function App(): React.JSX.Element {
   // 1. Navigation state
@@ -622,10 +620,7 @@ function App(): React.JSX.Element {
   const isAdminOrManager =
     Boolean(authStatus.authenticated) &&
     (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
-  const isAdmin = authStatus.user?.role === 'admin'
   const effectiveTab: NavTab = currentTab === 'admin' && !isAdminOrManager ? 'dashboard' : currentTab
-  const effectiveAdminSection: AdminSubSection =
-    adminSection === 'team' && !isAdmin ? 'overview' : adminSection
 
   return (
     <AppShell
@@ -680,33 +675,27 @@ function App(): React.JSX.Element {
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
             {(
               [
-                { id: 'overview', label: 'Overview & Activity', visible: true },
-                { id: 'team', label: 'Team Management', visible: isAdmin },
-                { id: 'projects', label: 'Projects', visible: true },
-                { id: 'reports', label: 'Reports', visible: true }
+                { id: 'overview', label: 'Overview & Activity' },
+                { id: 'projects', label: 'Projects' }
               ] as const
-            )
-              .filter((s) => s.visible)
-              .map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setAdminSection(s.id)}
-                  className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors ${
-                    effectiveAdminSection === s.id
-                      ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
+            ).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setAdminSection(s.id)}
+                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors ${
+                  adminSection === s.id
+                    ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
           </div>
 
-          {effectiveAdminSection === 'overview' && <OverviewView authStatus={authStatus} />}
-          {effectiveAdminSection === 'team' && <TeamView authStatus={authStatus} />}
-          {effectiveAdminSection === 'projects' && <ProjectsView />}
-          {effectiveAdminSection === 'reports' && <ReportsView />}
+          {adminSection === 'overview' && <OverviewView authStatus={authStatus} />}
+          {adminSection === 'projects' && <ProjectsView />}
         </div>
       )}
     </AppShell>
