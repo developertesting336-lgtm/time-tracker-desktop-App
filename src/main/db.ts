@@ -755,12 +755,16 @@ export function markEntriesFailed(failures: Array<{ id: string; error: string }>
 /**
  * Returns current sync status counts for the UI.
  */
-export function getSyncStats(): {
+export function getSyncStats(userIdOverride?: string | null): {
   pendingCount: number
   failedCount: number
   syncedCount: number
   lastSyncedAt: number | null
 } {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) {
+    return { pendingCount: 0, failedCount: 0, syncedCount: 0, lastSyncedAt: null }
+  }
   const database = getDb()
   const counts = database
     .prepare(
@@ -770,20 +774,21 @@ export function getSyncStats(): {
         SUM(CASE WHEN sync_status = 'failed' AND ended_at IS NOT NULL THEN 1 ELSE 0 END) as failedCount,
         SUM(CASE WHEN sync_status = 'synced' AND ended_at IS NOT NULL THEN 1 ELSE 0 END) as syncedCount
       FROM time_entries
+      WHERE user_id = ?
     `
     )
-    .get() as { pendingCount: number | null; failedCount: number | null; syncedCount: number | null }
+    .get(userId) as { pendingCount: number | null; failedCount: number | null; syncedCount: number | null }
 
   const lastSyncedRow = database
     .prepare(
       `
       SELECT updated_at FROM time_entries
-      WHERE sync_status = 'synced' AND ended_at IS NOT NULL
+      WHERE user_id = ? AND sync_status = 'synced' AND ended_at IS NOT NULL
       ORDER BY updated_at DESC
       LIMIT 1
     `
     )
-    .get() as { updated_at: number } | undefined
+    .get(userId) as { updated_at: number } | undefined
 
   return {
     pendingCount: counts.pendingCount ?? 0,
@@ -813,34 +818,48 @@ export function updateHeartbeat(entryId: string, timestamp?: number): void {
 /**
  * Retrieves a single time entry by ID.
  */
-export function getEntryById(entryId: string): TimeEntryRecord | null {
+export function getEntryById(
+  entryId: string,
+  userIdOverride?: string | null
+): TimeEntryRecord | null {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return null
   const database = getDb()
-  const row = database.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId)
+  const row = database
+    .prepare('SELECT * FROM time_entries WHERE id = ? AND user_id = ?')
+    .get(entryId, userId)
   return (row as unknown as TimeEntryRecord) ?? null
 }
 
 /**
- * Retrieves the currently active or paused time entry if one exists.
+ * Retrieves the currently active or paused time entry for the signed-in user if one exists.
  */
-export function getActiveOrPausedEntry(): TimeEntryRecord | null {
+export function getActiveOrPausedEntry(userIdOverride?: string | null): TimeEntryRecord | null {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return null
   const database = getDb()
   const row = database
     .prepare(
       `
       SELECT * FROM time_entries
-      WHERE status IN ('running', 'paused') OR ended_at IS NULL
+      WHERE user_id = ? AND (status IN ('running', 'paused') OR ended_at IS NULL)
       ORDER BY updated_at DESC
       LIMIT 1
     `
     )
-    .get()
+    .get(userId)
   return (row as unknown as TimeEntryRecord) ?? null
 }
 
 /**
- * Stops any active entry in a transaction to enforce exactly one active timer.
+ * Stops any active entry for the signed-in user in a transaction.
  */
-export function stopAllActiveEntries(nowTimestamp?: number): void {
+export function stopAllActiveEntries(
+  nowTimestamp?: number,
+  userIdOverride?: string | null
+): void {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return
   const database = getDb()
   const now = nowTimestamp ?? Date.now()
   database
@@ -852,16 +871,18 @@ export function stopAllActiveEntries(nowTimestamp?: number): void {
           duration_ms = CASE WHEN duration_ms > 0 THEN duration_ms ELSE accumulated_ms + MAX(0, ? - started_at) END,
           sync_status = 'pending',
           updated_at = ?
-      WHERE status IN ('running', 'paused') OR ended_at IS NULL
+      WHERE user_id = ? AND (status IN ('running', 'paused') OR ended_at IS NULL)
     `
     )
-    .run(now, now, now)
+    .run(now, now, now, userId)
 }
 
 /**
- * Retrieves all time entries recorded today, newest first.
+ * Retrieves all time entries recorded today for the signed-in user, newest first.
  */
-export function getTodayEntries(): TimeEntryRecord[] {
+export function getTodayEntries(userIdOverride?: string | null): TimeEntryRecord[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   const startOfToday = getStartOfToday()
 
@@ -869,11 +890,11 @@ export function getTodayEntries(): TimeEntryRecord[] {
     .prepare(
       `
       SELECT * FROM time_entries
-      WHERE started_at >= ? OR (ended_at IS NOT NULL AND ended_at >= ?)
+      WHERE user_id = ? AND (started_at >= ? OR (ended_at IS NOT NULL AND ended_at >= ?))
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday, startOfToday) as unknown as TimeEntryRecord[]
+    .all(userId, startOfToday, startOfToday) as unknown as TimeEntryRecord[]
 }
 
 // -------------------------------------------------------------
@@ -917,7 +938,9 @@ export function extendActivitySegment(segmentId: string, endedAt: number): void 
 /**
  * Retrieves all activity segments recorded today, newest first.
  */
-export function getTodaySegments(): ActivitySegment[] {
+export function getTodaySegments(userIdOverride?: string | null): ActivitySegment[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   const startOfToday = getStartOfToday()
 
@@ -925,11 +948,11 @@ export function getTodaySegments(): ActivitySegment[] {
     .prepare(
       `
       SELECT * FROM activity_segments
-      WHERE started_at >= ?
+      WHERE user_id = ? AND started_at >= ?
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday) as unknown as ActivitySegment[]
+    .all(userId, startOfToday) as unknown as ActivitySegment[]
 }
 
 // -------------------------------------------------------------
@@ -1062,19 +1085,21 @@ export function logActivity(
     )
 }
 
-export function getTodayActivity(): ActivityLog[] {
+export function getTodayActivity(userIdOverride?: string | null): ActivityLog[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   const startOfToday = getStartOfToday()
   return database
     .prepare(
       `
-      SELECT id, app_name, title, started_at, ended_at, duration_ms, category, time_entry_id
+      SELECT id, app_name, title, started_at, ended_at, duration_ms, category, time_entry_id, user_id
       FROM activity_logs
-      WHERE started_at >= ?
+      WHERE user_id = ? AND started_at >= ?
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday) as unknown as ActivityLog[]
+    .all(userId, startOfToday) as unknown as ActivityLog[]
 }
 
 export function closeOpenActivitiesOnStartup(): void {
@@ -1131,7 +1156,11 @@ export function insertInputBucket(bucket: InputBucketRecord): void {
 /**
  * Returns aggregated input totals for today (local-time start of day).
  */
-export function getTodayInputTotals(): InputTotals {
+export function getTodayInputTotals(userIdOverride?: string | null): InputTotals {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) {
+    return { keys: 0, clicks: 0, mouseActiveSeconds: 0 }
+  }
   const database = getDb()
   const startOfToday = getStartOfToday()
   const row = database
@@ -1142,10 +1171,10 @@ export function getTodayInputTotals(): InputTotals {
         COALESCE(SUM(click_count), 0) as clicks,
         COALESCE(SUM(mouse_active_seconds), 0) as mouseActiveSeconds
       FROM input_buckets
-      WHERE bucket_start >= ?
+      WHERE user_id = ? AND bucket_start >= ?
     `
     )
-    .get(startOfToday) as {
+    .get(userId, startOfToday) as {
     keys: number
     clicks: number
     mouseActiveSeconds: number
@@ -1290,18 +1319,20 @@ export function upsertServerProjects(userId: string, projects: ServerProjectWire
 /**
  * Returns selectable projects for the UI: active, non-archived server projects, Personal first then by name.
  */
-export function getSelectableProjects(): Project[] {
+export function getSelectableProjects(userIdOverride?: string | null): Project[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   return database
     .prepare(
       `
-      SELECT id, name, source, is_personal, archived, my_role, active, server_updated_at
+      SELECT id, name, user_id, source, is_personal, archived, my_role, active, server_updated_at
       FROM projects
-      WHERE source = 'server' AND active = 1 AND archived = 0
+      WHERE user_id = ? AND source = 'server' AND active = 1 AND archived = 0
       ORDER BY is_personal DESC, name COLLATE NOCASE ASC
     `
     )
-    .all() as unknown as Project[]
+    .all(userId) as unknown as Project[]
 }
 
 /**
