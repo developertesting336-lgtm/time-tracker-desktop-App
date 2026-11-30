@@ -1,4 +1,5 @@
-import { net } from 'electron'
+import { desktopCapturer, net, screen } from 'electron'
+import { randomUUID } from 'crypto'
 import {
   forceRefreshAccessToken,
   getAccessToken,
@@ -47,11 +48,14 @@ export interface PendingScreenshotRequest {
 }
 
 const POLL_INTERVAL_MS = 15_000
+const TARGET_CAPTURE_WIDTH = 1280
+const MAX_UPLOAD_BYTES = 500_000
 let pollTimer: NodeJS.Timeout | null = null
 let pollInFlight = false
 let pollGeneration = 0
 let unsubscribeTimer: (() => void) | null = null
 const handledRequestIds = new Set<string>()
+const pendingScreenshotIds = new Map<string, string>()
 
 function readStoredChoice(userId: string): StoredConsentChoice | null {
   try {
@@ -139,6 +143,7 @@ export function clearScreenshotState(): void {
   pollGeneration += 1
   stopPollingTimer()
   handledRequestIds.clear()
+  pendingScreenshotIds.clear()
   cachedUserId = null
   cachedSettings = { ...DEFAULT_SETTINGS_STATE }
   emitSettingsChanged()
@@ -264,8 +269,118 @@ export function declineScreenshotConsent(): ScreenshotSettingsState {
   return { ...cachedSettings }
 }
 
-async function processPendingRequests(): Promise<void> {
-  // Capture and upload implemented in next step.
+async function capturePrimaryDisplayJpeg(): Promise<{
+  buffer: Buffer
+  width: number
+  height: number
+  capturedAt: string
+} | null> {
+  const primary = screen.getPrimaryDisplay()
+  const aspectHeight =
+    primary.size.width > 0
+      ? Math.max(1, Math.round((primary.size.height / primary.size.width) * TARGET_CAPTURE_WIDTH))
+      : 720
+
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: TARGET_CAPTURE_WIDTH, height: aspectHeight }
+  })
+  if (sources.length === 0) return null
+
+  const primaryId = String(primary.id)
+  const source = sources.find((s) => s.display_id === primaryId) ?? sources[0]
+  if (!source || source.thumbnail.isEmpty()) return null
+
+  let image = source.thumbnail
+  const size = image.getSize()
+  if (size.width > TARGET_CAPTURE_WIDTH) {
+    image = image.resize({ width: TARGET_CAPTURE_WIDTH, quality: 'good' })
+  }
+  const finalSize = image.getSize()
+
+  let buffer = image.toJPEG(80)
+  for (const quality of [65, 50, 35]) {
+    if (buffer.length <= MAX_UPLOAD_BYTES) break
+    buffer = image.toJPEG(quality)
+  }
+
+  return {
+    buffer,
+    width: finalSize.width,
+    height: finalSize.height,
+    capturedAt: new Date().toISOString()
+  }
+}
+
+async function processPendingRequests(
+  userId: string,
+  entryId: string,
+  generation: number,
+  requests: PendingScreenshotRequest[]
+): Promise<void> {
+  const now = Date.now()
+  for (const req of requests) {
+    if (
+      generation !== pollGeneration ||
+      getAuthStatus().user?.id !== userId ||
+      getTimerState().status !== 'running'
+    ) {
+      return
+    }
+    if (handledRequestIds.has(req.id)) continue
+
+    const expiresMs = Date.parse(req.expires_at)
+    if (!Number.isFinite(expiresMs) || expiresMs <= now) {
+      handledRequestIds.add(req.id)
+      pendingScreenshotIds.delete(req.id)
+      continue
+    }
+
+    const capture = await capturePrimaryDisplayJpeg()
+    if (!capture) continue
+
+    if (
+      generation !== pollGeneration ||
+      getAuthStatus().user?.id !== userId ||
+      getTimerState().status !== 'running'
+    ) {
+      return
+    }
+
+    let screenshotId = pendingScreenshotIds.get(req.id)
+    if (!screenshotId) {
+      screenshotId = randomUUID()
+      pendingScreenshotIds.set(req.id, screenshotId)
+    }
+
+    const params = new URLSearchParams({
+      entry_id: entryId,
+      captured_at: capture.capturedAt,
+      width: String(capture.width),
+      height: String(capture.height),
+      request_id: req.id
+    })
+
+    const res = await fetchWithAuth(`/api/screenshots/${screenshotId}?${params.toString()}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'image/jpeg'
+      },
+      body: new Uint8Array(capture.buffer)
+    })
+
+    if (
+      res.status === 201 ||
+      res.status === 200 ||
+      res.status === 409 ||
+      res.status === 400 ||
+      res.status === 403 ||
+      res.status === 404
+    ) {
+      handledRequestIds.add(req.id)
+      pendingScreenshotIds.delete(req.id)
+    }
+  }
 }
 
 export async function pollPendingScreenshotRequestsOnce(): Promise<void> {
@@ -315,7 +430,7 @@ export async function pollPendingScreenshotRequestsOnce(): Promise<void> {
 
     const requests = Array.isArray(payload.requests) ? payload.requests : []
     if (requests.length > 0) {
-      await processPendingRequests()
+      await processPendingRequests(userId, currentEntryId, generation, requests)
     }
   } catch {
     // Silent on network/offline errors; next poll will retry if still unexpired.
