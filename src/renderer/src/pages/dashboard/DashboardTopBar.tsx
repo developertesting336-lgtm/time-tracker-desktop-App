@@ -62,12 +62,12 @@ export function DashboardTopBar({
   return (
     <div className="space-y-3 pb-4 border-b border-[var(--border-subtle)]">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-3 min-w-0">
+        <div className="flex items-start gap-3 min-w-[240px] flex-1">
           <div className="w-9 h-9 rounded-[var(--radius-sm)] bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0 mt-0.5">
             <Shield className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-xl font-bold text-[var(--text-primary)] truncate">{title}</h1>
+            <h1 className="text-xl font-bold text-[var(--text-primary)] leading-snug">{title}</h1>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
               {subtitle ?? 'All dates and grouping are in UTC (max 366 days).'}
             </p>

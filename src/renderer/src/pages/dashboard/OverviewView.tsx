@@ -386,7 +386,7 @@ export function OverviewView({
           </div>
 
           {/* Team Activity Table Card */}
-          <Card>
+          <Card className="overflow-hidden">
             <CardContent className="p-0">
               <div className="p-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)]">
                 <div className="relative w-full sm:w-72">
