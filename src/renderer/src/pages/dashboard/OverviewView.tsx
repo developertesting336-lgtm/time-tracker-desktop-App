@@ -26,6 +26,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Ca
 import { Button } from '../../components/ui/Button'
 import { DashboardTopBar } from './DashboardTopBar'
 import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
+import { CreateUserModal } from './CreateUserModal'
 
 interface OverviewViewProps {
   authStatus: AuthStatus
@@ -80,6 +81,7 @@ export function OverviewView({
   const [toDate, setToDate] = useState(initialRange.to)
   const [autoRefresh, setAutoRefresh] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [showCreateModal, setShowCreateModal] = useState(false)
 
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
@@ -250,7 +252,9 @@ export function OverviewView({
         onRefresh={() => void loadOverview()}
         autoRefresh={autoRefresh}
         onToggleAutoRefresh={setAutoRefresh}
-        onAddNewUser={isAdmin ? onAddNewUser : undefined}
+        onAddNewUser={
+          isAdmin ? () => (onAddNewUser ? onAddNewUser() : setShowCreateModal(true)) : undefined
+        }
       />
 
       {error && (
@@ -646,6 +650,14 @@ export function OverviewView({
           )}
         </div>
       ) : null}
+
+      {isAdmin && (
+        <CreateUserModal
+          open={showCreateModal}
+          onClose={() => setShowCreateModal(false)}
+          onCreated={() => void loadOverview()}
+        />
+      )}
     </div>
   )
 }

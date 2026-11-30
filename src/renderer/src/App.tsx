@@ -706,7 +706,6 @@ function App(): React.JSX.Element {
           {effectiveAdminSection === 'overview' && (
             <OverviewView
               authStatus={authStatus}
-              onAddNewUser={isAdmin ? () => setAdminSection('team') : undefined}
               onManageTeam={isAdmin ? () => setAdminSection('team') : undefined}
               onViewReports={() => setAdminSection('reports')}
             />
