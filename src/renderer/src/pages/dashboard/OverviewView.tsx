@@ -23,10 +23,11 @@ import {
   UserRole
 } from '../../../../preload'
 import { formatDurationHhMm } from '../../../../shared/timeUtils'
-import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
+import { Card, CardContent } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { DashboardTopBar } from './DashboardTopBar'
 import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
+import { useDebouncedValue } from './teamUtils'
 import { CreateUserModal } from './CreateUserModal'
 import { EditUserModal, EditableUserTarget } from './EditUserModal'
 import { DeactivateUserModal, DeactivateUserTarget } from './DeactivateUserModal'
@@ -82,6 +83,8 @@ export function OverviewView({
   const [toDate, setToDate] = useState(initialRange.to)
   const [autoRefresh, setAutoRefresh] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const debouncedSearch = useDebouncedValue(searchQuery, 200)
+  const [page, setPage] = useState(1)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [editingUser, setEditingUser] = useState<EditableUserTarget | null>(null)
   const [deactivatingUser, setDeactivatingUser] = useState<DeactivateUserTarget | null>(null)
@@ -147,7 +150,6 @@ export function OverviewView({
 
   const openEntries = useMemo(() => summary?.open_entries.entries ?? [], [summary])
   const workingNowCount = openEntries.filter((e) => e.status === 'running').length
-  const hasDeviceColumn = openEntries.some((e) => e.device_name !== undefined)
 
   const totalMembers = teamUsers ? teamUsers.length : null
   const totalActivityCount = summary
@@ -219,7 +221,7 @@ export function OverviewView({
   }, [isAdmin, teamUsers, byUserRange, byUserToday, openEntries])
 
   const filteredRows = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
+    const q = debouncedSearch.trim().toLowerCase()
     if (!q) return rows
     return rows.filter(
       (r) =>
@@ -227,7 +229,34 @@ export function OverviewView({
         (r.email && r.email.toLowerCase().includes(q)) ||
         r.role.toLowerCase().includes(q)
     )
-  }, [rows, searchQuery])
+  }, [rows, debouncedSearch])
+
+  const PAGE_SIZE = 10
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const pagedRows = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE
+    return filteredRows.slice(start, start + PAGE_SIZE)
+  }, [filteredRows, safePage])
+
+  const pageNumbers = useMemo<Array<number | 'ellipsis'>>(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1)
+    }
+    const pages = new Set<number>([1, totalPages, safePage - 1, safePage, safePage + 1])
+    const sorted = Array.from(pages)
+      .filter((p) => p >= 1 && p <= totalPages)
+      .sort((a, b) => a - b)
+
+    const result: Array<number | 'ellipsis'> = []
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && sorted[i] - sorted[i - 1] > 1) {
+        result.push('ellipsis')
+      }
+      result.push(sorted[i])
+    }
+    return result
+  }, [totalPages, safePage])
 
   return (
     <div className="space-y-4">
@@ -403,15 +432,14 @@ export function OverviewView({
                   <input
                     type="text"
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value)
+                      setPage(1)
+                    }}
                     placeholder="Search by name, username or role..."
                     className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
                   />
                 </div>
-                <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-                  Showing <strong className="text-[var(--text-primary)]">{filteredRows.length}</strong>{' '}
-                  of {rows.length} team members
-                </span>
               </div>
 
               {filteredRows.length === 0 ? (
@@ -428,31 +456,39 @@ export function OverviewView({
                   </p>
                   {searchQuery.trim() !== '' && (
                     <div className="pt-1">
-                      <Button variant="outline" size="sm" onClick={() => setSearchQuery('')}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSearchQuery('')
+                          setPage(1)
+                        }}
+                      >
                         Clear search
                       </Button>
                     </div>
                   )}
                 </div>
               ) : (
-                <div className="overflow-x-auto max-h-[420px]">
-                  <table className="w-full text-sm text-left border-collapse">
-                    <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
-                      <tr>
-                        <th className="px-4 py-3 whitespace-nowrap">User</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Tracking Status</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Today&apos;s Time</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Total Time</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Clicks (Today / Total)</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Keys (Today / Total)</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Mouse Motion</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Screenshots</th>
-                        <th className="px-4 py-3 whitespace-nowrap">Details</th>
-                        {isAdmin && <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)]">
-                      {filteredRows.map((row) => {
+                <>
+                  <div className="overflow-x-auto max-h-[420px]">
+                    <table className="w-full text-sm text-left border-collapse">
+                      <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
+                        <tr>
+                          <th className="px-4 py-3 whitespace-nowrap">User</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Tracking Status</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Today&apos;s Time</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Total Time</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Clicks (Today / Total)</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Keys (Today / Total)</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Mouse Motion</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Screenshots</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Details</th>
+                          {isAdmin && <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                        {pagedRows.map((row) => {
                         const isSelf = row.userId === currentUserId
                         return (
                           <tr
@@ -627,12 +663,73 @@ export function OverviewView({
                     </tbody>
                   </table>
                 </div>
+
+                {/* Pagination & Count Footer */}
+                <div className="border-t border-[var(--border-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+                    Showing{' '}
+                    <strong className="text-[var(--text-primary)]">
+                      {(safePage - 1) * PAGE_SIZE + 1}–
+                      {Math.min(safePage * PAGE_SIZE, filteredRows.length)}
+                    </strong>{' '}
+                    of {filteredRows.length}{' '}
+                    {debouncedSearch.trim() ? 'matching members' : 'team members'}
+                  </span>
+
+                  {filteredRows.length > PAGE_SIZE && (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      >
+                        Previous
+                      </Button>
+
+                      {pageNumbers.map((item, idx) =>
+                        item === 'ellipsis' ? (
+                          <span
+                            key={`ellipsis-${idx}`}
+                            className="px-1.5 text-xs text-[var(--text-muted)]"
+                          >
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={item}
+                            type="button"
+                            onClick={() => setPage(item)}
+                            aria-current={item === safePage ? 'page' : undefined}
+                            className={`min-w-[32px] h-8 px-2 rounded-[var(--radius-sm)] text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
+                              item === safePage
+                                ? 'bg-[var(--accent-primary)] text-white'
+                                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)]'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        )
+                      )}
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </>
               )}
             </CardContent>
           </Card>
 
           {/* Currently Open Timers (separate from closed totals) */}
-          {openEntries.length > 0 && (
+          {/* {openEntries.length > 0 && (
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-semibold">
@@ -686,7 +783,7 @@ export function OverviewView({
                 </div>
               </CardContent>
             </Card>
-          )}
+          )} */}
         </div>
       ) : null}
 

@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
 import { RefreshCw, Shield, Database, UserPlus } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
-import { DatePreset, formatLastUpdatedHhMm, getUtcDateRangeForPreset } from './datePresets'
+import { DatePreset, formatLastUpdatedHhMm } from './datePresets'
 
 interface DashboardTopBarProps {
   title: string
@@ -25,18 +25,10 @@ interface DashboardTopBarProps {
 export function DashboardTopBar({
   title,
   subtitle,
-  showDateRange = true,
-  preset = '7d',
-  fromDate = '',
-  toDate = '',
-  onPresetChange,
-  onFromChange,
-  onToChange,
   loading,
   lastUpdatedAt,
   onRefresh,
   autoRefresh = false,
-  onToggleAutoRefresh,
   statusLabel = 'Server Sync',
   onAddNewUser
 }: DashboardTopBarProps): React.JSX.Element {
@@ -51,13 +43,6 @@ export function DashboardTopBar({
       window.clearInterval(timer)
     }
   }, [autoRefresh, onRefresh])
-
-  const presets: Array<{ id: DatePreset; label: string }> = [
-    { id: 'today', label: 'Today' },
-    { id: '7d', label: '7 days' },
-    { id: '30d', label: '30 days' },
-    { id: 'custom', label: 'Custom' }
-  ]
 
   return (
     <div className="space-y-3 pb-4 border-b border-[var(--border-subtle)]">
@@ -112,7 +97,7 @@ export function DashboardTopBar({
         </div>
       </div>
 
-      {(showDateRange || onToggleAutoRefresh) && (
+      {/* {(showDateRange || onToggleAutoRefresh) && (
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             {showDateRange && onPresetChange && (
@@ -176,7 +161,7 @@ export function DashboardTopBar({
             </label>
           )}
         </div>
-      )}
+      )} */}
     </div>
   )
 }
