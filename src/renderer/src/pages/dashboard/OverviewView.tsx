@@ -29,11 +29,11 @@ import { DashboardTopBar } from './DashboardTopBar'
 import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
 import { CreateUserModal } from './CreateUserModal'
 import { EditUserModal, EditableUserTarget } from './EditUserModal'
+import { DeactivateUserModal, DeactivateUserTarget } from './DeactivateUserModal'
 
 interface OverviewViewProps {
   authStatus: AuthStatus
   onAddNewUser?: () => void
-  onManageTeam?: () => void
   onViewReports?: () => void
 }
 
@@ -71,7 +71,6 @@ function getHandle(email: string | null, name: string): string {
 export function OverviewView({
   authStatus,
   onAddNewUser,
-  onManageTeam,
   onViewReports
 }: OverviewViewProps): React.JSX.Element {
   const isAdmin = authStatus.user?.role === 'admin'
@@ -85,6 +84,7 @@ export function OverviewView({
   const [searchQuery, setSearchQuery] = useState('')
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [editingUser, setEditingUser] = useState<EditableUserTarget | null>(null)
+  const [deactivatingUser, setDeactivatingUser] = useState<DeactivateUserTarget | null>(null)
 
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
@@ -470,6 +470,11 @@ export function OverviewView({
                                     <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)]">
                                       {row.role}
                                     </span>
+                                    {!row.isActive && (
+                                      <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-danger-bg)] text-[var(--color-danger)] border border-[var(--color-danger)]/30">
+                                        Inactive
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-xs text-[var(--text-muted)] truncate max-w-[170px]">
                                     {getHandle(row.email, row.name)}
@@ -579,12 +584,21 @@ export function OverviewView({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={onManageTeam}
-                                    disabled={isSelf}
+                                    onClick={() => {
+                                      if (!row.userId) return
+                                      setDeactivatingUser({
+                                        id: row.userId,
+                                        name: row.name,
+                                        handle: getHandle(row.email, row.name)
+                                      })
+                                    }}
+                                    disabled={isSelf || !row.userId || !row.isActive}
                                     title={
                                       isSelf
                                         ? 'You cannot deactivate your own account'
-                                        : 'Deactivate user in Team Management'
+                                        : !row.isActive
+                                          ? 'User is already deactivated'
+                                          : 'Deactivate user'
                                     }
                                     aria-label={`Deactivate ${row.name}`}
                                     className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-danger)] hover:bg-[var(--color-danger-bg)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
@@ -675,6 +689,11 @@ export function OverviewView({
             currentUserId={currentUserId}
             onClose={() => setEditingUser(null)}
             onSaved={() => void loadOverview()}
+          />
+          <DeactivateUserModal
+            user={deactivatingUser}
+            onClose={() => setDeactivatingUser(null)}
+            onDeactivated={() => void loadOverview()}
           />
         </>
       )}
