@@ -28,7 +28,8 @@ import {
   getSelectableProjects,
   getProjectName,
   clearServerProjectCache,
-  saveTimeEntry
+  saveTimeEntry,
+  setSetting
 } from '../src/main/db'
 import {
   _setProjectsServiceDepsForTest,
@@ -39,6 +40,7 @@ import {
 describe('projects cache & projectsService unit tests', () => {
   beforeEach(() => {
     mockUserDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-proj-test-'))
+    setSetting('current_user_id', 'user-1')
   })
 
   afterEach(() => {

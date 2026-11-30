@@ -28,7 +28,7 @@ describe('Database migrations & v6 layer (db.ts)', () => {
 
     const db = getDb()
     const uv1 = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv1).toBe(7)
+    expect(uv1).toBe(8)
 
     const bucketCols = (
       db.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]
@@ -57,10 +57,10 @@ describe('Database migrations & v6 layer (db.ts)', () => {
 
     closeDb()
 
-    // Second launch against same DB: no throw, user_version remains 7
+    // Second launch against same DB: no throw, user_version remains 8
     const db2 = getDb()
     const uv2 = (db2.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv2).toBe(7)
+    expect(uv2).toBe(8)
   })
 
   it('preserves last_seen_at -> last_heartbeat_at backfill on legacy DBs', async () => {
@@ -83,7 +83,7 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     const { getDb } = await import('../src/main/db')
     const db = getDb()
     const uv = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv).toBe(7)
+    expect(uv).toBe(8)
 
     const row = db
       .prepare('SELECT last_heartbeat_at FROM time_entries WHERE id = ?')
@@ -140,7 +140,7 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     } = await import('../src/main/db')
 
     const db = getDb()
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(7)
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(8)
     const bucketCols = (
       db.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]
     ).map((c) => c.name)
@@ -150,6 +150,7 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     expect(getSelectableProjects()).toEqual([]) // local projects hidden from selector
 
     // Upsert server projects: Personal sorts first, removed projects become active=0 (never deleted)
+    setSetting('current_user_id', 'user-1')
     upsertServerProjects('user-1', [
       { id: 'proj_z', name: 'Zeta', is_personal: false, archived: false, my_role: 'member', updated_at: '2026-01-01T00:00:00Z' },
       { id: 'personal_user-1', name: 'Personal', is_personal: true, archived: false, my_role: 'owner', updated_at: '2026-01-01T00:00:00Z' },
