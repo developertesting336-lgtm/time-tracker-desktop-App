@@ -19,7 +19,6 @@ import { TimelineActivityItem } from '../../shared/activityUtils'
 import { formatEpochTime } from '../../shared/timeUtils'
 
 import { AppShell } from './components/layout/AppShell'
-import { SidebarShell, SidebarSection } from './components/layout/SidebarShell'
 import { NavTab } from './components/layout/TopBar'
 import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
@@ -31,10 +30,12 @@ import { TeamView } from './pages/dashboard/TeamView'
 import { ProjectsView } from './pages/dashboard/ProjectsView'
 import { ReportsView } from './pages/dashboard/ReportsView'
 
+type AdminSubSection = 'overview' | 'team' | 'projects' | 'reports'
+
 function App(): React.JSX.Element {
   // 1. Navigation state
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard')
-  const [sidebarSection, setSidebarSection] = useState<SidebarSection>('overview')
+  const [adminSection, setAdminSection] = useState<AdminSubSection>('overview')
 
   // 2. Projects State
   const [projects, setProjects] = useState<Project[]>([])
@@ -618,9 +619,17 @@ function App(): React.JSX.Element {
     )
   }
 
-  const timerContent = (
+  const isAdminOrManager =
+    Boolean(authStatus.authenticated) &&
+    (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
+  const isAdmin = authStatus.user?.role === 'admin'
+  const effectiveTab: NavTab = currentTab === 'admin' && !isAdminOrManager ? 'dashboard' : currentTab
+  const effectiveAdminSection: AdminSubSection =
+    adminSection === 'team' && !isAdmin ? 'overview' : adminSection
+
+  return (
     <AppShell
-      currentTab={currentTab}
+      currentTab={effectiveTab}
       onSelectTab={setCurrentTab}
       syncState={syncState}
       authStatus={authStatus}
@@ -630,12 +639,8 @@ function App(): React.JSX.Element {
       onManualSync={handleTriggerSync}
       onSignOut={handleSignOut}
       onSignInFromBanner={() => setShowReauthLogin(true)}
-      embedded={
-        Boolean(authStatus.authenticated) &&
-        (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
-      }
     >
-      {currentTab === 'dashboard' && (
+      {effectiveTab === 'dashboard' && (
         <DashboardPage
           timerState={timerState}
           activityState={activityState}
@@ -658,11 +663,9 @@ function App(): React.JSX.Element {
         />
       )}
 
-      {currentTab === 'timeline' && (
-        <TimelinePage activities={timelineActivities} />
-      )}
+      {effectiveTab === 'timeline' && <TimelinePage activities={timelineActivities} />}
 
-      {currentTab === 'account' && (
+      {effectiveTab === 'account' && (
         <AccountPage
           authStatus={authStatus}
           syncState={syncState}
@@ -671,46 +674,42 @@ function App(): React.JSX.Element {
           onManualSync={handleTriggerSync}
         />
       )}
-    </AppShell>
-  )
 
-  const isAdminOrManager =
-    Boolean(authStatus.authenticated) &&
-    (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
-
-  if (!isAdminOrManager) {
-    return timerContent
-  }
-
-  const effectiveSection: SidebarSection =
-    sidebarSection === 'team' && authStatus.user?.role !== 'admin' ? 'overview' : sidebarSection
-
-  return (
-    <SidebarShell
-      activeSection={effectiveSection}
-      onSelectSection={setSidebarSection}
-      authStatus={authStatus}
-      timerStatus={timerState.status}
-      onSignOut={handleSignOut}
-    >
-      {effectiveSection === 'timer' ? (
-        timerContent
-      ) : (
-        <main className="flex-1 overflow-y-auto p-6 lg:p-8">
-          <div className="max-w-[1200px] mx-auto">
-            {effectiveSection === 'overview' ? (
-              <OverviewView authStatus={authStatus} />
-            ) : effectiveSection === 'team' ? (
-              <TeamView authStatus={authStatus} />
-            ) : effectiveSection === 'projects' ? (
-              <ProjectsView />
-            ) : (
-              <ReportsView />
-            )}
+      {effectiveTab === 'admin' && isAdminOrManager && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+            {(
+              [
+                { id: 'overview', label: 'Overview & Activity', visible: true },
+                { id: 'team', label: 'Team Management', visible: isAdmin },
+                { id: 'projects', label: 'Projects', visible: true },
+                { id: 'reports', label: 'Reports', visible: true }
+              ] as const
+            )
+              .filter((s) => s.visible)
+              .map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setAdminSection(s.id)}
+                  className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors ${
+                    effectiveAdminSection === s.id
+                      ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
           </div>
-        </main>
+
+          {effectiveAdminSection === 'overview' && <OverviewView authStatus={authStatus} />}
+          {effectiveAdminSection === 'team' && <TeamView authStatus={authStatus} />}
+          {effectiveAdminSection === 'projects' && <ProjectsView />}
+          {effectiveAdminSection === 'reports' && <ReportsView />}
+        </div>
       )}
-    </SidebarShell>
+    </AppShell>
   )
 }
 

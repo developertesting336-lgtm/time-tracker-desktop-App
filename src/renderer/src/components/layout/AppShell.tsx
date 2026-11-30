@@ -34,7 +34,7 @@ export function AppShell({
 }: AppShellProps): React.JSX.Element {
   return (
     <div
-      className={`flex flex-col overflow-hidden bg-[#090a0f] text-[#f8fafc] ${
+      className={`flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)] ${
         embedded ? 'h-full w-full' : 'h-screen w-screen'
       }`}
     >
