@@ -1,5 +1,14 @@
 import React, { useState, useEffect } from 'react'
-import { TimerState, ActivityState, Project, TimeEntry, InputStats, InputStatus, InputTotals } from '../../../preload'
+import {
+  TimerState,
+  ActivityState,
+  Project,
+  TimeEntry,
+  InputStats,
+  InputStatus,
+  InputTotals,
+  ScreenshotSettingsState
+} from '../../../preload'
 import { computeLiveElapsedSeconds } from '../../../shared/timeUtils'
 import { HeroTimerCard } from '../components/features/dashboard/HeroTimerCard'
 import { LiveActivityCard } from '../components/features/dashboard/LiveActivityCard'
@@ -7,7 +16,7 @@ import { InputActivityCard } from '../components/features/dashboard/InputActivit
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { getProjectColor } from '../components/features/dashboard/ProjectCombobox'
 import { formatDuration, formatTimerClock } from '../lib/utils'
-import { Clock, History } from 'lucide-react'
+import { Camera, CameraOff, Clock, History } from 'lucide-react'
 
 interface DashboardPageProps {
   timerState: TimerState
@@ -26,6 +35,7 @@ interface DashboardPageProps {
   inputTotals: InputTotals
   inputLiveStats: InputStats | null
   inputStatus: InputStatus
+  screenshotSettings?: ScreenshotSettingsState | null
 }
 
 export function DashboardPage({
@@ -44,7 +54,8 @@ export function DashboardPage({
   onOpenSettings,
   inputTotals,
   inputLiveStats,
-  inputStatus
+  inputStatus,
+  screenshotSettings
 }: DashboardPageProps): React.JSX.Element {
   const isRunning = timerState.status === 'running'
   const isPaused = timerState.status === 'paused'
@@ -107,8 +118,28 @@ export function DashboardPage({
     return acc + getEntryElapsedSeconds(entry)
   }, 0)
 
+  const monitoringOn = Boolean(screenshotSettings?.enabled && screenshotSettings?.consent_accepted)
+
   return (
     <div className="space-y-6">
+      <div className="flex items-center justify-end">
+        <div
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-full)] border text-xs font-medium select-none ${
+            monitoringOn
+              ? 'border-[var(--color-success)]/30 bg-[var(--color-success-bg)] text-[var(--color-success)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+          }`}
+          data-testid="screen-monitoring-indicator"
+        >
+          {monitoringOn ? (
+            <Camera className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <CameraOff className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" />
+          )}
+          <span>{monitoringOn ? 'Screen monitoring: on' : 'Screen monitoring: off'}</span>
+        </div>
+      </div>
+
       {/* 1. Dashboard Grid: 3fr / 2fr ratio on wide screens (>=1024px), stacked on narrow */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-stretch">
         <div className="lg:col-span-3">

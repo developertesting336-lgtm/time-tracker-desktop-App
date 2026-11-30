@@ -755,6 +755,7 @@ function App(): React.JSX.Element {
           inputTotals={inputTotals}
           inputLiveStats={inputLiveStats}
           inputStatus={inputStatus}
+          screenshotSettings={screenshotSettings}
         />
       )}
 
