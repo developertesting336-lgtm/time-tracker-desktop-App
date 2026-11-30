@@ -13,7 +13,8 @@ import {
   AuthStatus,
   InputStats,
   InputStatus,
-  InputTotals
+  InputTotals,
+  ScreenshotSettingsState
 } from '../../preload'
 import { TimelineActivityItem } from '../../shared/activityUtils'
 import { computeLiveElapsedSeconds, formatEpochTime } from '../../shared/timeUtils'
@@ -25,6 +26,7 @@ import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
+import { ScreenshotConsentPage } from './pages/ScreenshotConsentPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
 import { ProjectsView } from './pages/dashboard/ProjectsView'
 
@@ -74,6 +76,7 @@ function App(): React.JSX.Element {
   const [syncState, setSyncState] = useState<SyncStateSnapshot | undefined>(undefined)
   const [authStatus, setAuthStatus] = useState<AuthStatus | undefined>(undefined)
   const [showReauthLogin, setShowReauthLogin] = useState<boolean>(false)
+  const [screenshotSettings, setScreenshotSettings] = useState<ScreenshotSettingsState | null>(null)
 
   // 8. Input Tracking States (Phase 6.5)
   const [inputTotals, setInputTotals] = useState<InputTotals>({
@@ -431,6 +434,34 @@ function App(): React.JSX.Element {
     }
   }, [refreshAuthStatus])
 
+  // Subscribe to Screenshot Settings & refresh when authenticated
+  useEffect(() => {
+    const unsub = window.api?.screenshots?.onSettingsChanged?.((next) => {
+      if (isMountedRef.current) {
+        setScreenshotSettings(next)
+      }
+    })
+    return () => {
+      unsub?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!authStatus?.authenticated) {
+      return
+    }
+    window.api?.screenshots
+      ?.refreshSettings?.()
+      .then((next) => {
+        if (isMountedRef.current) {
+          setScreenshotSettings(next)
+        }
+      })
+      .catch(() => {
+        // ignore offline errors
+      })
+  }, [authStatus?.authenticated, authStatus?.user?.id])
+
   // Notify main process when browser/OS network comes back online
   useEffect(() => {
     const handleOnline = (): void => {
@@ -552,6 +583,7 @@ function App(): React.JSX.Element {
           setSyncState(undefined)
           setRecoveryNotice(null)
           setProjects([])
+          setScreenshotSettings(null)
           setCurrentTab('dashboard')
           setAdminSection('overview')
         }
@@ -625,6 +657,16 @@ function App(): React.JSX.Element {
     if (window.api?.sync?.trigger) {
       void window.api.sync.trigger()
     }
+    if (window.api?.screenshots?.refreshSettings) {
+      try {
+        const nextSettings = await window.api.screenshots.refreshSettings()
+        if (isMountedRef.current) {
+          setScreenshotSettings(nextSettings)
+        }
+      } catch {
+        // ignore offline errors
+      }
+    }
   }
 
   if (authStatus === undefined) {
@@ -655,6 +697,24 @@ function App(): React.JSX.Element {
         timerStatus={timerState.status}
         onPasswordChanged={refreshAuthStatus}
         onLoggedOut={refreshAuthStatus}
+      />
+    )
+  }
+
+  const mustShowScreenshotConsent =
+    Boolean(authStatus.authenticated) &&
+    Boolean(screenshotSettings?.loaded) &&
+    Boolean(screenshotSettings?.enabled) &&
+    !screenshotSettings?.consent_accepted &&
+    !screenshotSettings?.local_declined
+
+  if (mustShowScreenshotConsent && screenshotSettings) {
+    return (
+      <ScreenshotConsentPage
+        authStatus={authStatus}
+        settings={screenshotSettings}
+        onAccepted={(next) => setScreenshotSettings(next)}
+        onDeclined={(next) => setScreenshotSettings(next)}
       />
     )
   }

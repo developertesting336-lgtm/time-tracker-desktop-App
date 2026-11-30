@@ -282,6 +282,15 @@ export type UsersResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { status: number; message: string } }
 
+export interface ScreenshotSettingsState {
+  enabled: boolean
+  interval_minutes: number
+  consent_version_required: number
+  consent_accepted: boolean
+  local_declined: boolean
+  loaded: boolean
+}
+
 export interface Api {
   timer: {
     start: (projectId?: string | null) => Promise<TimerState>
@@ -359,6 +368,18 @@ export interface Api {
       userId: string,
       temporaryPassword: string
     ) => Promise<UsersResult<{ success: true }>>
+  }
+
+  screenshots: {
+    getSettings: () => Promise<ScreenshotSettingsState>
+    refreshSettings: () => Promise<ScreenshotSettingsState>
+    acceptConsent: () => Promise<{
+      success: boolean
+      settings: ScreenshotSettingsState
+      error?: string
+    }>
+    declineConsent: () => Promise<ScreenshotSettingsState>
+    onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void) => () => void
   }
 
   // Compatibility methods

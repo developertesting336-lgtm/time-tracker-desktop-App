@@ -39,6 +39,13 @@ import {
   setInputTrackingEnabled
 } from './services/inputTracker'
 import {
+  acceptScreenshotConsent,
+  clearScreenshotState,
+  declineScreenshotConsent,
+  getScreenshotSettingsState,
+  refreshScreenshotSettings
+} from './services/screenshotService'
+import {
   createMainWindow,
   showMainWindow,
   setIsAppQuitting,
@@ -233,6 +240,9 @@ if (!gotSingleInstanceLock) {
 
   ipcMain.handle('auth:logout', async () => {
     const result = await logout()
+    if (result.success) {
+      clearScreenshotState()
+    }
     syncMainWindowSizeForRole()
     return result
   })
@@ -312,6 +322,23 @@ if (!gotSingleInstanceLock) {
       throw new Error('Invalid enabled: expected boolean')
     }
     return setInputTrackingEnabled(enabled)
+  })
+
+  // Screenshot Monitoring & Consent
+  ipcMain.handle('screenshots:getSettings', async () => {
+    return getScreenshotSettingsState()
+  })
+
+  ipcMain.handle('screenshots:refreshSettings', async () => {
+    return refreshScreenshotSettings()
+  })
+
+  ipcMain.handle('screenshots:acceptConsent', async () => {
+    return acceptScreenshotConsent()
+  })
+
+  ipcMain.handle('screenshots:declineConsent', async () => {
+    return declineScreenshotConsent()
   })
 
   // Initialize boot auto-start and system tray

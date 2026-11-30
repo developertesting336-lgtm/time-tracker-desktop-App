@@ -280,6 +280,15 @@ export interface UpdateUserInput {
   is_active?: boolean
 }
 
+export interface ScreenshotSettingsState {
+  enabled: boolean
+  interval_minutes: number
+  consent_version_required: number
+  consent_accepted: boolean
+  local_declined: boolean
+  loaded: boolean
+}
+
 export type UsersResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { status: number; message: string } }
@@ -442,6 +451,29 @@ const api = {
       temporaryPassword: string
     ): Promise<UsersResult<{ success: true }>> =>
       ipcRenderer.invoke('users:resetPassword', userId, temporaryPassword)
+  },
+
+  // Screenshot Monitoring & Consent
+  screenshots: {
+    getSettings: (): Promise<ScreenshotSettingsState> =>
+      ipcRenderer.invoke('screenshots:getSettings'),
+    refreshSettings: (): Promise<ScreenshotSettingsState> =>
+      ipcRenderer.invoke('screenshots:refreshSettings'),
+    acceptConsent: (): Promise<{
+      success: boolean
+      settings: ScreenshotSettingsState
+      error?: string
+    }> => ipcRenderer.invoke('screenshots:acceptConsent'),
+    declineConsent: (): Promise<ScreenshotSettingsState> =>
+      ipcRenderer.invoke('screenshots:declineConsent'),
+    onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void): (() => void) => {
+      const listener = (_: IpcRendererEvent, settings: ScreenshotSettingsState): void =>
+        callback(settings)
+      ipcRenderer.on('screenshots:settingsChanged', listener)
+      return () => {
+        ipcRenderer.removeListener('screenshots:settingsChanged', listener)
+      }
+    }
   },
 
   // Backward compatibility flat functions

@@ -1,0 +1,239 @@
+import { net } from 'electron'
+import {
+  forceRefreshAccessToken,
+  getAccessToken,
+  getAuthStatus,
+  getServerUrl,
+  markSessionExpired
+} from '../auth'
+import { getUserSetting, setUserSetting } from '../db'
+import { broadcastToWindows } from '../safeSend'
+
+export interface ScreenshotSettingsState {
+  enabled: boolean
+  interval_minutes: number
+  consent_version_required: number
+  consent_accepted: boolean
+  local_declined: boolean
+  loaded: boolean
+}
+
+interface StoredConsentChoice {
+  version: number
+  decision: 'accepted' | 'declined'
+}
+
+const CONSENT_SETTING_KEY = 'screenshotConsentChoice'
+
+const DEFAULT_SETTINGS_STATE: ScreenshotSettingsState = {
+  enabled: false,
+  interval_minutes: 10,
+  consent_version_required: 1,
+  consent_accepted: false,
+  local_declined: false,
+  loaded: false
+}
+
+let cachedUserId: string | null = null
+let cachedSettings: ScreenshotSettingsState = { ...DEFAULT_SETTINGS_STATE }
+
+function readStoredChoice(userId: string): StoredConsentChoice | null {
+  try {
+    const raw = getUserSetting(userId, CONSENT_SETTING_KEY, '')
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<StoredConsentChoice>
+    if (
+      typeof parsed.version === 'number' &&
+      (parsed.decision === 'accepted' || parsed.decision === 'declined')
+    ) {
+      return { version: parsed.version, decision: parsed.decision }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredChoice(userId: string, choice: StoredConsentChoice): void {
+  setUserSetting(userId, CONSENT_SETTING_KEY, JSON.stringify(choice))
+}
+
+function emitSettingsChanged(): void {
+  try {
+    broadcastToWindows('screenshots:settingsChanged', cachedSettings)
+  } catch {
+    // ignore
+  }
+}
+
+async function fetchWithAuth(path: string, init: RequestInit): Promise<Response> {
+  const baseUrl = getServerUrl()
+  if (!baseUrl) {
+    throw new Error('Server URL is not configured')
+  }
+
+  let token = await getAccessToken()
+  let res = await net.fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: {
+      ...(init.headers || {}),
+      Authorization: `Bearer ${token}`
+    }
+  })
+
+  if (res.status === 401) {
+    try {
+      token = await forceRefreshAccessToken()
+    } catch {
+      markSessionExpired()
+      throw new Error('Session expired')
+    }
+    res = await net.fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: {
+        ...(init.headers || {}),
+        Authorization: `Bearer ${token}`
+      }
+    })
+    if (res.status === 401) {
+      markSessionExpired()
+      throw new Error('Session expired')
+    }
+  }
+
+  return res
+}
+
+export function getScreenshotSettingsState(): ScreenshotSettingsState {
+  const userId = getAuthStatus().user?.id ?? null
+  if (!userId || userId !== cachedUserId) {
+    return { ...DEFAULT_SETTINGS_STATE }
+  }
+  return { ...cachedSettings }
+}
+
+export function clearScreenshotState(): void {
+  cachedUserId = null
+  cachedSettings = { ...DEFAULT_SETTINGS_STATE }
+  emitSettingsChanged()
+}
+
+export async function refreshScreenshotSettings(): Promise<ScreenshotSettingsState> {
+  const auth = getAuthStatus()
+  const userId = auth.user?.id ?? null
+  if (!auth.authenticated || !userId) {
+    clearScreenshotState()
+    return { ...DEFAULT_SETTINGS_STATE }
+  }
+
+  if (cachedUserId !== userId) {
+    cachedUserId = userId
+    cachedSettings = { ...DEFAULT_SETTINGS_STATE }
+  }
+
+  try {
+    const res = await fetchWithAuth('/api/screenshots/settings', { method: 'GET' })
+    if (!res.ok) {
+      return getScreenshotSettingsState()
+    }
+    const data = (await res.json()) as {
+      enabled?: boolean
+      interval_minutes?: number
+      consent_version_required?: number
+      consent_accepted?: boolean
+    }
+
+    const versionRequired =
+      typeof data.consent_version_required === 'number' ? data.consent_version_required : 1
+    const serverAccepted = Boolean(data.consent_accepted)
+    const stored = readStoredChoice(userId)
+
+    if (serverAccepted) {
+      writeStoredChoice(userId, { version: versionRequired, decision: 'accepted' })
+    }
+
+    const localDeclined =
+      !serverAccepted && stored?.decision === 'declined' && stored.version === versionRequired
+
+    // Re-check signed-in user after async fetch
+    if (getAuthStatus().user?.id !== userId) {
+      return getScreenshotSettingsState()
+    }
+
+    cachedUserId = userId
+    cachedSettings = {
+      enabled: Boolean(data.enabled),
+      interval_minutes: typeof data.interval_minutes === 'number' ? data.interval_minutes : 10,
+      consent_version_required: versionRequired,
+      consent_accepted: serverAccepted,
+      local_declined: localDeclined,
+      loaded: true
+    }
+    emitSettingsChanged()
+    return { ...cachedSettings }
+  } catch {
+    return getScreenshotSettingsState()
+  }
+}
+
+export async function acceptScreenshotConsent(): Promise<{
+  success: boolean
+  settings: ScreenshotSettingsState
+  error?: string
+}> {
+  const auth = getAuthStatus()
+  const userId = auth.user?.id ?? null
+  if (!auth.authenticated || !userId) {
+    return {
+      success: false,
+      settings: { ...DEFAULT_SETTINGS_STATE },
+      error: 'Not signed in'
+    }
+  }
+
+  try {
+    const res = await fetchWithAuth('/api/screenshots/consent', { method: 'POST' })
+    if (!res.ok) {
+      return {
+        success: false,
+        settings: getScreenshotSettingsState(),
+        error: `Failed to save consent (HTTP ${res.status})`
+      }
+    }
+
+    const payload = (await res.json()) as { consent_version?: number }
+    const version =
+      typeof payload.consent_version === 'number'
+        ? payload.consent_version
+        : cachedSettings.consent_version_required
+    writeStoredChoice(userId, { version, decision: 'accepted' })
+
+    const updated = await refreshScreenshotSettings()
+    return { success: true, settings: updated }
+  } catch (err) {
+    return {
+      success: false,
+      settings: getScreenshotSettingsState(),
+      error: err instanceof Error ? err.message : 'Failed to save consent'
+    }
+  }
+}
+
+export function declineScreenshotConsent(): ScreenshotSettingsState {
+  const userId = getAuthStatus().user?.id ?? null
+  if (!userId) {
+    return { ...DEFAULT_SETTINGS_STATE }
+  }
+
+  const version = cachedSettings.consent_version_required || 1
+  writeStoredChoice(userId, { version, decision: 'declined' })
+  cachedUserId = userId
+  cachedSettings = {
+    ...cachedSettings,
+    consent_accepted: false,
+    local_declined: true,
+    loaded: true
+  }
+  emitSettingsChanged()
+  return { ...cachedSettings }
+}
