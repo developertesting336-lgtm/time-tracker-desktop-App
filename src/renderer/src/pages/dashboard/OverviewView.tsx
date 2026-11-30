@@ -75,6 +75,8 @@ export function OverviewView({
   onAddNewUser
 }: OverviewViewProps): React.JSX.Element {
   const isAdmin = authStatus.user?.role === 'admin'
+  const canAutoRefresh =
+    authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager'
   const currentUserId = authStatus.user?.id ?? ''
   const userTimeZone = useMemo(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -85,7 +87,6 @@ export function OverviewView({
   const [preset, setPreset] = useState<DatePreset>('7d')
   const [fromDate, setFromDate] = useState(initialRange.from)
   const [toDate, setToDate] = useState(initialRange.to)
-  const [autoRefresh, setAutoRefresh] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const debouncedSearch = useDebouncedValue(searchQuery, 200)
   const [page, setPage] = useState(1)
@@ -101,67 +102,95 @@ export function OverviewView({
   const [teamUsers, setTeamUsers] = useState<TeamUser[] | null>(null)
   const [loading, setLoading] = useState(true)
   const loadingRef = useRef(false)
+  const lastLoadAtRef = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
 
-  const loadOverview = useCallback(async (): Promise<void> => {
-    if (loadingRef.current) return
-    loadingRef.current = true
-    setLoading(true)
-    setError(null)
-    try {
-      const todayRange = getLocalDateRangeForPreset('today')
-      const [summaryRes, rangeUsersRes, todayUsersRes, usersRes] = await Promise.all([
-        window.api.reports.summary({ from: fromDate, to: toDate, tz: userTimeZone }),
-        window.api.reports.byUser({
-          from: fromDate,
-          to: toDate,
-          tz: userTimeZone,
-          limit: 200,
-          offset: 0
-        }),
-        window.api.reports.byUser({
-          from: todayRange.from,
-          to: todayRange.to,
-          tz: userTimeZone,
-          limit: 200,
-          offset: 0
-        }),
-        isAdmin ? window.api.users.list() : Promise.resolve(null)
-      ])
-
-      if (!summaryRes.ok) {
-        setError(summaryRes.error.message)
-        return
+  const loadOverview = useCallback(
+    async (options?: { silent?: boolean }): Promise<void> => {
+      if (loadingRef.current) return
+      const silent = options?.silent ?? false
+      loadingRef.current = true
+      if (!silent) {
+        setLoading(true)
+        setError(null)
       }
-      setSummary(summaryRes.data)
-      setByUserRange(rangeUsersRes.ok ? rangeUsersRes.data.items : [])
-      setByUserToday(todayUsersRes.ok ? todayUsersRes.data.items : [])
+      try {
+        const todayRange = getLocalDateRangeForPreset('today')
+        const [summaryRes, rangeUsersRes, todayUsersRes, usersRes] = await Promise.all([
+          window.api.reports.summary({ from: fromDate, to: toDate, tz: userTimeZone }),
+          window.api.reports.byUser({
+            from: fromDate,
+            to: toDate,
+            tz: userTimeZone,
+            limit: 200,
+            offset: 0
+          }),
+          window.api.reports.byUser({
+            from: todayRange.from,
+            to: todayRange.to,
+            tz: userTimeZone,
+            limit: 200,
+            offset: 0
+          }),
+          isAdmin ? window.api.users.list() : Promise.resolve(null)
+        ])
 
-      if (isAdmin && usersRes) {
-        setTeamUsers(usersRes.ok ? usersRes.data : null)
+        if (!summaryRes.ok) {
+          if (!silent) {
+            setError(summaryRes.error.message)
+          }
+          return
+        }
+        setError(null)
+        setSummary(summaryRes.data)
+        setByUserRange(rangeUsersRes.ok ? rangeUsersRes.data.items : [])
+        setByUserToday(todayUsersRes.ok ? todayUsersRes.data.items : [])
+
+        if (isAdmin && usersRes) {
+          setTeamUsers(usersRes.ok ? usersRes.data : null)
+        }
+
+        setLastUpdatedAt(new Date())
+      } catch (err) {
+        if (!silent) {
+          setError(err instanceof Error ? err.message : 'Failed to load overview.')
+        }
+      } finally {
+        lastLoadAtRef.current = Date.now()
+        loadingRef.current = false
+        if (!silent) {
+          setLoading(false)
+        }
       }
-
-      setLastUpdatedAt(new Date())
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load overview.')
-    } finally {
-      loadingRef.current = false
-      setLoading(false)
-    }
-  }, [fromDate, toDate, userTimeZone, isAdmin])
+    },
+    [fromDate, toDate, userTimeZone, isAdmin]
+  )
 
   useEffect(() => {
-    if (!autoRefresh) return
+    if (!canAutoRefresh) return
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && !loadingRef.current) {
-        void loadOverview()
+        void loadOverview({ silent: true })
       }
     }, 60_000)
+
+    const handleVisibilityChange = (): void => {
+      if (
+        document.visibilityState === 'visible' &&
+        !loadingRef.current &&
+        Date.now() - lastLoadAtRef.current > 60_000
+      ) {
+        void loadOverview({ silent: true })
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
     return () => {
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [autoRefresh, loadOverview])
+  }, [canAutoRefresh, loadOverview])
 
   useEffect(() => {
     let cancelled = false
@@ -505,16 +534,6 @@ export function OverviewView({
                       />
                     </div>
                   )}
-
-                  <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-app)] text-xs text-[var(--text-secondary)] cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={autoRefresh}
-                      onChange={(e) => setAutoRefresh(e.target.checked)}
-                      className="accent-[var(--accent-primary)] cursor-pointer"
-                    />
-                    <span>Auto 60s</span>
-                  </label>
                 </div>
               </div>
 

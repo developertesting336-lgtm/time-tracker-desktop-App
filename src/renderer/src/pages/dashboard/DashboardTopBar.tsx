@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React from 'react'
 import { RefreshCw, Shield, Database, UserPlus } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { DatePreset, formatLastUpdatedHhMm } from './datePresets'
@@ -16,8 +16,6 @@ interface DashboardTopBarProps {
   loading: boolean
   lastUpdatedAt: Date | null
   onRefresh: () => void
-  autoRefresh?: boolean
-  onToggleAutoRefresh?: (enabled: boolean) => void
   statusLabel?: string
   onAddNewUser?: () => void
 }
@@ -28,21 +26,9 @@ export function DashboardTopBar({
   loading,
   lastUpdatedAt,
   onRefresh,
-  autoRefresh = false,
   statusLabel = 'Server Sync',
   onAddNewUser
 }: DashboardTopBarProps): React.JSX.Element {
-  useEffect(() => {
-    if (!autoRefresh) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        onRefresh()
-      }
-    }, 60_000)
-    return () => {
-      window.clearInterval(timer)
-    }
-  }, [autoRefresh, onRefresh])
 
   return (
     <div className="space-y-3 pb-4 border-b border-[var(--border-subtle)]">

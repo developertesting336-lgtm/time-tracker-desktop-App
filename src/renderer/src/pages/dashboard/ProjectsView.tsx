@@ -17,7 +17,6 @@ export function ProjectsView(): React.JSX.Element {
   const [fromDate, setFromDate] = useState(initialRange.from)
   const [toDate, setToDate] = useState(initialRange.to)
   const [offset, setOffset] = useState(0)
-  const [autoRefresh, setAutoRefresh] = useState(false)
 
   const [data, setData] = useState<PaginatedReportResponse<ReportByProjectItem> | null>(null)
   const [loading, setLoading] = useState(true)
@@ -115,8 +114,6 @@ export function ProjectsView(): React.JSX.Element {
         loading={loading}
         lastUpdatedAt={lastUpdatedAt}
         onRefresh={() => void loadProjects()}
-        autoRefresh={autoRefresh}
-        onToggleAutoRefresh={setAutoRefresh}
       />
 
       {error && (
