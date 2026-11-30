@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { AlertCircle, Clock, Activity, Flag, Users, UserCheck, Play, Pause } from 'lucide-react'
+import { AlertCircle, Clock, Activity, Users } from 'lucide-react'
 import { AuthStatus, ReportSummaryResponse, TeamUser } from '../../../../preload'
 import { formatDurationHhMm } from '../../../../shared/timeUtils'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
@@ -71,11 +71,12 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
 
   const openEntries = summary?.open_entries.entries ?? []
   const workingNowCount = openEntries.filter((e) => e.status === 'running').length
-  const pausedNowCount = openEntries.filter((e) => e.status === 'paused').length
   const hasDeviceColumn = openEntries.some((e) => e.device_name !== undefined)
 
   const totalMembers = teamUsers ? teamUsers.length : null
-  const activeMembers = teamUsers ? teamUsers.filter((u) => u.is_active).length : null
+  const totalActivityCount = summary
+    ? summary.totals.input_totals.click_count + summary.totals.input_totals.key_count
+    : 0
 
   return (
     <div className="space-y-6">
@@ -119,112 +120,78 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
         <div className="text-sm text-[#94a3b8] py-12 text-center">Loading overview…</div>
       ) : !error && summary ? (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {isAdmin && totalMembers !== null && (
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-xs font-medium text-[#94a3b8] flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>Total members</span>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{totalMembers}</div>
-                </CardContent>
-              </Card>
-            )}
-
-            {isAdmin && activeMembers !== null && (
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-xs font-medium text-[#94a3b8] flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Active accounts</span>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">{activeMembers}</div>
-                </CardContent>
-              </Card>
-            )}
-
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-[#94a3b8] flex items-center gap-1.5">
-                  <Play className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Working now</span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{workingNowCount}</div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-[#94a3b8] flex items-center gap-1.5">
-                  <Pause className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Paused now</span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{pausedNowCount}</div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-[#94a3b8] flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Hours tracked (closed)</span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold font-mono">
-                  {formatDurationHhMm(summary.totals.total_duration_ms)}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[var(--grid-gap)]">
+            <Card className="hover:border-[var(--border-strong)]">
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    TOTAL TEAM
+                  </span>
+                  <Users className="w-4 h-4 text-[var(--accent-text)]" />
                 </div>
-                <p className="text-xs text-[#64748b] mt-1">hh:mm</p>
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className="text-[26px] leading-none font-bold tabular-nums text-[var(--text-primary)]">
+                    {isAdmin && totalMembers !== null ? totalMembers : 'n/a'}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)]">
+                    {isAdmin ? 'Registered Users' : 'Admin only'}
+                  </span>
+                </div>
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-[#94a3b8]">
-                  Entries in range
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{summary.totals.entry_count}</div>
-                <p className="text-xs text-[#64748b] mt-1">Closed entries</p>
+            <Card className="hover:border-[var(--border-strong)]">
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    ACTIVE NOW
+                  </span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-[var(--radius-full)] bg-[var(--color-success)]"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className="text-[26px] leading-none font-bold tabular-nums text-[var(--color-success)]">
+                    {workingNowCount}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)]">Tracking live</span>
+                </div>
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-[#94a3b8] flex items-center gap-1.5">
-                  <Flag className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Flagged entries</span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{summary.totals.flagged_entries_count}</div>
+            <Card className="hover:border-[var(--border-strong)]">
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    {preset === 'today' ? "TODAY'S TEAM TIME" : 'TEAM TIME (RANGE)'}
+                  </span>
+                  <Clock className="w-4 h-4 text-[var(--color-info)]" />
+                </div>
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className="text-[26px] leading-none font-bold tabular-nums text-[var(--text-primary)]">
+                    {formatDurationHhMm(summary.totals.total_duration_ms)}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)]">
+                    {preset === 'today' ? 'Logged today' : 'Closed entries'}
+                  </span>
+                </div>
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-[#94a3b8] flex items-center gap-1.5">
-                  <Activity className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Input totals</span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-sm font-medium space-y-0.5">
-                  <div>{summary.totals.input_totals.key_count.toLocaleString()} keys</div>
-                  <div>{summary.totals.input_totals.click_count.toLocaleString()} clicks</div>
-                  <div>
-                    {summary.totals.input_totals.mouse_active_seconds.toLocaleString()}s mouse-active
-                  </div>
+            <Card className="hover:border-[var(--border-strong)]">
+              <CardContent className="p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    TOTAL ACTIVITY
+                  </span>
+                  <Activity className="w-4 h-4 text-[var(--color-warning)]" />
+                </div>
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className="text-[26px] leading-none font-bold tabular-nums text-[var(--text-primary)]">
+                    {totalActivityCount.toLocaleString()}
+                  </span>
+                  <span className="text-xs text-[var(--text-muted)]">Clicks &amp; Keys</span>
                 </div>
               </CardContent>
             </Card>
