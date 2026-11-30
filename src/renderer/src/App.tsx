@@ -542,11 +542,20 @@ function App(): React.JSX.Element {
     try {
       const res = await window.api.auth.logout()
       if (res.success) {
-        await refreshAuthStatus()
-        const dbProjects = await window.api.projects.getAll()
         if (isMountedRef.current) {
-          setProjects(dbProjects)
+          setTodayEntries([])
+          setSavedActivities([])
+          setInputTotals({ keys: 0, clicks: 0, mouseActiveSeconds: 0 })
+          setInputLiveStats(null)
+          lastInputBucketStartRef.current = 0
+          setSelectedProjectId(null)
+          setSyncState(undefined)
+          setRecoveryNotice(null)
+          setProjects([])
+          setCurrentTab('dashboard')
+          setAdminSection('overview')
         }
+        await refreshAuthStatus()
       }
     } catch (err) {
       console.error('Failed to sign out:', err)
@@ -555,11 +564,62 @@ function App(): React.JSX.Element {
 
   const handleLoginSuccess = async (): Promise<void> => {
     setShowReauthLogin(false)
+    if (isMountedRef.current) {
+      setSelectedProjectId(null)
+      setInputLiveStats(null)
+      lastInputBucketStartRef.current = 0
+      setRecoveryNotice(null)
+    }
     await refreshAuthStatus()
+    await refreshTimelineData()
+
     if (window.api?.projects?.refresh) {
       const refreshed = await window.api.projects.refresh()
       if (isMountedRef.current) {
         setProjects(refreshed)
+      }
+    }
+    if (window.api?.input?.getTodayTotals && window.api?.input?.getStatus) {
+      try {
+        const [totals, initialStatus] = await Promise.all([
+          window.api.input.getTodayTotals(),
+          window.api.input.getStatus()
+        ])
+        let finalStatus = initialStatus
+        if (
+          initialStatus.available &&
+          !initialStatus.enabled &&
+          initialStatus.reason === 'disabled' &&
+          window.api?.input?.setEnabled
+        ) {
+          finalStatus = await window.api.input.setEnabled(true)
+        }
+        if (isMountedRef.current) {
+          setInputTotals(totals)
+          setInputStatus(finalStatus)
+        }
+      } catch (err) {
+        console.error('[App] Failed to reload input tracking state on login:', err)
+      }
+    }
+    if (window.api?.sync?.getState) {
+      try {
+        const snap = await window.api.sync.getState()
+        if (isMountedRef.current) {
+          setSyncState(snap)
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (window.api?.timer?.getRecoveryNotice) {
+      try {
+        const notice = await window.api.timer.getRecoveryNotice()
+        if (isMountedRef.current) {
+          setRecoveryNotice(notice)
+        }
+      } catch {
+        // ignore
       }
     }
     if (window.api?.sync?.trigger) {
