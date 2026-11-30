@@ -2,7 +2,7 @@ import React from 'react'
 import type { InputStats, InputStatus, InputTotals } from '../../../../../preload'
 import { Card, CardHeader, CardTitle, CardContent } from '../../ui/Card'
 import { Badge } from '../../ui/Badge'
-import { Keyboard, MousePointerClick, Mouse, AlertTriangle } from 'lucide-react'
+import { Keyboard, MousePointer, Activity, AlertTriangle } from 'lucide-react'
 
 interface InputActivityCardProps {
   totals: InputTotals
@@ -88,33 +88,48 @@ export function InputActivityCard({
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
-              <Keyboard className="w-4 h-4 text-[var(--color-info)]" />
-              <span>Keys</span>
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
+                <Keyboard className="w-3.5 h-3.5 text-[var(--color-warning)] shrink-0" />
+                <span>Keys</span>
+              </div>
+              <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
+                {displayKeys.toLocaleString()}
+              </div>
             </div>
-            <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
-              {displayKeys.toLocaleString()}
-            </div>
-          </div>
-
-          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
-              <MousePointerClick className="w-4 h-4 text-[var(--accent-text)]" />
-              <span>Clicks</span>
-            </div>
-            <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
-              {displayClicks.toLocaleString()}
+            <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 flex items-center justify-center shrink-0">
+              <Keyboard className="w-4 h-4" />
             </div>
           </div>
 
-          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5">
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
-              <Mouse className="w-4 h-4 text-[var(--color-success)]" />
-              <span>Mouse activity</span>
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
+                <MousePointer className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <span>Clicks</span>
+              </div>
+              <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
+                {displayClicks.toLocaleString()}
+              </div>
             </div>
-            <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
-              {formatMouseActivity(displayMouseSeconds)}
+            <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
+              <MousePointer className="w-4 h-4" />
+            </div>
+          </div>
+
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
+                <Activity className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" />
+                <span>Mouse activity</span>
+              </div>
+              <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
+                {formatMouseActivity(displayMouseSeconds)}
+              </div>
+            </div>
+            <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--color-success-bg)] text-[var(--color-success)] border border-[var(--color-success)]/30 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4" />
             </div>
           </div>
         </div>
