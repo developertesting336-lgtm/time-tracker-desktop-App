@@ -1,6 +1,26 @@
-import React, { useState, useEffect, useCallback } from 'react'
-import { AlertCircle, Clock, Activity, Users } from 'lucide-react'
-import { AuthStatus, ReportSummaryResponse, TeamUser } from '../../../../preload'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import {
+  AlertCircle,
+  Clock,
+  Activity,
+  Users,
+  Search,
+  MousePointerClick,
+  Keyboard,
+  Camera,
+  Eye,
+  Pencil,
+  Trash2,
+  Square,
+  Play,
+  Pause
+} from 'lucide-react'
+import {
+  AuthStatus,
+  ReportByUserItem,
+  ReportSummaryResponse,
+  TeamUser
+} from '../../../../preload'
 import { formatDurationHhMm } from '../../../../shared/timeUtils'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import { DashboardTopBar } from './DashboardTopBar'
@@ -9,18 +29,60 @@ import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
 interface OverviewViewProps {
   authStatus: AuthStatus
   onAddNewUser?: () => void
+  onManageTeam?: () => void
+  onViewReports?: () => void
 }
 
-export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): React.JSX.Element {
+interface TeamActivityRow {
+  key: string
+  userId: string | null
+  name: string
+  email: string | null
+  role: string
+  isActive: boolean
+  trackingStatus: 'running' | 'paused' | 'stopped'
+  todayDurationMs: number
+  totalDurationMs: number
+  todayClicks: number
+  totalClicks: number
+  todayKeys: number
+  totalKeys: number
+  todayMouseSeconds: number
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return 'U'
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
+
+function getHandle(email: string | null, name: string): string {
+  if (email && email.includes('@')) {
+    return `@${email.split('@')[0]}`
+  }
+  return `@${name.trim().toLowerCase().replace(/\s+/g, '') || 'user'}`
+}
+
+export function OverviewView({
+  authStatus,
+  onAddNewUser,
+  onManageTeam,
+  onViewReports
+}: OverviewViewProps): React.JSX.Element {
   const isAdmin = authStatus.user?.role === 'admin'
+  const currentUserId = authStatus.user?.id ?? ''
   const initialRange = getUtcDateRangeForPreset('7d')
 
   const [preset, setPreset] = useState<DatePreset>('7d')
   const [fromDate, setFromDate] = useState(initialRange.from)
   const [toDate, setToDate] = useState(initialRange.to)
   const [autoRefresh, setAutoRefresh] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
 
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
+  const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
+  const [byUserToday, setByUserToday] = useState<ReportByUserItem[]>([])
   const [teamUsers, setTeamUsers] = useState<TeamUser[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -30,23 +92,29 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
     setLoading(true)
     setError(null)
     try {
-      const summaryPromise = window.api.reports.summary({ from: fromDate, to: toDate })
-      const usersPromise = isAdmin ? window.api.users.list() : Promise.resolve(null)
-
-      const [summaryRes, usersRes] = await Promise.all([summaryPromise, usersPromise])
+      const todayRange = getUtcDateRangeForPreset('today')
+      const [summaryRes, rangeUsersRes, todayUsersRes, usersRes] = await Promise.all([
+        window.api.reports.summary({ from: fromDate, to: toDate }),
+        window.api.reports.byUser({ from: fromDate, to: toDate, limit: 200, offset: 0 }),
+        window.api.reports.byUser({
+          from: todayRange.from,
+          to: todayRange.to,
+          limit: 200,
+          offset: 0
+        }),
+        isAdmin ? window.api.users.list() : Promise.resolve(null)
+      ])
 
       if (!summaryRes.ok) {
         setError(summaryRes.error.message)
         return
       }
       setSummary(summaryRes.data)
+      setByUserRange(rangeUsersRes.ok ? rangeUsersRes.data.items : [])
+      setByUserToday(todayUsersRes.ok ? todayUsersRes.data.items : [])
 
       if (isAdmin && usersRes) {
-        if (usersRes.ok) {
-          setTeamUsers(usersRes.data)
-        } else {
-          setTeamUsers(null)
-        }
+        setTeamUsers(usersRes.ok ? usersRes.data : null)
       }
 
       setLastUpdatedAt(new Date())
@@ -69,7 +137,7 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
     }
   }, [loadOverview])
 
-  const openEntries = summary?.open_entries.entries ?? []
+  const openEntries = useMemo(() => summary?.open_entries.entries ?? [], [summary])
   const workingNowCount = openEntries.filter((e) => e.status === 'running').length
   const hasDeviceColumn = openEntries.some((e) => e.device_name !== undefined)
 
@@ -78,8 +146,83 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
     ? summary.totals.input_totals.click_count + summary.totals.input_totals.key_count
     : 0
 
+  const rows = useMemo<TeamActivityRow[]>(() => {
+    const rangeMap = new Map<string, ReportByUserItem>()
+    for (const item of byUserRange) {
+      if (item.user_id) rangeMap.set(item.user_id, item)
+    }
+
+    const todayMap = new Map<string, ReportByUserItem>()
+    for (const item of byUserToday) {
+      if (item.user_id) todayMap.set(item.user_id, item)
+    }
+
+    const openStatusMap = new Map<string, 'running' | 'paused'>()
+    for (const entry of openEntries) {
+      if (!entry.user_id) continue
+      const existing = openStatusMap.get(entry.user_id)
+      if (entry.status === 'running' || existing !== 'running') {
+        openStatusMap.set(entry.user_id, entry.status === 'running' ? 'running' : 'paused')
+      }
+    }
+
+    if (isAdmin && teamUsers) {
+      return teamUsers.map((u) => {
+        const rangeStats = rangeMap.get(u.id)
+        const todayStats = todayMap.get(u.id)
+        return {
+          key: u.id,
+          userId: u.id,
+          name: u.name,
+          email: u.email,
+          role: u.role,
+          isActive: u.is_active,
+          trackingStatus: openStatusMap.get(u.id) ?? 'stopped',
+          todayDurationMs: todayStats?.total_duration_ms ?? 0,
+          totalDurationMs: rangeStats?.total_duration_ms ?? 0,
+          todayClicks: todayStats?.input_totals.click_count ?? 0,
+          totalClicks: rangeStats?.input_totals.click_count ?? 0,
+          todayKeys: todayStats?.input_totals.key_count ?? 0,
+          totalKeys: rangeStats?.input_totals.key_count ?? 0,
+          todayMouseSeconds: todayStats?.input_totals.mouse_active_seconds ?? 0
+        }
+      })
+    }
+
+    return byUserRange.map((item, idx) => {
+      const todayStats = item.user_id ? todayMap.get(item.user_id) : undefined
+      return {
+        key: item.user_id ?? `report-user-${idx}`,
+        userId: item.user_id,
+        name: item.user_name || 'Unknown',
+        email: item.user_email,
+        role: 'member',
+        isActive: true,
+        trackingStatus: (item.user_id && openStatusMap.get(item.user_id)) || 'stopped',
+        todayDurationMs: todayStats?.total_duration_ms ?? 0,
+        totalDurationMs: item.total_duration_ms,
+        todayClicks: todayStats?.input_totals.click_count ?? 0,
+        totalClicks: item.input_totals.click_count,
+        todayKeys: todayStats?.input_totals.key_count ?? 0,
+        totalKeys: item.input_totals.key_count,
+        todayMouseSeconds: todayStats?.input_totals.mouse_active_seconds ?? 0
+      }
+    })
+  }, [isAdmin, teamUsers, byUserRange, byUserToday, openEntries])
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return rows
+    return rows.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.email && r.email.toLowerCase().includes(q)) ||
+        r.role.toLowerCase().includes(q)
+    )
+  }, [rows, searchQuery])
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <DashboardTopBar
         title="Admin Dashboard & Employee Activity"
         subtitle="Monitor real-time tracking status, clicks, keystrokes, and work time (UTC)."
@@ -110,16 +253,19 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
       />
 
       {error && (
-        <div className="px-4 py-3 rounded-xl border border-rose-500/30 bg-rose-950/35 text-rose-200 flex items-center gap-2.5 text-sm">
-          <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
+        <div className="px-4 py-3 rounded-[var(--radius-md)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex items-center gap-2.5 text-sm">
+          <AlertCircle className="w-5 h-5 text-[var(--color-danger)] shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {!error && loading && !summary ? (
-        <div className="text-sm text-[#94a3b8] py-12 text-center">Loading overview…</div>
+        <div className="text-sm text-[var(--text-secondary)] py-12 text-center">
+          Loading overview…
+        </div>
       ) : !error && summary ? (
-        <div className="space-y-6">
+        <div className="space-y-4">
+          {/* Four KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[var(--grid-gap)]">
             <Card className="hover:border-[var(--border-strong)]">
               <CardContent className="p-5">
@@ -197,52 +343,238 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
             </Card>
           </div>
 
+          {/* Team Activity Table Card */}
           <Card>
-            <CardHeader>
-              <CardTitle className="text-base">
-                Currently open ({summary.open_entries.count})
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {openEntries.length === 0 ? (
-                <p className="text-sm text-[#94a3b8] py-4">No open timers in this range.</p>
+            <CardContent className="p-0">
+              <div className="p-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)]">
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search by name, username or role..."
+                    className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                  />
+                </div>
+                <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+                  Showing <strong className="text-[var(--text-primary)]">{filteredRows.length}</strong>{' '}
+                  of {rows.length} team members
+                </span>
+              </div>
+
+              {filteredRows.length === 0 ? (
+                <div className="text-sm text-[var(--text-secondary)] py-10 text-center">
+                  No team members match the current search.
+                </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="text-xs uppercase text-[#94a3b8] border-b border-[#1e2333]">
+                <div className="overflow-x-auto max-h-[420px]">
+                  <table className="w-full text-sm text-left border-collapse">
+                    <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
                       <tr>
-                        <th className="px-4 py-3">User</th>
-                        <th className="px-4 py-3">Project</th>
-                        <th className="px-4 py-3">Status</th>
-                        <th className="px-4 py-3">Started At (UTC)</th>
-                        {hasDeviceColumn && <th className="px-4 py-3">Device</th>}
+                        <th className="px-4 py-3 whitespace-nowrap">User</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Tracking Status</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Today&apos;s Time</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Total Time</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Clicks (Today / Total)</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Keys (Today / Total)</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Mouse Motion</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Screenshots</th>
+                        <th className="px-4 py-3 whitespace-nowrap">Details</th>
+                        {isAdmin && <th className="px-4 py-3 text-right whitespace-nowrap">Actions</th>}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#1e2333]">
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                      {filteredRows.map((row) => {
+                        const isSelf = row.userId === currentUserId
+                        return (
+                          <tr
+                            key={row.key}
+                            className="hover:bg-[var(--bg-row-hover)] transition-colors"
+                          >
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-3 min-w-[180px]">
+                                <div className="w-8 h-8 rounded-[var(--radius-full)] bg-[var(--accent-muted)] text-[var(--accent-text)] flex items-center justify-center text-xs font-bold shrink-0">
+                                  {getInitials(row.name)}
+                                </div>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-medium text-[var(--text-primary)] truncate max-w-[130px]">
+                                      {row.name}
+                                    </span>
+                                    <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-strong)]">
+                                      {row.role}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-[var(--text-muted)] truncate max-w-[170px]">
+                                    {getHandle(row.email, row.name)}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              {row.trackingStatus === 'running' ? (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--color-success-bg)] text-[var(--color-success)] border border-[var(--color-success)]/30">
+                                  <Play className="w-3 h-3" />
+                                  <span>Running · In progress</span>
+                                </span>
+                              ) : row.trackingStatus === 'paused' ? (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30">
+                                  <Pause className="w-3 h-3" />
+                                  <span>Paused · In progress</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-full)] text-xs font-medium bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                                  <Square className="w-3 h-3" />
+                                  <span>Stopped</span>
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="px-4 py-3 font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
+                              {formatDurationHhMm(row.todayDurationMs)}
+                            </td>
+
+                            <td className="px-4 py-3 font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
+                              {formatDurationHhMm(row.totalDurationMs)}
+                            </td>
+
+                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                              <div className="inline-flex items-center gap-1.5 text-xs">
+                                <MousePointerClick className="w-3.5 h-3.5 text-[var(--color-info)]" />
+                                <span className="font-semibold text-[var(--text-primary)]">
+                                  {row.todayClicks.toLocaleString()}
+                                </span>
+                                <span className="text-[var(--text-muted)]">
+                                  / {row.totalClicks.toLocaleString()}
+                                </span>
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                              <div className="inline-flex items-center gap-1.5 text-xs">
+                                <Keyboard className="w-3.5 h-3.5 text-[var(--color-info)]" />
+                                <span className="font-semibold text-[var(--text-primary)]">
+                                  {row.todayKeys.toLocaleString()}
+                                </span>
+                                <span className="text-[var(--text-muted)]">
+                                  / {row.totalKeys.toLocaleString()}
+                                </span>
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3 text-xs tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
+                              {row.todayMouseSeconds.toLocaleString()}s today
+                            </td>
+
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled
+                                title="Coming soon"
+                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-success)] opacity-50 cursor-not-allowed"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>Coming soon</span>
+                              </button>
+                            </td>
+
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={onViewReports}
+                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Details</span>
+                              </button>
+                            </td>
+
+                            {isAdmin && (
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={onManageTeam}
+                                    title="Edit user in Team Management"
+                                    aria-label={`Edit ${row.name}`}
+                                    className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={onManageTeam}
+                                    disabled={isSelf}
+                                    title={
+                                      isSelf
+                                        ? 'You cannot deactivate your own account'
+                                        : 'Deactivate user in Team Management'
+                                    }
+                                    aria-label={`Deactivate ${row.name}`}
+                                    className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-danger)] hover:bg-[var(--color-danger-bg)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            )}
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Currently Open Timers (separate from closed totals) */}
+          {openEntries.length > 0 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-semibold">
+                  Currently open ({summary.open_entries.count}) — In progress
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="text-[11px] uppercase tracking-wider text-[var(--text-secondary)] border-b border-[var(--border-subtle)]">
+                      <tr>
+                        <th className="px-4 py-2.5">User</th>
+                        <th className="px-4 py-2.5">Project</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5">Started At (UTC)</th>
+                        {hasDeviceColumn && <th className="px-4 py-2.5">Device</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
                       {openEntries.map((entry) => (
-                        <tr key={entry.id} className="hover:bg-[#131622] transition-colors">
-                          <td className="px-4 py-3 font-medium">
+                        <tr key={entry.id} className="hover:bg-[var(--bg-row-hover)] transition-colors">
+                          <td className="px-4 py-2.5 font-medium">
                             {entry.user_name || entry.user_email || 'Unknown'}
                           </td>
-                          <td className="px-4 py-3 text-[#cbd5e1]">
+                          <td className="px-4 py-2.5 text-[var(--text-secondary)]">
                             {entry.project_name || 'No Project'}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-2.5">
                             <span
-                              className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
+                              className={`px-2 py-0.5 rounded-[var(--radius-full)] text-xs font-medium border ${
                                 entry.status === 'running'
-                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  ? 'bg-[var(--color-success-bg)] text-[var(--color-success)] border-[var(--color-success)]/30'
+                                  : 'bg-[var(--color-warning-bg)] text-[var(--color-warning)] border-[var(--color-warning)]/30'
                               }`}
                             >
-                              {entry.status}
+                              {entry.status} · In progress
                             </span>
                           </td>
-                          <td className="px-4 py-3 font-mono text-xs text-[#94a3b8]">
+                          <td className="px-4 py-2.5 font-mono text-xs text-[var(--text-secondary)]">
                             {new Date(entry.started_at).toISOString()}
                           </td>
                           {hasDeviceColumn && (
-                            <td className="px-4 py-3 text-[#94a3b8]">
+                            <td className="px-4 py-2.5 text-[var(--text-secondary)]">
                               {entry.device_name || '—'}
                             </td>
                           )}
@@ -251,9 +583,9 @@ export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): R
                     </tbody>
                   </table>
                 </div>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
         </div>
       ) : null}
     </div>
