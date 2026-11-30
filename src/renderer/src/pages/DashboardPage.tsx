@@ -25,8 +25,6 @@ interface DashboardPageProps {
   inputTotals: InputTotals
   inputLiveStats: InputStats | null
   inputStatus: InputStatus
-  onToggleInputTracking: (enabled: boolean) => void | Promise<void>
-  inputToggleBusy?: boolean
 }
 
 export function DashboardPage({
@@ -45,9 +43,7 @@ export function DashboardPage({
   onOpenSettings,
   inputTotals,
   inputLiveStats,
-  inputStatus,
-  onToggleInputTracking,
-  inputToggleBusy
+  inputStatus
 }: DashboardPageProps): React.JSX.Element {
   const isRunning = timerState.status === 'running'
   const isPaused = timerState.status === 'paused'
@@ -95,8 +91,6 @@ export function DashboardPage({
         totals={inputTotals}
         liveStats={inputLiveStats}
         status={inputStatus}
-        onToggle={onToggleInputTracking}
-        busy={inputToggleBusy}
       />
 
       {/* 2. Today's Entries (Saved Sessions) Table: Full width */}

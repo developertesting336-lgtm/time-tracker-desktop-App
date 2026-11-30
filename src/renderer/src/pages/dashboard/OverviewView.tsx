@@ -563,7 +563,7 @@ export function OverviewView({
 
                               <td className="px-3 py-2.5 whitespace-nowrap tabular-nums">
                                 <div className="inline-flex items-center gap-1 text-xs">
-                                  <MousePointerClick className="w-3.5 h-3.5 text-[var(--color-info)] shrink-0" />
+                                  <MousePointerClick className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                                   <span className="font-semibold text-[var(--text-primary)]">
                                     {row.todayClicks.toLocaleString()}
                                   </span>

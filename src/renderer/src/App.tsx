@@ -87,7 +87,6 @@ function App(): React.JSX.Element {
     enabled: false,
     reason: 'disabled'
   })
-  const [inputToggleBusy, setInputToggleBusy] = useState<boolean>(false)
   const lastInputBucketStartRef = useRef<number>(0)
 
   // Clean up any stale theme or task keys from localStorage on mount
@@ -244,13 +243,22 @@ function App(): React.JSX.Element {
         // Load initial input tracking totals & status
         try {
           if (window.api?.input?.getTodayTotals && window.api?.input?.getStatus) {
-            const [totals, status] = await Promise.all([
+            const [totals, initialStatus] = await Promise.all([
               window.api.input.getTodayTotals(),
               window.api.input.getStatus()
             ])
+            let finalStatus = initialStatus
+            if (
+              initialStatus.available &&
+              !initialStatus.enabled &&
+              initialStatus.reason === 'disabled' &&
+              window.api?.input?.setEnabled
+            ) {
+              finalStatus = await window.api.input.setEnabled(true)
+            }
             if (isMountedRef.current) {
               setInputTotals(totals)
-              setInputStatus(status)
+              setInputStatus(finalStatus)
             }
           }
         } catch (err) {
@@ -476,32 +484,6 @@ function App(): React.JSX.Element {
     }
   }, [timerState.status])
 
-  const handleToggleInputTracking = useCallback(async (enabled: boolean): Promise<void> => {
-    setInputToggleBusy(true)
-    try {
-      if (window.api?.input?.setEnabled) {
-        const nextStatus = await window.api.input.setEnabled(enabled)
-        if (isMountedRef.current) {
-          setInputStatus(nextStatus)
-        }
-        if (!enabled && window.api?.input?.getTodayTotals) {
-          const totals = await window.api.input.getTodayTotals()
-          if (isMountedRef.current) {
-            setInputLiveStats(null)
-            lastInputBucketStartRef.current = 0
-            setInputTotals(totals)
-          }
-        }
-      }
-    } catch (err) {
-      console.error('[App] Failed to toggle input tracking:', err)
-    } finally {
-      if (isMountedRef.current) {
-        setInputToggleBusy(false)
-      }
-    }
-  }, [])
-
   // Timer Actions
   const handleStartTimer = async (): Promise<void> => {
     try {
@@ -653,8 +635,6 @@ function App(): React.JSX.Element {
           inputTotals={inputTotals}
           inputLiveStats={inputLiveStats}
           inputStatus={inputStatus}
-          onToggleInputTracking={handleToggleInputTracking}
-          inputToggleBusy={inputToggleBusy}
         />
       )}
 
