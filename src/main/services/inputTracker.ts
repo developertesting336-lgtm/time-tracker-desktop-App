@@ -237,13 +237,18 @@ function tryInitHook(): boolean {
   }
 }
 
+function getEnabledSettingKey(): string {
+  const uid = deps.getSetting('current_user_id', '').trim()
+  return uid ? `user:${uid}:${SETTING_ENABLED_KEY}` : SETTING_ENABLED_KEY
+}
+
 /**
  * Initializes the input tracker at app startup.
  * Respects opt-in setting and crash guard; never throws.
  */
 export function initInputTracker(): void {
   try {
-    const enabledSetting = deps.getSetting(SETTING_ENABLED_KEY, 'false')
+    const enabledSetting = deps.getSetting(getEnabledSettingKey(), 'false')
     if (enabledSetting !== 'true') {
       featureEnabled = false
       statusReason = 'disabled'
@@ -275,7 +280,7 @@ export function initInputTracker(): void {
  */
 export function setInputTrackingEnabled(enabled: boolean): InputStatus {
   try {
-    deps.setSetting(SETTING_ENABLED_KEY, enabled ? 'true' : 'false')
+    deps.setSetting(getEnabledSettingKey(), enabled ? 'true' : 'false')
   } catch (err) {
     console.error('[inputTracker] Failed to persist enabled setting:', err)
   }

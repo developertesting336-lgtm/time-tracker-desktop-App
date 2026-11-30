@@ -14,6 +14,7 @@ interface AppShellProps {
   onManualSync?: () => void
   onSignOut?: () => void
   onSignInFromBanner?: () => void
+  embedded?: boolean
   children: React.ReactNode
 }
 
@@ -28,10 +29,15 @@ export function AppShell({
   onManualSync,
   onSignOut,
   onSignInFromBanner,
+  embedded = false,
   children
 }: AppShellProps): React.JSX.Element {
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#090a0f] text-[#f8fafc]">
+    <div
+      className={`flex flex-col overflow-hidden bg-[var(--bg-app)] text-[var(--text-primary)] ${
+        embedded ? 'h-full w-full' : 'h-screen w-screen'
+      }`}
+    >
       {/* Top Navigation & Status Bar */}
       <TopBar
         currentTab={currentTab}

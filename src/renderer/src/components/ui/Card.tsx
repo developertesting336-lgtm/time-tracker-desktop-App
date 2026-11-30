@@ -5,7 +5,7 @@ export const Card = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>((
   <div
     ref={ref}
     className={cn(
-      'rounded-2xl border border-[#1e2333] bg-[#131620] text-[#f8fafc] shadow-lg transition-all',
+      'rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-[var(--shadow-sm)] transition-all',
       className
     )}
     {...props}
@@ -15,21 +15,21 @@ Card.displayName = 'Card'
 
 export const CardHeader = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn('flex flex-col space-y-1.5 p-6', className)} {...props} />
+    <div ref={ref} className={cn('flex flex-col space-y-1.5 p-5', className)} {...props} />
   )
 )
 CardHeader.displayName = 'CardHeader'
 
 export const CardTitle = forwardRef<HTMLHeadingElement, HTMLAttributes<HTMLHeadingElement>>(
   ({ className, ...props }, ref) => (
-    <h3 ref={ref} className={cn('text-lg font-semibold leading-tight tracking-tight text-[#f8fafc]', className)} {...props} />
+    <h3 ref={ref} className={cn('text-lg font-semibold leading-tight tracking-tight text-[var(--text-primary)]', className)} {...props} />
   )
 )
 CardTitle.displayName = 'CardTitle'
 
 export const CardDescription = forwardRef<HTMLParagraphElement, HTMLAttributes<HTMLParagraphElement>>(
   ({ className, ...props }, ref) => (
-    <p ref={ref} className={cn('text-sm text-[#94a3b8]', className)} {...props} />
+    <p ref={ref} className={cn('text-sm text-[var(--text-secondary)]', className)} {...props} />
   )
 )
 CardDescription.displayName = 'CardDescription'

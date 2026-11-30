@@ -39,9 +39,19 @@ import {
   setInputTrackingEnabled
 } from './services/inputTracker'
 import {
+  acceptScreenshotConsent,
+  clearScreenshotState,
+  declineScreenshotConsent,
+  getScreenshotSettingsState,
+  initScreenshotMonitor,
+  refreshScreenshotSettings,
+  stopScreenshotMonitor
+} from './services/screenshotService'
+import {
   createMainWindow,
   showMainWindow,
-  setIsAppQuitting
+  setIsAppQuitting,
+  syncMainWindowSizeForRole
 } from './windowManager'
 import { initTray, destroyTray } from './tray'
 import { initAutoStart, shouldStartHidden } from './autoStart'
@@ -61,6 +71,22 @@ import {
   flushSyncOnQuit,
   resetBackoffAndTrigger
 } from './syncWorker'
+import {
+  fetchReportSummary,
+  fetchReportByUser,
+  fetchReportByProject,
+  fetchReportByDay,
+  fetchUserDetails,
+  ReportsQueryParams
+} from './reportsService'
+import {
+  listUsers,
+  createUser,
+  updateUser,
+  resetUserPassword,
+  CreateUserInput,
+  UpdateUserInput
+} from './usersService'
 
 process.on('uncaughtException', (error) => {
   console.error('[Process] Uncaught exception:', error)
@@ -206,12 +232,21 @@ if (!gotSingleInstanceLock) {
       if (typeof email !== 'string' || typeof password !== 'string') {
         return { success: false, error: 'Email and password are required' }
       }
-      return login(sUrl, email, password)
+      const result = await login(sUrl, email, password)
+      if (result.success) {
+        syncMainWindowSizeForRole()
+      }
+      return result
     }
   )
 
   ipcMain.handle('auth:logout', async () => {
-    return logout()
+    const result = await logout()
+    if (result.success) {
+      clearScreenshotState()
+    }
+    syncMainWindowSizeForRole()
+    return result
   })
 
   ipcMain.handle(
@@ -244,6 +279,37 @@ if (!gotSingleInstanceLock) {
     resetBackoffAndTrigger()
   })
 
+  // Admin / Manager Reports IPC Handlers
+  ipcMain.handle('reports:summary', async (_event, params: ReportsQueryParams) => {
+    return fetchReportSummary(params)
+  })
+  ipcMain.handle('reports:byUser', async (_event, params: ReportsQueryParams) => {
+    return fetchReportByUser(params)
+  })
+  ipcMain.handle('reports:byProject', async (_event, params: ReportsQueryParams) => {
+    return fetchReportByProject(params)
+  })
+  ipcMain.handle('reports:byDay', async (_event, params: ReportsQueryParams) => {
+    return fetchReportByDay(params)
+  })
+  ipcMain.handle('reports:userDetails', async (_event, userId: string) => {
+    return fetchUserDetails(userId)
+  })
+
+  // Admin User Management IPC Handlers
+  ipcMain.handle('users:list', async () => {
+    return listUsers()
+  })
+  ipcMain.handle('users:create', async (_event, input: CreateUserInput) => {
+    return createUser(input)
+  })
+  ipcMain.handle('users:update', async (_event, userId: string, updates: UpdateUserInput) => {
+    return updateUser(userId, updates)
+  })
+  ipcMain.handle('users:resetPassword', async (_event, userId: string, temporaryPassword: string) => {
+    return resetUserPassword(userId, temporaryPassword)
+  })
+
   // Input Tracking (opt-in, privacy-safe counts only)
   ipcMain.handle('input:getTodayTotals', async () => {
     return getTodayInputTotals()
@@ -260,12 +326,30 @@ if (!gotSingleInstanceLock) {
     return setInputTrackingEnabled(enabled)
   })
 
+  // Screenshot Monitoring & Consent
+  ipcMain.handle('screenshots:getSettings', async () => {
+    return getScreenshotSettingsState()
+  })
+
+  ipcMain.handle('screenshots:refreshSettings', async () => {
+    return refreshScreenshotSettings()
+  })
+
+  ipcMain.handle('screenshots:acceptConsent', async () => {
+    return acceptScreenshotConsent()
+  })
+
+  ipcMain.handle('screenshots:declineConsent', async () => {
+    return declineScreenshotConsent()
+  })
+
   // Initialize boot auto-start and system tray
   initAutoStart()
   initTray()
 
   // Initialize background sync worker
   initSyncWorker()
+  initScreenshotMonitor()
 
   // Check if launched with --hidden or wasOpenedAtLogin
   const startHidden = shouldStartHidden()
@@ -311,6 +395,7 @@ app.on('before-quit', (e) => {
     .catch(() => {})
     .finally(() => {
       stopSyncWorker()
+      stopScreenshotMonitor()
       stopProjectsService()
       destroyTray()
       try {

@@ -13,10 +13,11 @@ import {
   AuthStatus,
   InputStats,
   InputStatus,
-  InputTotals
+  InputTotals,
+  ScreenshotSettingsState
 } from '../../preload'
 import { TimelineActivityItem } from '../../shared/activityUtils'
-import { formatEpochTime } from '../../shared/timeUtils'
+import { computeLiveElapsedSeconds, formatEpochTime } from '../../shared/timeUtils'
 
 import { AppShell } from './components/layout/AppShell'
 import { NavTab } from './components/layout/TopBar'
@@ -25,10 +26,16 @@ import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
+import { ScreenshotConsentPage } from './pages/ScreenshotConsentPage'
+import { OverviewView } from './pages/dashboard/OverviewView'
+import { ProjectsView } from './pages/dashboard/ProjectsView'
+
+type AdminSubSection = 'overview' | 'projects'
 
 function App(): React.JSX.Element {
   // 1. Navigation state
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard')
+  const [adminSection, setAdminSection] = useState<AdminSubSection>('overview')
 
   // 2. Projects State
   const [projects, setProjects] = useState<Project[]>([])
@@ -69,6 +76,7 @@ function App(): React.JSX.Element {
   const [syncState, setSyncState] = useState<SyncStateSnapshot | undefined>(undefined)
   const [authStatus, setAuthStatus] = useState<AuthStatus | undefined>(undefined)
   const [showReauthLogin, setShowReauthLogin] = useState<boolean>(false)
+  const [screenshotSettings, setScreenshotSettings] = useState<ScreenshotSettingsState | null>(null)
 
   // 8. Input Tracking States (Phase 6.5)
   const [inputTotals, setInputTotals] = useState<InputTotals>({
@@ -82,7 +90,6 @@ function App(): React.JSX.Element {
     enabled: false,
     reason: 'disabled'
   })
-  const [inputToggleBusy, setInputToggleBusy] = useState<boolean>(false)
   const lastInputBucketStartRef = useRef<number>(0)
 
   // Clean up any stale theme or task keys from localStorage on mount
@@ -108,11 +115,11 @@ function App(): React.JSX.Element {
 
   // Calculate elapsed seconds strictly from timer state
   const computeElapsedFromState = (state: TimerState): number => {
-    if (state.status === 'running' && state.startedAt) {
-      const totalMs = state.accumulatedMs + Math.max(0, Date.now() - state.startedAt)
-      return Math.round(totalMs / 1000)
-    }
-    return Math.round(state.accumulatedMs / 1000)
+    return computeLiveElapsedSeconds({
+      status: state.status,
+      startedAt: state.startedAt,
+      accumulatedMs: state.accumulatedMs
+    })
   }
 
   // Unified helper to refresh today's saved sessions and activity segments from SQLite
@@ -239,13 +246,22 @@ function App(): React.JSX.Element {
         // Load initial input tracking totals & status
         try {
           if (window.api?.input?.getTodayTotals && window.api?.input?.getStatus) {
-            const [totals, status] = await Promise.all([
+            const [totals, initialStatus] = await Promise.all([
               window.api.input.getTodayTotals(),
               window.api.input.getStatus()
             ])
+            let finalStatus = initialStatus
+            if (
+              initialStatus.available &&
+              !initialStatus.enabled &&
+              initialStatus.reason === 'disabled' &&
+              window.api?.input?.setEnabled
+            ) {
+              finalStatus = await window.api.input.setEnabled(true)
+            }
             if (isMountedRef.current) {
               setInputTotals(totals)
-              setInputStatus(status)
+              setInputStatus(finalStatus)
             }
           }
         } catch (err) {
@@ -418,6 +434,34 @@ function App(): React.JSX.Element {
     }
   }, [refreshAuthStatus])
 
+  // Subscribe to Screenshot Settings & refresh when authenticated
+  useEffect(() => {
+    const unsub = window.api?.screenshots?.onSettingsChanged?.((next) => {
+      if (isMountedRef.current) {
+        setScreenshotSettings(next)
+      }
+    })
+    return () => {
+      unsub?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!authStatus?.authenticated) {
+      return
+    }
+    window.api?.screenshots
+      ?.refreshSettings?.()
+      .then((next) => {
+        if (isMountedRef.current) {
+          setScreenshotSettings(next)
+        }
+      })
+      .catch(() => {
+        // ignore offline errors
+      })
+  }, [authStatus?.authenticated, authStatus?.user?.id])
+
   // Notify main process when browser/OS network comes back online
   useEffect(() => {
     const handleOnline = (): void => {
@@ -470,32 +514,6 @@ function App(): React.JSX.Element {
         })
     }
   }, [timerState.status])
-
-  const handleToggleInputTracking = useCallback(async (enabled: boolean): Promise<void> => {
-    setInputToggleBusy(true)
-    try {
-      if (window.api?.input?.setEnabled) {
-        const nextStatus = await window.api.input.setEnabled(enabled)
-        if (isMountedRef.current) {
-          setInputStatus(nextStatus)
-        }
-        if (!enabled && window.api?.input?.getTodayTotals) {
-          const totals = await window.api.input.getTodayTotals()
-          if (isMountedRef.current) {
-            setInputLiveStats(null)
-            lastInputBucketStartRef.current = 0
-            setInputTotals(totals)
-          }
-        }
-      }
-    } catch (err) {
-      console.error('[App] Failed to toggle input tracking:', err)
-    } finally {
-      if (isMountedRef.current) {
-        setInputToggleBusy(false)
-      }
-    }
-  }, [])
 
   // Timer Actions
   const handleStartTimer = async (): Promise<void> => {
@@ -555,11 +573,21 @@ function App(): React.JSX.Element {
     try {
       const res = await window.api.auth.logout()
       if (res.success) {
-        await refreshAuthStatus()
-        const dbProjects = await window.api.projects.getAll()
         if (isMountedRef.current) {
-          setProjects(dbProjects)
+          setTodayEntries([])
+          setSavedActivities([])
+          setInputTotals({ keys: 0, clicks: 0, mouseActiveSeconds: 0 })
+          setInputLiveStats(null)
+          lastInputBucketStartRef.current = 0
+          setSelectedProjectId(null)
+          setSyncState(undefined)
+          setRecoveryNotice(null)
+          setProjects([])
+          setScreenshotSettings(null)
+          setCurrentTab('dashboard')
+          setAdminSection('overview')
         }
+        await refreshAuthStatus()
       }
     } catch (err) {
       console.error('Failed to sign out:', err)
@@ -568,15 +596,76 @@ function App(): React.JSX.Element {
 
   const handleLoginSuccess = async (): Promise<void> => {
     setShowReauthLogin(false)
+    if (isMountedRef.current) {
+      setSelectedProjectId(null)
+      setInputLiveStats(null)
+      lastInputBucketStartRef.current = 0
+      setRecoveryNotice(null)
+    }
     await refreshAuthStatus()
+    await refreshTimelineData()
+
     if (window.api?.projects?.refresh) {
       const refreshed = await window.api.projects.refresh()
       if (isMountedRef.current) {
         setProjects(refreshed)
       }
     }
+    if (window.api?.input?.getTodayTotals && window.api?.input?.getStatus) {
+      try {
+        const [totals, initialStatus] = await Promise.all([
+          window.api.input.getTodayTotals(),
+          window.api.input.getStatus()
+        ])
+        let finalStatus = initialStatus
+        if (
+          initialStatus.available &&
+          !initialStatus.enabled &&
+          initialStatus.reason === 'disabled' &&
+          window.api?.input?.setEnabled
+        ) {
+          finalStatus = await window.api.input.setEnabled(true)
+        }
+        if (isMountedRef.current) {
+          setInputTotals(totals)
+          setInputStatus(finalStatus)
+        }
+      } catch (err) {
+        console.error('[App] Failed to reload input tracking state on login:', err)
+      }
+    }
+    if (window.api?.sync?.getState) {
+      try {
+        const snap = await window.api.sync.getState()
+        if (isMountedRef.current) {
+          setSyncState(snap)
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (window.api?.timer?.getRecoveryNotice) {
+      try {
+        const notice = await window.api.timer.getRecoveryNotice()
+        if (isMountedRef.current) {
+          setRecoveryNotice(notice)
+        }
+      } catch {
+        // ignore
+      }
+    }
     if (window.api?.sync?.trigger) {
       void window.api.sync.trigger()
+    }
+    if (window.api?.screenshots?.refreshSettings) {
+      try {
+        const nextSettings = await window.api.screenshots.refreshSettings()
+        if (isMountedRef.current) {
+          setScreenshotSettings(nextSettings)
+        }
+      } catch {
+        // ignore offline errors
+      }
     }
   }
 
@@ -612,9 +701,32 @@ function App(): React.JSX.Element {
     )
   }
 
+  const mustShowScreenshotConsent =
+    Boolean(authStatus.authenticated) &&
+    Boolean(screenshotSettings?.loaded) &&
+    Boolean(screenshotSettings?.enabled) &&
+    !screenshotSettings?.consent_accepted &&
+    !screenshotSettings?.local_declined
+
+  if (mustShowScreenshotConsent && screenshotSettings) {
+    return (
+      <ScreenshotConsentPage
+        authStatus={authStatus}
+        settings={screenshotSettings}
+        onAccepted={(next) => setScreenshotSettings(next)}
+        onDeclined={(next) => setScreenshotSettings(next)}
+      />
+    )
+  }
+
+  const isAdminOrManager =
+    Boolean(authStatus.authenticated) &&
+    (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
+  const effectiveTab: NavTab = currentTab === 'admin' && !isAdminOrManager ? 'dashboard' : currentTab
+
   return (
     <AppShell
-      currentTab={currentTab}
+      currentTab={effectiveTab}
       onSelectTab={setCurrentTab}
       syncState={syncState}
       authStatus={authStatus}
@@ -625,7 +737,7 @@ function App(): React.JSX.Element {
       onSignOut={handleSignOut}
       onSignInFromBanner={() => setShowReauthLogin(true)}
     >
-      {currentTab === 'dashboard' && (
+      {effectiveTab === 'dashboard' && (
         <DashboardPage
           timerState={timerState}
           activityState={activityState}
@@ -643,16 +755,13 @@ function App(): React.JSX.Element {
           inputTotals={inputTotals}
           inputLiveStats={inputLiveStats}
           inputStatus={inputStatus}
-          onToggleInputTracking={handleToggleInputTracking}
-          inputToggleBusy={inputToggleBusy}
+          screenshotSettings={screenshotSettings}
         />
       )}
 
-      {currentTab === 'timeline' && (
-        <TimelinePage activities={timelineActivities} />
-      )}
+      {effectiveTab === 'timeline' && <TimelinePage activities={timelineActivities} />}
 
-      {currentTab === 'account' && (
+      {effectiveTab === 'account' && (
         <AccountPage
           authStatus={authStatus}
           syncState={syncState}
@@ -660,6 +769,35 @@ function App(): React.JSX.Element {
           onRefreshAuth={refreshAuthStatus}
           onManualSync={handleTriggerSync}
         />
+      )}
+
+      {effectiveTab === 'admin' && isAdminOrManager && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+            {(
+              [
+                { id: 'overview', label: 'Overview & Activity' },
+                { id: 'projects', label: 'Projects' }
+              ] as const
+            ).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setAdminSection(s.id)}
+                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors ${
+                  adminSection === s.id
+                    ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          {adminSection === 'overview' && <OverviewView authStatus={authStatus} />}
+          {adminSection === 'projects' && <ProjectsView />}
+        </div>
       )}
     </AppShell>
   )

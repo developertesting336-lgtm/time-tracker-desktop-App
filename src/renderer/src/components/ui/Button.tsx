@@ -10,16 +10,19 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'primary', size = 'md', isLoading = false, children, disabled, ...props }, ref) => {
     const baseStyles =
-      'inline-flex items-center justify-center font-medium rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#090a0f] disabled:opacity-50 disabled:pointer-events-none cursor-pointer select-none active:scale-[0.98]'
+      'inline-flex items-center justify-center font-medium rounded-[var(--radius-sm)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-app)] disabled:opacity-50 disabled:pointer-events-none cursor-pointer select-none active:scale-[0.98]'
 
     const variants = {
-      primary: 'bg-indigo-600 text-white hover:bg-indigo-500 active:bg-indigo-700 shadow-md shadow-indigo-950/40 font-semibold',
+      primary:
+        'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-hover)] active:bg-[var(--accent-active)] shadow-[var(--shadow-sm)] font-semibold',
       secondary:
-        'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 active:bg-amber-500/30 border border-amber-500/30 font-medium',
+        'bg-[var(--color-warning-bg)] text-[var(--color-warning)] hover:opacity-90 border border-[var(--color-warning)]/30 font-medium',
       outline:
-        'border border-[#2e354a] bg-[#0f1118] text-[#f8fafc] hover:bg-[#181c28] hover:border-[#3e4763]',
-      ghost: 'bg-transparent text-[#94a3b8] hover:text-[#f8fafc] hover:bg-[#1e2330]',
-      danger: 'bg-rose-600 text-white hover:bg-rose-500 active:bg-rose-700 shadow-md shadow-rose-950/40 font-semibold'
+        'border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]',
+      ghost:
+        'bg-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-muted)]',
+      danger:
+        'bg-[var(--color-danger)] text-white hover:opacity-90 shadow-[var(--shadow-sm)] font-semibold'
     }
 
     const sizes = {

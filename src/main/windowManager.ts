@@ -6,9 +6,36 @@ import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { resumePollingImmediate, broadcastActivityState } from './activityPoller'
 import { broadcastTimerState } from './timerService'
+import { getAuthStatus } from './auth'
 
 let mainWindow: BrowserWindow | null = null
 let isQuitting = false
+
+function getWindowDimensionsForRole(): {
+  width: number
+  height: number
+  minWidth: number
+  minHeight: number
+} {
+  const status = getAuthStatus()
+  const isAdminOrManager =
+    status.authenticated &&
+    (status.user?.role === 'admin' || status.user?.role === 'manager')
+
+  if (isAdminOrManager) {
+    return { width: 1200, height: 760, minWidth: 960, minHeight: 640 }
+  }
+  return { width: 1200, height: 800, minWidth: 900, minHeight: 600 }
+}
+
+export function syncMainWindowSizeForRole(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const dims = getWindowDimensionsForRole()
+  mainWindow.setMinimumSize(dims.minWidth, dims.minHeight)
+  if (!mainWindow.isMaximized() && !mainWindow.isFullScreen()) {
+    mainWindow.setSize(dims.width, dims.height)
+  }
+}
 
 /**
  * Returns current isQuitting flag.
@@ -44,13 +71,14 @@ export function createMainWindow(showInitially: boolean = true): BrowserWindow {
   }
 
   nativeTheme.themeSource = 'dark'
+  const dims = getWindowDimensionsForRole()
 
   mainWindow = new BrowserWindow({
     title: 'Time Tracker',
-    width: 1200,
-    height: 800,
-    minWidth: 900,
-    minHeight: 600,
+    width: dims.width,
+    height: dims.height,
+    minWidth: dims.minWidth,
+    minHeight: dims.minHeight,
     backgroundColor: '#090a0f',
     show: false,
     autoHideMenuBar: true,

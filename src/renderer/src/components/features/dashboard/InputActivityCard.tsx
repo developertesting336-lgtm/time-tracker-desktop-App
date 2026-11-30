@@ -2,14 +2,12 @@ import React from 'react'
 import type { InputStats, InputStatus, InputTotals } from '../../../../../preload'
 import { Card, CardHeader, CardTitle, CardContent } from '../../ui/Card'
 import { Badge } from '../../ui/Badge'
-import { Keyboard, MousePointerClick, Mouse, AlertTriangle } from 'lucide-react'
+import { Keyboard, MousePointer, Activity, AlertTriangle } from 'lucide-react'
 
 interface InputActivityCardProps {
   totals: InputTotals
   liveStats: InputStats | null
   status: InputStatus
-  onToggle: (enabled: boolean) => void | Promise<void>
-  busy?: boolean
 }
 
 function formatMouseActivity(totalSeconds: number): string {
@@ -35,7 +33,7 @@ function getStatusNotice(reason: InputStatus['reason']): string | null {
     case 'load-failed':
       return 'Could not start input tracking; the rest of the app works normally.'
     case 'crash-guard':
-      return 'Input tracking was disabled after a startup problem; turn it on again to retry.'
+      return 'Input tracking could not start cleanly on the previous launch.'
     default:
       return null
   }
@@ -44,9 +42,7 @@ function getStatusNotice(reason: InputStatus['reason']): string | null {
 export function InputActivityCard({
   totals,
   liveStats,
-  status,
-  onToggle,
-  busy = false
+  status
 }: InputActivityCardProps): React.JSX.Element {
   const isEnabled = status.enabled
   const statusNotice = getStatusNotice(status.reason)
@@ -57,97 +53,86 @@ export function InputActivityCard({
 
   const badge = isEnabled ? (
     <Badge variant="success" dot>
-      Enabled
+      Active
     </Badge>
   ) : status.reason === 'disabled' ? (
-    <Badge variant="neutral">Off</Badge>
+    <Badge variant="neutral">Starting</Badge>
   ) : (
     <Badge variant="warning">Unavailable</Badge>
   )
 
   return (
-    <Card className="border-[#1e2333] bg-[#131620] shadow-xl">
+    <Card className="border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-xl">
       <CardHeader className="flex flex-row items-center justify-between pb-3 space-y-0 p-6">
         <div className="flex items-center gap-3">
-          <CardTitle id="input-tracking-label" className="text-lg font-semibold text-[#f8fafc]">
+          <CardTitle id="input-tracking-label" className="text-lg font-semibold text-[var(--text-primary)]">
             Input Activity
           </CardTitle>
           {badge}
         </div>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isEnabled}
-          aria-labelledby="input-tracking-label"
-          disabled={busy}
-          onClick={() => onToggle(!isEnabled)}
-          className="inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-50 cursor-pointer"
-        >
-          <span
-            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-              isEnabled
-                ? 'bg-indigo-500 border-indigo-400'
-                : 'bg-[#090a0f] border-[#2e354a]'
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-[#f8fafc] transition-transform ${
-                isEnabled ? 'translate-x-6' : 'translate-x-1'
-              }`}
-            />
-          </span>
-        </button>
       </CardHeader>
 
       <CardContent className="space-y-4 pt-0 p-6">
-        <p className="text-sm text-[#cbd5e1] leading-relaxed">
+        <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
           Counts keystrokes and clicks only. Never records which keys or what you type.
         </p>
 
         {statusNotice && (
           <div
             role="status"
-            className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-950/30 text-amber-200 text-sm flex items-start gap-2.5"
+            className="p-3.5 rounded-[var(--radius-md)] border border-[var(--color-warning)]/30 bg-[var(--color-warning-bg)] text-[var(--text-primary)] text-sm flex items-start gap-2.5"
           >
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-4 h-4 text-[var(--color-warning)] shrink-0 mt-0.5" />
             <span>{statusNotice}</span>
           </div>
         )}
 
-        {isEnabled && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-            <div className="rounded-xl border border-[#1e2333] bg-[#090a0f] p-3.5">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#94a3b8] uppercase tracking-wider">
-                <Keyboard className="w-3.5 h-3.5 text-indigo-400" />
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
+                <Keyboard className="w-3.5 h-3.5 text-[var(--color-warning)] shrink-0" />
                 <span>Keys</span>
               </div>
-              <div className="mt-1.5 text-xl font-semibold text-[#f8fafc] tabular-nums">
+              <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
                 {displayKeys.toLocaleString()}
               </div>
             </div>
+            <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 flex items-center justify-center shrink-0">
+              <Keyboard className="w-4 h-4" />
+            </div>
+          </div>
 
-            <div className="rounded-xl border border-[#1e2333] bg-[#090a0f] p-3.5">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#94a3b8] uppercase tracking-wider">
-                <MousePointerClick className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
+                <MousePointer className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                 <span>Clicks</span>
               </div>
-              <div className="mt-1.5 text-xl font-semibold text-[#f8fafc] tabular-nums">
+              <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
                 {displayClicks.toLocaleString()}
               </div>
             </div>
+            <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/30 flex items-center justify-center shrink-0">
+              <MousePointer className="w-4 h-4" />
+            </div>
+          </div>
 
-            <div className="rounded-xl border border-[#1e2333] bg-[#090a0f] p-3.5">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#94a3b8] uppercase tracking-wider">
-                <Mouse className="w-3.5 h-3.5 text-indigo-400" />
+          <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wider">
+                <Activity className="w-3.5 h-3.5 text-[var(--color-success)] shrink-0" />
                 <span>Mouse activity</span>
               </div>
-              <div className="mt-1.5 text-xl font-semibold text-[#f8fafc] tabular-nums">
+              <div className="mt-1.5 text-xl font-semibold text-[var(--text-primary)] tabular-nums">
                 {formatMouseActivity(displayMouseSeconds)}
               </div>
             </div>
+            <div className="w-10 h-10 rounded-[var(--radius-md)] bg-[var(--color-success-bg)] text-[var(--color-success)] border border-[var(--color-success)]/30 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4" />
+            </div>
           </div>
-        )}
+        </div>
       </CardContent>
     </Card>
   )

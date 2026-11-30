@@ -138,6 +138,159 @@ export interface InputTotals {
   mouseActiveSeconds: number
 }
 
+export interface ReportsQueryParams {
+  from: string
+  to: string
+  tz?: string
+  project_id?: string
+  user_id?: string
+  limit?: number
+  offset?: number
+}
+
+export interface InputTotalsReport {
+  key_count: number
+  click_count: number
+  mouse_active_seconds: number
+}
+
+export interface OpenReportEntry {
+  id: string
+  user_id: string | null
+  user_name: string | null
+  user_email: string | null
+  project_id: string | null
+  project_name: string | null
+  device_name?: string | null
+  status: string
+  started_at: string
+}
+
+export interface ReportSummaryResponse {
+  from: string
+  to: string
+  totals: {
+    entry_count: number
+    total_duration_ms: number
+    flagged_entries_count: number
+    input_totals: InputTotalsReport
+  }
+  open_entries: {
+    count: number
+    entries: OpenReportEntry[]
+  }
+}
+
+export interface ReportByUserItem {
+  user_id: string | null
+  user_name: string
+  user_email: string | null
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  devices_used?: string[]
+  input_totals: InputTotalsReport
+}
+
+export interface ReportByProjectItem {
+  project_id: string | null
+  project_name: string
+  is_personal: boolean
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  input_totals: InputTotalsReport
+}
+
+export interface ReportByDayItem {
+  date: string
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  input_totals: InputTotalsReport
+}
+
+export interface PaginatedReportResponse<T> {
+  from: string
+  to: string
+  total: number
+  limit: number
+  offset: number
+  items: T[]
+}
+
+export type ReportResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
+export interface UserSessionItem {
+  id: string
+  started_at: string
+  ended_at: string | null
+  duration_ms: number
+  status: string
+  click_count: number
+  key_count: number
+  mouse_active_seconds: number
+}
+
+export interface UserActivitySegmentItem {
+  id: string
+  app_name: string
+  window_title: string
+  started_at: string
+  ended_at: string
+  duration_ms: number
+}
+
+export interface UserDetailsResponse {
+  supported: boolean
+  sessions: UserSessionItem[]
+  segments: UserActivitySegmentItem[]
+}
+
+export interface TeamUser {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  is_active: boolean
+  must_change_password: boolean
+  failed_login_count: number
+  locked_until: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateUserInput {
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  temporary_password: string
+}
+
+export interface UpdateUserInput {
+  name?: string
+  role?: 'admin' | 'manager' | 'employee'
+  is_active?: boolean
+}
+
+export type UsersResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
+export interface ScreenshotSettingsState {
+  enabled: boolean
+  interval_minutes: number
+  consent_version_required: number
+  consent_accepted: boolean
+  local_declined: boolean
+  loaded: boolean
+}
+
 export interface Api {
   timer: {
     start: (projectId?: string | null) => Promise<TimerState>
@@ -193,6 +346,40 @@ export interface Api {
     getStatus: () => Promise<InputStatus>
     setEnabled: (enabled: boolean) => Promise<InputStatus>
     onStatsChanged: (callback: (stats: InputStats) => void) => () => void
+  }
+  reports: {
+    summary: (params: ReportsQueryParams) => Promise<ReportResult<ReportSummaryResponse>>
+    byUser: (
+      params: ReportsQueryParams
+    ) => Promise<ReportResult<PaginatedReportResponse<ReportByUserItem>>>
+    byProject: (
+      params: ReportsQueryParams
+    ) => Promise<ReportResult<PaginatedReportResponse<ReportByProjectItem>>>
+    byDay: (
+      params: ReportsQueryParams
+    ) => Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>>
+    userDetails: (userId: string) => Promise<ReportResult<UserDetailsResponse>>
+  }
+  users: {
+    list: () => Promise<UsersResult<TeamUser[]>>
+    create: (input: CreateUserInput) => Promise<UsersResult<TeamUser>>
+    update: (userId: string, updates: UpdateUserInput) => Promise<UsersResult<TeamUser>>
+    resetPassword: (
+      userId: string,
+      temporaryPassword: string
+    ) => Promise<UsersResult<{ success: true }>>
+  }
+
+  screenshots: {
+    getSettings: () => Promise<ScreenshotSettingsState>
+    refreshSettings: () => Promise<ScreenshotSettingsState>
+    acceptConsent: () => Promise<{
+      success: boolean
+      settings: ScreenshotSettingsState
+      error?: string
+    }>
+    declineConsent: () => Promise<ScreenshotSettingsState>
+    onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void) => () => void
   }
 
   // Compatibility methods

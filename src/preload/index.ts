@@ -140,6 +140,159 @@ export interface InputTotals {
   mouseActiveSeconds: number
 }
 
+export interface ReportsQueryParams {
+  from: string
+  to: string
+  tz?: string
+  project_id?: string
+  user_id?: string
+  limit?: number
+  offset?: number
+}
+
+export interface InputTotalsReport {
+  key_count: number
+  click_count: number
+  mouse_active_seconds: number
+}
+
+export interface OpenReportEntry {
+  id: string
+  user_id: string | null
+  user_name: string | null
+  user_email: string | null
+  project_id: string | null
+  project_name: string | null
+  device_name?: string | null
+  status: string
+  started_at: string
+}
+
+export interface ReportSummaryResponse {
+  from: string
+  to: string
+  totals: {
+    entry_count: number
+    total_duration_ms: number
+    flagged_entries_count: number
+    input_totals: InputTotalsReport
+  }
+  open_entries: {
+    count: number
+    entries: OpenReportEntry[]
+  }
+}
+
+export interface ReportByUserItem {
+  user_id: string | null
+  user_name: string
+  user_email: string | null
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  devices_used?: string[]
+  input_totals: InputTotalsReport
+}
+
+export interface ReportByProjectItem {
+  project_id: string | null
+  project_name: string
+  is_personal: boolean
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  input_totals: InputTotalsReport
+}
+
+export interface ReportByDayItem {
+  date: string
+  entry_count: number
+  total_duration_ms: number
+  flagged_entries_count: number
+  open_entries_count: number
+  input_totals: InputTotalsReport
+}
+
+export interface PaginatedReportResponse<T> {
+  from: string
+  to: string
+  total: number
+  limit: number
+  offset: number
+  items: T[]
+}
+
+export type ReportResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
+export interface UserSessionItem {
+  id: string
+  started_at: string
+  ended_at: string | null
+  duration_ms: number
+  status: string
+  click_count: number
+  key_count: number
+  mouse_active_seconds: number
+}
+
+export interface UserActivitySegmentItem {
+  id: string
+  app_name: string
+  window_title: string
+  started_at: string
+  ended_at: string
+  duration_ms: number
+}
+
+export interface UserDetailsResponse {
+  supported: boolean
+  sessions: UserSessionItem[]
+  segments: UserActivitySegmentItem[]
+}
+
+export interface TeamUser {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  is_active: boolean
+  must_change_password: boolean
+  failed_login_count: number
+  locked_until: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateUserInput {
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'employee'
+  temporary_password: string
+}
+
+export interface UpdateUserInput {
+  name?: string
+  role?: 'admin' | 'manager' | 'employee'
+  is_active?: boolean
+}
+
+export interface ScreenshotSettingsState {
+  enabled: boolean
+  interval_minutes: number
+  consent_version_required: number
+  consent_accepted: boolean
+  local_declined: boolean
+  loaded: boolean
+}
+
+export type UsersResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
 // Named, strictly validated API bridge
 const api = {
   // Timer Service
@@ -262,6 +415,63 @@ const api = {
       ipcRenderer.on('input:statsChanged', listener)
       return () => {
         ipcRenderer.removeListener('input:statsChanged', listener)
+      }
+    }
+  },
+
+  // Admin / Manager Reports
+  reports: {
+    summary: (params: ReportsQueryParams): Promise<ReportResult<ReportSummaryResponse>> =>
+      ipcRenderer.invoke('reports:summary', params),
+    byUser: (
+      params: ReportsQueryParams
+    ): Promise<ReportResult<PaginatedReportResponse<ReportByUserItem>>> =>
+      ipcRenderer.invoke('reports:byUser', params),
+    byProject: (
+      params: ReportsQueryParams
+    ): Promise<ReportResult<PaginatedReportResponse<ReportByProjectItem>>> =>
+      ipcRenderer.invoke('reports:byProject', params),
+    byDay: (
+      params: ReportsQueryParams
+    ): Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>> =>
+      ipcRenderer.invoke('reports:byDay', params),
+    userDetails: (userId: string): Promise<ReportResult<UserDetailsResponse>> =>
+      ipcRenderer.invoke('reports:userDetails', userId)
+  },
+
+  // Admin User Management
+  users: {
+    list: (): Promise<UsersResult<TeamUser[]>> => ipcRenderer.invoke('users:list'),
+    create: (input: CreateUserInput): Promise<UsersResult<TeamUser>> =>
+      ipcRenderer.invoke('users:create', input),
+    update: (userId: string, updates: UpdateUserInput): Promise<UsersResult<TeamUser>> =>
+      ipcRenderer.invoke('users:update', userId, updates),
+    resetPassword: (
+      userId: string,
+      temporaryPassword: string
+    ): Promise<UsersResult<{ success: true }>> =>
+      ipcRenderer.invoke('users:resetPassword', userId, temporaryPassword)
+  },
+
+  // Screenshot Monitoring & Consent
+  screenshots: {
+    getSettings: (): Promise<ScreenshotSettingsState> =>
+      ipcRenderer.invoke('screenshots:getSettings'),
+    refreshSettings: (): Promise<ScreenshotSettingsState> =>
+      ipcRenderer.invoke('screenshots:refreshSettings'),
+    acceptConsent: (): Promise<{
+      success: boolean
+      settings: ScreenshotSettingsState
+      error?: string
+    }> => ipcRenderer.invoke('screenshots:acceptConsent'),
+    declineConsent: (): Promise<ScreenshotSettingsState> =>
+      ipcRenderer.invoke('screenshots:declineConsent'),
+    onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void): (() => void) => {
+      const listener = (_: IpcRendererEvent, settings: ScreenshotSettingsState): void =>
+        callback(settings)
+      ipcRenderer.on('screenshots:settingsChanged', listener)
+      return () => {
+        ipcRenderer.removeListener('screenshots:settingsChanged', listener)
       }
     }
   },

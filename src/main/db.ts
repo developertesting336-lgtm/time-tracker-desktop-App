@@ -12,6 +12,7 @@ import { sanitizeString, normalizeAppName, isSystemActivity } from '../shared/ac
 export interface Project {
   id: string
   name: string
+  user_id?: string | null
   source?: 'local' | 'server'
   is_personal?: number
   archived?: number
@@ -48,6 +49,7 @@ export interface TimeEntryRecord {
 export interface ActivitySegment {
   id: string
   entry_id: string | null
+  user_id?: string | null
   app_name: string
   window_title: string
   started_at: number
@@ -63,11 +65,13 @@ export interface ActivityLog {
   duration_ms: number
   category: 'app' | 'system'
   time_entry_id: string | null
+  user_id?: string | null
 }
 
 export interface InputBucketRecord {
   id: string
   entry_id: string
+  user_id?: string | null
   bucket_start: number
   key_count: number
   click_count: number
@@ -442,6 +446,83 @@ function runVersionedMigrations(): void {
 
     console.log('[Database] Migration v7 applied successfully.')
   }
+
+  if (currentVersion < 8) {
+    console.log('[Database] Applying migration v8 (per-user scoping columns & backfill)...')
+    withTransaction(db, () => {
+      const addUserIdCol = (table: string): void => {
+        const cols = (db!.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+          (c) => c.name
+        )
+        if (!cols.includes('user_id')) {
+          db!.prepare(`ALTER TABLE ${table} ADD COLUMN user_id TEXT`).run()
+        }
+        db!.prepare(`CREATE INDEX IF NOT EXISTS idx_${table}_user_id ON ${table}(user_id)`).run()
+      }
+
+      addUserIdCol('projects')
+      addUserIdCol('activity_segments')
+      addUserIdCol('activity_logs')
+      addUserIdCol('input_buckets')
+
+      const countNull = (table: string): number => {
+        const r = db!
+          .prepare(`SELECT COUNT(*) AS cnt FROM ${table} WHERE user_id IS NULL`)
+          .get() as { cnt: number }
+        return r?.cnt ?? 0
+      }
+
+      const beforeCounts = {
+        time_entries: countNull('time_entries'),
+        projects: countNull('projects'),
+        activity_segments: countNull('activity_segments'),
+        activity_logs: countNull('activity_logs'),
+        input_buckets: countNull('input_buckets')
+      }
+
+      // Backfill child rows from their parent time_entries row where linked; never guess or delete.
+      db!
+        .prepare(
+          `UPDATE input_buckets
+           SET user_id = (SELECT t.user_id FROM time_entries t WHERE t.id = input_buckets.entry_id)
+           WHERE user_id IS NULL AND entry_id IS NOT NULL`
+        )
+        .run()
+
+      db!
+        .prepare(
+          `UPDATE activity_segments
+           SET user_id = (SELECT t.user_id FROM time_entries t WHERE t.id = activity_segments.entry_id)
+           WHERE user_id IS NULL AND entry_id IS NOT NULL`
+        )
+        .run()
+
+      db!
+        .prepare(
+          `UPDATE activity_logs
+           SET user_id = (SELECT t.user_id FROM time_entries t WHERE t.id = activity_logs.time_entry_id)
+           WHERE user_id IS NULL AND time_entry_id IS NOT NULL`
+        )
+        .run()
+
+      const afterCounts = {
+        time_entries: countNull('time_entries'),
+        projects: countNull('projects'),
+        activity_segments: countNull('activity_segments'),
+        activity_logs: countNull('activity_logs'),
+        input_buckets: countNull('input_buckets')
+      }
+
+      console.log(
+        '[Database] Migration v8 NULL user_id counts before/after backfill:',
+        JSON.stringify({ before: beforeCounts, after: afterCounts })
+      )
+
+      db!.exec('PRAGMA user_version = 8;')
+    })
+
+    console.log('[Database] Migration v8 applied successfully.')
+  }
 }
 
 /**
@@ -468,6 +549,21 @@ export function setSetting(key: string, value: string): void {
   database
     .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = ?')
     .run(key, value, value)
+}
+
+export function getCurrentUserId(): string | null {
+  const uid = getSetting('current_user_id', '').trim()
+  return uid ? uid : null
+}
+
+export function getUserSetting(userId: string | null, key: string, defaultValue: string): string {
+  if (!userId) return defaultValue
+  return getSetting(`user:${userId}:${key}`, defaultValue)
+}
+
+export function setUserSetting(userId: string | null, key: string, value: string): void {
+  if (!userId) return
+  setSetting(`user:${userId}:${key}`, value)
 }
 
 // -------------------------------------------------------------
@@ -588,10 +684,11 @@ export function getPendingClosedEntries(
  * along with their child activity segments.
  */
 export function getPendingEntriesForSync(
-  limit: number = 100
+  limit: number = 100,
+  userIdOverride?: string | null
 ): Array<TimeEntryRecord & { segments: ActivitySegment[] }> {
   const database = getDb()
-  const currentUserId = getSetting('current_user_id', '')
+  const currentUserId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
   if (!currentUserId) {
     return []
   }
@@ -607,22 +704,34 @@ export function getPendingEntriesForSync(
     .all(currentUserId, limit) as unknown as TimeEntryRecord[]
 
   const getSegments = database.prepare(
-    'SELECT * FROM activity_segments WHERE entry_id = ? ORDER BY started_at ASC'
+    'SELECT * FROM activity_segments WHERE entry_id = ? AND user_id = ? ORDER BY started_at ASC'
   )
 
   return entries.map((entry) => ({
     ...entry,
-    segments: getSegments.all(entry.id) as unknown as ActivitySegment[]
+    segments: getSegments.all(entry.id, currentUserId) as unknown as ActivitySegment[]
   }))
 }
 
 /**
- * Marks time entries as successfully synced.
+ * Marks time entries as successfully synced (scoped to userId if provided).
  */
-export function markEntriesSynced(ids: string[]): void {
+export function markEntriesSynced(ids: string[], userIdOverride?: string | null): void {
   if (ids.length === 0) return
   const database = getDb()
   const placeholders = ids.map(() => '?').join(',')
+  if (userIdOverride) {
+    database
+      .prepare(
+        `
+        UPDATE time_entries
+        SET sync_status = 'synced', last_error = NULL
+        WHERE id IN (${placeholders}) AND user_id = ?
+      `
+      )
+      .run(...ids, userIdOverride)
+    return
+  }
   database
     .prepare(
       `
@@ -659,12 +768,16 @@ export function markEntriesFailed(failures: Array<{ id: string; error: string }>
 /**
  * Returns current sync status counts for the UI.
  */
-export function getSyncStats(): {
+export function getSyncStats(userIdOverride?: string | null): {
   pendingCount: number
   failedCount: number
   syncedCount: number
   lastSyncedAt: number | null
 } {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) {
+    return { pendingCount: 0, failedCount: 0, syncedCount: 0, lastSyncedAt: null }
+  }
   const database = getDb()
   const counts = database
     .prepare(
@@ -674,20 +787,21 @@ export function getSyncStats(): {
         SUM(CASE WHEN sync_status = 'failed' AND ended_at IS NOT NULL THEN 1 ELSE 0 END) as failedCount,
         SUM(CASE WHEN sync_status = 'synced' AND ended_at IS NOT NULL THEN 1 ELSE 0 END) as syncedCount
       FROM time_entries
+      WHERE user_id = ?
     `
     )
-    .get() as { pendingCount: number | null; failedCount: number | null; syncedCount: number | null }
+    .get(userId) as { pendingCount: number | null; failedCount: number | null; syncedCount: number | null }
 
   const lastSyncedRow = database
     .prepare(
       `
       SELECT updated_at FROM time_entries
-      WHERE sync_status = 'synced' AND ended_at IS NOT NULL
+      WHERE user_id = ? AND sync_status = 'synced' AND ended_at IS NOT NULL
       ORDER BY updated_at DESC
       LIMIT 1
     `
     )
-    .get() as { updated_at: number } | undefined
+    .get(userId) as { updated_at: number } | undefined
 
   return {
     pendingCount: counts.pendingCount ?? 0,
@@ -717,34 +831,48 @@ export function updateHeartbeat(entryId: string, timestamp?: number): void {
 /**
  * Retrieves a single time entry by ID.
  */
-export function getEntryById(entryId: string): TimeEntryRecord | null {
+export function getEntryById(
+  entryId: string,
+  userIdOverride?: string | null
+): TimeEntryRecord | null {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return null
   const database = getDb()
-  const row = database.prepare('SELECT * FROM time_entries WHERE id = ?').get(entryId)
+  const row = database
+    .prepare('SELECT * FROM time_entries WHERE id = ? AND user_id = ?')
+    .get(entryId, userId)
   return (row as unknown as TimeEntryRecord) ?? null
 }
 
 /**
- * Retrieves the currently active or paused time entry if one exists.
+ * Retrieves the currently active or paused time entry for the signed-in user if one exists.
  */
-export function getActiveOrPausedEntry(): TimeEntryRecord | null {
+export function getActiveOrPausedEntry(userIdOverride?: string | null): TimeEntryRecord | null {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return null
   const database = getDb()
   const row = database
     .prepare(
       `
       SELECT * FROM time_entries
-      WHERE status IN ('running', 'paused') OR ended_at IS NULL
+      WHERE user_id = ? AND (status IN ('running', 'paused') OR ended_at IS NULL)
       ORDER BY updated_at DESC
       LIMIT 1
     `
     )
-    .get()
+    .get(userId)
   return (row as unknown as TimeEntryRecord) ?? null
 }
 
 /**
- * Stops any active entry in a transaction to enforce exactly one active timer.
+ * Stops any active entry for the signed-in user in a transaction.
  */
-export function stopAllActiveEntries(nowTimestamp?: number): void {
+export function stopAllActiveEntries(
+  nowTimestamp?: number,
+  userIdOverride?: string | null
+): void {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return
   const database = getDb()
   const now = nowTimestamp ?? Date.now()
   database
@@ -756,16 +884,18 @@ export function stopAllActiveEntries(nowTimestamp?: number): void {
           duration_ms = CASE WHEN duration_ms > 0 THEN duration_ms ELSE accumulated_ms + MAX(0, ? - started_at) END,
           sync_status = 'pending',
           updated_at = ?
-      WHERE status IN ('running', 'paused') OR ended_at IS NULL
+      WHERE user_id = ? AND (status IN ('running', 'paused') OR ended_at IS NULL)
     `
     )
-    .run(now, now, now)
+    .run(now, now, now, userId)
 }
 
 /**
- * Retrieves all time entries recorded today, newest first.
+ * Retrieves all time entries recorded today for the signed-in user, newest first.
  */
-export function getTodayEntries(): TimeEntryRecord[] {
+export function getTodayEntries(userIdOverride?: string | null): TimeEntryRecord[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   const startOfToday = getStartOfToday()
 
@@ -773,11 +903,11 @@ export function getTodayEntries(): TimeEntryRecord[] {
     .prepare(
       `
       SELECT * FROM time_entries
-      WHERE started_at >= ? OR (ended_at IS NOT NULL AND ended_at >= ?)
+      WHERE user_id = ? AND (started_at >= ? OR (ended_at IS NOT NULL AND ended_at >= ?))
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday, startOfToday) as unknown as TimeEntryRecord[]
+    .all(userId, startOfToday, startOfToday) as unknown as TimeEntryRecord[]
 }
 
 // -------------------------------------------------------------
@@ -789,16 +919,18 @@ export function getTodayEntries(): TimeEntryRecord[] {
  */
 export function insertActivitySegment(segment: ActivitySegment): void {
   const database = getDb()
+  const userId = segment.user_id !== undefined ? segment.user_id : getCurrentUserId()
   database
     .prepare(
       `
-      INSERT INTO activity_segments (id, entry_id, app_name, window_title, started_at, ended_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO activity_segments (id, entry_id, user_id, app_name, window_title, started_at, ended_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `
     )
     .run(
       segment.id,
       segment.entry_id,
+      userId,
       segment.app_name,
       segment.window_title,
       segment.started_at,
@@ -819,7 +951,9 @@ export function extendActivitySegment(segmentId: string, endedAt: number): void 
 /**
  * Retrieves all activity segments recorded today, newest first.
  */
-export function getTodaySegments(): ActivitySegment[] {
+export function getTodaySegments(userIdOverride?: string | null): ActivitySegment[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   const startOfToday = getStartOfToday()
 
@@ -827,11 +961,11 @@ export function getTodaySegments(): ActivitySegment[] {
     .prepare(
       `
       SELECT * FROM activity_segments
-      WHERE started_at >= ?
+      WHERE user_id = ? AND started_at >= ?
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday) as unknown as ActivitySegment[]
+    .all(userId, startOfToday) as unknown as ActivitySegment[]
 }
 
 // -------------------------------------------------------------
@@ -930,9 +1064,11 @@ export function logActivity(
   rawTitle: string,
   startedAt: number,
   durationMs: number = 0,
-  timeEntryId: string | null = null
+  timeEntryId: string | null = null,
+  userIdOverride?: string | null
 ): void {
   const database = getDb()
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
   const cleanAppName = normalizeAppName(rawAppName)
   const cleanTitle = sanitizeString(rawTitle)
   const category: 'app' | 'system' = isSystemActivity(cleanAppName, cleanTitle)
@@ -946,8 +1082,8 @@ export function logActivity(
   database
     .prepare(
       `
-      INSERT INTO activity_logs (app_name, title, started_at, ended_at, duration_ms, category, time_entry_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO activity_logs (app_name, title, started_at, ended_at, duration_ms, category, time_entry_id, user_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `
     )
     .run(
@@ -957,23 +1093,26 @@ export function logActivity(
       startedAt + durationMs,
       durationMs,
       category,
-      timeEntryId
+      timeEntryId,
+      userId
     )
 }
 
-export function getTodayActivity(): ActivityLog[] {
+export function getTodayActivity(userIdOverride?: string | null): ActivityLog[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   const startOfToday = getStartOfToday()
   return database
     .prepare(
       `
-      SELECT id, app_name, title, started_at, ended_at, duration_ms, category, time_entry_id
+      SELECT id, app_name, title, started_at, ended_at, duration_ms, category, time_entry_id, user_id
       FROM activity_logs
-      WHERE started_at >= ?
+      WHERE user_id = ? AND started_at >= ?
       ORDER BY started_at DESC
     `
     )
-    .all(startOfToday) as unknown as ActivityLog[]
+    .all(userId, startOfToday) as unknown as ActivityLog[]
 }
 
 export function closeOpenActivitiesOnStartup(): void {
@@ -1006,17 +1145,19 @@ export function closeOpenActivitiesOnStartup(): void {
 export function insertInputBucket(bucket: InputBucketRecord): void {
   const database = getDb()
   const syncStatus = bucket.sync_status ?? 'pending'
+  const userId = bucket.user_id !== undefined ? bucket.user_id : getCurrentUserId()
   database
     .prepare(
       `
       INSERT INTO input_buckets (
-        id, entry_id, bucket_start, key_count, click_count, mouse_active_seconds, sync_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        id, entry_id, user_id, bucket_start, key_count, click_count, mouse_active_seconds, sync_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `
     )
     .run(
       bucket.id,
       bucket.entry_id,
+      userId,
       bucket.bucket_start,
       bucket.key_count,
       bucket.click_count,
@@ -1028,7 +1169,11 @@ export function insertInputBucket(bucket: InputBucketRecord): void {
 /**
  * Returns aggregated input totals for today (local-time start of day).
  */
-export function getTodayInputTotals(): InputTotals {
+export function getTodayInputTotals(userIdOverride?: string | null): InputTotals {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) {
+    return { keys: 0, clicks: 0, mouseActiveSeconds: 0 }
+  }
   const database = getDb()
   const startOfToday = getStartOfToday()
   const row = database
@@ -1039,10 +1184,10 @@ export function getTodayInputTotals(): InputTotals {
         COALESCE(SUM(click_count), 0) as clicks,
         COALESCE(SUM(mouse_active_seconds), 0) as mouseActiveSeconds
       FROM input_buckets
-      WHERE bucket_start >= ?
+      WHERE user_id = ? AND bucket_start >= ?
     `
     )
-    .get(startOfToday) as {
+    .get(userId, startOfToday) as {
     keys: number
     clicks: number
     mouseActiveSeconds: number
@@ -1061,35 +1206,52 @@ export const MAX_BUCKET_SYNC_ATTEMPTS = 5
  * Returns pending (or retryable failed) input buckets for the current user's time entries.
  * Only buckets for open or closed entries belonging to the current user are returned.
  */
-export function getPendingInputBuckets(limit: number = 500): InputBucketRecord[] {
+export function getPendingInputBuckets(
+  limit: number = 500,
+  userIdOverride?: string | null
+): InputBucketRecord[] {
   const database = getDb()
-  const currentUserId = getSetting('current_user_id', '')
+  const currentUserId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
   if (!currentUserId) {
     return []
   }
   return database
     .prepare(
       `
-      SELECT b.id, b.entry_id, b.bucket_start, b.key_count, b.click_count,
+      SELECT b.id, b.entry_id, b.user_id, b.bucket_start, b.key_count, b.click_count,
              b.mouse_active_seconds, b.sync_status, b.sync_attempts, b.last_error
       FROM input_buckets b
       INNER JOIN time_entries t ON t.id = b.entry_id
       WHERE t.user_id = ?
+        AND (b.user_id IS NULL OR b.user_id = ?)
         AND (b.sync_status = 'pending' OR (b.sync_status = 'failed' AND b.sync_attempts < ?))
       ORDER BY b.bucket_start ASC
       LIMIT ?
     `
     )
-    .all(currentUserId, MAX_BUCKET_SYNC_ATTEMPTS, limit) as unknown as InputBucketRecord[]
+    .all(currentUserId, currentUserId, MAX_BUCKET_SYNC_ATTEMPTS, limit) as unknown as InputBucketRecord[]
 }
 
 /**
- * Marks input buckets as successfully synced.
+ * Marks input buckets as successfully synced (scoped to userId if provided).
  */
-export function markInputBucketsSynced(ids: string[]): void {
+export function markInputBucketsSynced(ids: string[], userIdOverride?: string | null): void {
   if (ids.length === 0) return
   const database = getDb()
   const placeholders = ids.map(() => '?').join(',')
+  if (userIdOverride) {
+    database
+      .prepare(
+        `
+        UPDATE input_buckets
+        SET sync_status = 'synced', last_error = NULL
+        WHERE id IN (${placeholders})
+          AND (user_id = ? OR entry_id IN (SELECT id FROM time_entries WHERE user_id = ?))
+      `
+      )
+      .run(...ids, userIdOverride, userIdOverride)
+    return
+  }
   database
     .prepare(
       `
@@ -1140,23 +1302,28 @@ export interface ServerProjectWire {
  * Upserts server projects for the signed-in user.
  * Marks any previously cached server projects absent from the response as active=0 (never deletes).
  */
-export function upsertServerProjects(_userId: string, projects: ServerProjectWire[]): void {
+export function upsertServerProjects(userId: string, projects: ServerProjectWire[]): void {
   const database = getDb()
   withTransaction(database, () => {
     if (projects.length === 0) {
-      database.prepare("UPDATE projects SET active = 0 WHERE source = 'server'").run()
+      database
+        .prepare("UPDATE projects SET active = 0 WHERE source = 'server' AND user_id = ?")
+        .run(userId)
     } else {
       const placeholders = projects.map(() => '?').join(',')
       database
-        .prepare(`UPDATE projects SET active = 0 WHERE source = 'server' AND id NOT IN (${placeholders})`)
-        .run(...projects.map((p) => p.id))
+        .prepare(
+          `UPDATE projects SET active = 0 WHERE source = 'server' AND user_id = ? AND id NOT IN (${placeholders})`
+        )
+        .run(userId, ...projects.map((p) => p.id))
     }
 
     const stmt = database.prepare(`
-      INSERT INTO projects (id, name, source, is_personal, archived, my_role, active, server_updated_at)
-      VALUES (?, ?, 'server', ?, ?, ?, 1, ?)
+      INSERT INTO projects (id, name, user_id, source, is_personal, archived, my_role, active, server_updated_at)
+      VALUES (?, ?, ?, 'server', ?, ?, ?, 1, ?)
       ON CONFLICT(id) DO UPDATE SET
         name = excluded.name,
+        user_id = excluded.user_id,
         source = 'server',
         is_personal = excluded.is_personal,
         archived = excluded.archived,
@@ -1169,6 +1336,7 @@ export function upsertServerProjects(_userId: string, projects: ServerProjectWir
       stmt.run(
         p.id,
         p.name,
+        userId,
         p.is_personal ? 1 : 0,
         p.archived ? 1 : 0,
         p.my_role,
@@ -1181,18 +1349,20 @@ export function upsertServerProjects(_userId: string, projects: ServerProjectWir
 /**
  * Returns selectable projects for the UI: active, non-archived server projects, Personal first then by name.
  */
-export function getSelectableProjects(): Project[] {
+export function getSelectableProjects(userIdOverride?: string | null): Project[] {
+  const userId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!userId) return []
   const database = getDb()
   return database
     .prepare(
       `
-      SELECT id, name, source, is_personal, archived, my_role, active, server_updated_at
+      SELECT id, name, user_id, source, is_personal, archived, my_role, active, server_updated_at
       FROM projects
-      WHERE source = 'server' AND active = 1 AND archived = 0
+      WHERE user_id = ? AND source = 'server' AND active = 1 AND archived = 0
       ORDER BY is_personal DESC, name COLLATE NOCASE ASC
     `
     )
-    .all() as unknown as Project[]
+    .all(userId) as unknown as Project[]
 }
 
 /**

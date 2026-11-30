@@ -1,12 +1,22 @@
-import React from 'react'
-import { TimerState, ActivityState, Project, TimeEntry, InputStats, InputStatus, InputTotals } from '../../../preload'
+import React, { useState, useEffect } from 'react'
+import {
+  TimerState,
+  ActivityState,
+  Project,
+  TimeEntry,
+  InputStats,
+  InputStatus,
+  InputTotals,
+  ScreenshotSettingsState
+} from '../../../preload'
+import { computeLiveElapsedSeconds } from '../../../shared/timeUtils'
 import { HeroTimerCard } from '../components/features/dashboard/HeroTimerCard'
 import { LiveActivityCard } from '../components/features/dashboard/LiveActivityCard'
 import { InputActivityCard } from '../components/features/dashboard/InputActivityCard'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { getProjectColor } from '../components/features/dashboard/ProjectCombobox'
 import { formatDuration, formatTimerClock } from '../lib/utils'
-import { Clock, History } from 'lucide-react'
+import { Camera, CameraOff, Clock, History } from 'lucide-react'
 
 interface DashboardPageProps {
   timerState: TimerState
@@ -25,8 +35,7 @@ interface DashboardPageProps {
   inputTotals: InputTotals
   inputLiveStats: InputStats | null
   inputStatus: InputStatus
-  onToggleInputTracking: (enabled: boolean) => void | Promise<void>
-  inputToggleBusy?: boolean
+  screenshotSettings?: ScreenshotSettingsState | null
 }
 
 export function DashboardPage({
@@ -46,24 +55,91 @@ export function DashboardPage({
   inputTotals,
   inputLiveStats,
   inputStatus,
-  onToggleInputTracking,
-  inputToggleBusy
+  screenshotSettings
 }: DashboardPageProps): React.JSX.Element {
   const isRunning = timerState.status === 'running'
   const isPaused = timerState.status === 'paused'
-
-  // Total seconds tracked across completed entries
-  const totalEntriesSeconds = todayEntries.reduce((acc, entry) => {
-    return acc + Math.round((entry.duration_ms ?? 0) / 1000)
-  }, 0)
 
   // Show the last 10 entries (most recent first)
   const last10Entries = [...todayEntries]
     .sort((a, b) => b.started_at - a.started_at)
     .slice(0, 10)
 
+  const hasRunningEntry =
+    isRunning || last10Entries.some((entry) => entry.status === 'running')
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now())
+
+  useEffect(() => {
+    if (!hasRunningEntry) return
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now())
+    }, 1000)
+    return () => {
+      window.clearInterval(timer)
+    }
+  }, [hasRunningEntry])
+
+  const getEntryElapsedSeconds = (entry: TimeEntry): number => {
+    if (
+      entry.id === timerState.entryId &&
+      (timerState.status === 'running' || timerState.status === 'paused')
+    ) {
+      return computeLiveElapsedSeconds(
+        {
+          status: timerState.status,
+          startedAt: timerState.startedAt,
+          accumulatedMs: timerState.accumulatedMs,
+          durationMs: entry.duration_ms
+        },
+        nowMs
+      )
+    }
+    return computeLiveElapsedSeconds(
+      {
+        status: entry.status,
+        startedAt: entry.started_at,
+        accumulatedMs: entry.accumulated_ms,
+        durationMs: entry.duration_ms
+      },
+      nowMs
+    )
+  }
+
+  const hasOpenEntryInTotal = todayEntries.some(
+    (entry) =>
+      (entry.id === timerState.entryId && (isRunning || isPaused)) ||
+      entry.status === 'running' ||
+      entry.status === 'paused'
+  )
+
+  // Total seconds tracked across today's entries (includes live open entry once)
+  const totalEntriesSeconds = todayEntries.reduce((acc, entry) => {
+    return acc + getEntryElapsedSeconds(entry)
+  }, 0)
+
+  const monitoringOn = Boolean(screenshotSettings?.enabled && screenshotSettings?.consent_accepted)
+
   return (
     <div className="space-y-6">
+      <div className="flex items-center justify-end">
+        <div
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-full)] border text-xs font-medium select-none ${
+            monitoringOn
+              ? 'border-[var(--color-success)]/30 bg-[var(--color-success-bg)] text-[var(--color-success)]'
+              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+          }`}
+          data-testid="screen-monitoring-indicator"
+        >
+          {monitoringOn ? (
+            <Camera className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <CameraOff className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" />
+          )}
+          <span>{monitoringOn ? 'Screen monitoring: on' : 'Screen monitoring: off'}</span>
+        </div>
+      </div>
+
       {/* 1. Dashboard Grid: 3fr / 2fr ratio on wide screens (>=1024px), stacked on narrow */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-stretch">
         <div className="lg:col-span-3">
@@ -95,8 +171,6 @@ export function DashboardPage({
         totals={inputTotals}
         liveStats={inputLiveStats}
         status={inputStatus}
-        onToggle={onToggleInputTracking}
-        busy={inputToggleBusy}
       />
 
       {/* 2. Today's Entries (Saved Sessions) Table: Full width */}
@@ -110,6 +184,7 @@ export function DashboardPage({
             <span>Showing last {Math.min(10, todayEntries.length)}</span>
             <span className="font-mono font-semibold text-base text-[#f8fafc] bg-[#1e2330] px-3 py-1 rounded-lg border border-[#2e354a]">
               Total: {formatDuration(totalEntriesSeconds)}
+              {hasOpenEntryInTotal ? ' (live)' : ''}
             </span>
           </div>
         </CardHeader>
@@ -125,7 +200,7 @@ export function DashboardPage({
             <div className="divide-y divide-[#1e2333]">
               {last10Entries.map((entry) => {
                 const project = projects.find((p) => p.id === entry.project_id)
-                const durationSecs = Math.round((entry.duration_ms ?? 0) / 1000)
+                const durationSecs = getEntryElapsedSeconds(entry)
                 const startTime = new Date(entry.started_at).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit'
