@@ -684,10 +684,11 @@ export function getPendingClosedEntries(
  * along with their child activity segments.
  */
 export function getPendingEntriesForSync(
-  limit: number = 100
+  limit: number = 100,
+  userIdOverride?: string | null
 ): Array<TimeEntryRecord & { segments: ActivitySegment[] }> {
   const database = getDb()
-  const currentUserId = getSetting('current_user_id', '')
+  const currentUserId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
   if (!currentUserId) {
     return []
   }
@@ -703,22 +704,34 @@ export function getPendingEntriesForSync(
     .all(currentUserId, limit) as unknown as TimeEntryRecord[]
 
   const getSegments = database.prepare(
-    'SELECT * FROM activity_segments WHERE entry_id = ? ORDER BY started_at ASC'
+    'SELECT * FROM activity_segments WHERE entry_id = ? AND user_id = ? ORDER BY started_at ASC'
   )
 
   return entries.map((entry) => ({
     ...entry,
-    segments: getSegments.all(entry.id) as unknown as ActivitySegment[]
+    segments: getSegments.all(entry.id, currentUserId) as unknown as ActivitySegment[]
   }))
 }
 
 /**
- * Marks time entries as successfully synced.
+ * Marks time entries as successfully synced (scoped to userId if provided).
  */
-export function markEntriesSynced(ids: string[]): void {
+export function markEntriesSynced(ids: string[], userIdOverride?: string | null): void {
   if (ids.length === 0) return
   const database = getDb()
   const placeholders = ids.map(() => '?').join(',')
+  if (userIdOverride) {
+    database
+      .prepare(
+        `
+        UPDATE time_entries
+        SET sync_status = 'synced', last_error = NULL
+        WHERE id IN (${placeholders}) AND user_id = ?
+      `
+      )
+      .run(...ids, userIdOverride)
+    return
+  }
   database
     .prepare(
       `
@@ -1193,35 +1206,52 @@ export const MAX_BUCKET_SYNC_ATTEMPTS = 5
  * Returns pending (or retryable failed) input buckets for the current user's time entries.
  * Only buckets for open or closed entries belonging to the current user are returned.
  */
-export function getPendingInputBuckets(limit: number = 500): InputBucketRecord[] {
+export function getPendingInputBuckets(
+  limit: number = 500,
+  userIdOverride?: string | null
+): InputBucketRecord[] {
   const database = getDb()
-  const currentUserId = getSetting('current_user_id', '')
+  const currentUserId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
   if (!currentUserId) {
     return []
   }
   return database
     .prepare(
       `
-      SELECT b.id, b.entry_id, b.bucket_start, b.key_count, b.click_count,
+      SELECT b.id, b.entry_id, b.user_id, b.bucket_start, b.key_count, b.click_count,
              b.mouse_active_seconds, b.sync_status, b.sync_attempts, b.last_error
       FROM input_buckets b
       INNER JOIN time_entries t ON t.id = b.entry_id
       WHERE t.user_id = ?
+        AND (b.user_id IS NULL OR b.user_id = ?)
         AND (b.sync_status = 'pending' OR (b.sync_status = 'failed' AND b.sync_attempts < ?))
       ORDER BY b.bucket_start ASC
       LIMIT ?
     `
     )
-    .all(currentUserId, MAX_BUCKET_SYNC_ATTEMPTS, limit) as unknown as InputBucketRecord[]
+    .all(currentUserId, currentUserId, MAX_BUCKET_SYNC_ATTEMPTS, limit) as unknown as InputBucketRecord[]
 }
 
 /**
- * Marks input buckets as successfully synced.
+ * Marks input buckets as successfully synced (scoped to userId if provided).
  */
-export function markInputBucketsSynced(ids: string[]): void {
+export function markInputBucketsSynced(ids: string[], userIdOverride?: string | null): void {
   if (ids.length === 0) return
   const database = getDb()
   const placeholders = ids.map(() => '?').join(',')
+  if (userIdOverride) {
+    database
+      .prepare(
+        `
+        UPDATE input_buckets
+        SET sync_status = 'synced', last_error = NULL
+        WHERE id IN (${placeholders})
+          AND (user_id = ? OR entry_id IN (SELECT id FROM time_entries WHERE user_id = ?))
+      `
+      )
+      .run(...ids, userIdOverride, userIdOverride)
+    return
+  }
   database
     .prepare(
       `

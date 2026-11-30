@@ -168,13 +168,19 @@ async function executeSyncCycle(): Promise<void> {
     return
   }
 
+  const syncUserId = authStatus.user.id
+  const hasUserSwitched = (): boolean => {
+    const latest = deps.getAuthStatus()
+    return !latest.authenticated || latest.user?.id !== syncUserId
+  }
+
   isSyncRunning = true
   deps.broadcastSyncState()
 
   try {
-    // 1. Fetch pending/failed entries (max 100) and pending input buckets (max 500)
-    const pendingBatch = deps.getPendingClosedEntries(100)
-    const pendingBuckets = deps.getPendingInputBuckets(500)
+    // 1. Fetch pending/failed entries (max 100) and pending input buckets (max 500) for syncUserId
+    const pendingBatch = deps.getPendingClosedEntries(100, syncUserId)
+    const pendingBuckets = deps.getPendingInputBuckets(500, syncUserId)
     if (pendingBatch.length === 0 && pendingBuckets.length === 0) {
       console.log('[syncWorker] No pending entries or buckets to sync.')
       lastSyncError = null
@@ -241,6 +247,11 @@ async function executeSyncCycle(): Promise<void> {
     }
     const payloadBody = JSON.stringify(payload)
 
+    if (hasUserSwitched()) {
+      console.warn('[syncWorker] Signed-in user changed before push; aborting sync cycle.')
+      return
+    }
+
     let response = await deps.fetchFn(endpoint, {
       method: 'POST',
       headers: {
@@ -249,6 +260,11 @@ async function executeSyncCycle(): Promise<void> {
       },
       body: payloadBody
     })
+
+    if (hasUserSwitched()) {
+      console.warn('[syncWorker] Signed-in user changed during push; aborting sync cycle.')
+      return
+    }
 
     // 3. Handle 401 Unauthorized: force refresh once and retry; if still 401, mark session expired
     if (response.status === 401) {
@@ -262,6 +278,11 @@ async function executeSyncCycle(): Promise<void> {
         throw refreshErr
       }
 
+      if (hasUserSwitched()) {
+        console.warn('[syncWorker] Signed-in user changed during token refresh; aborting sync cycle.')
+        return
+      }
+
       response = await deps.fetchFn(endpoint, {
         method: 'POST',
         headers: {
@@ -270,6 +291,11 @@ async function executeSyncCycle(): Promise<void> {
         },
         body: payloadBody
       })
+
+      if (hasUserSwitched()) {
+        console.warn('[syncWorker] Signed-in user changed during retry push; aborting sync cycle.')
+        return
+      }
 
       if (response.status === 401) {
         console.warn('[syncWorker] Received 401 Unauthorized after token refresh. Marking session expired.')
@@ -291,14 +317,19 @@ async function executeSyncCycle(): Promise<void> {
       rejected_input_buckets?: Array<{ id: string; error: string }>
     }
 
+    if (hasUserSwitched()) {
+      console.warn('[syncWorker] Signed-in user changed before marking synced; aborting sync cycle.')
+      return
+    }
+
     const acceptedIds = result.accepted_ids || []
     const rejectedItems = result.rejected || []
     const acceptedBucketIds = result.accepted_input_bucket_ids || []
     const rejectedBucketItems = result.rejected_input_buckets || []
 
-    // 4. Mark accepted rows 'synced' in SQLite
+    // 4. Mark accepted rows 'synced' in SQLite (scoped to syncUserId)
     if (acceptedIds.length > 0) {
-      deps.markEntriesSynced(acceptedIds)
+      deps.markEntriesSynced(acceptedIds, syncUserId)
       console.log(`[syncWorker] Successfully synced ${acceptedIds.length} entries.`)
     }
 
@@ -308,9 +339,9 @@ async function executeSyncCycle(): Promise<void> {
       console.warn(`[syncWorker] ${rejectedItems.length} entries rejected by server.`)
     }
 
-    // 6. Mark accepted/rejected input_buckets in SQLite
+    // 6. Mark accepted/rejected input_buckets in SQLite (scoped to syncUserId)
     if (acceptedBucketIds.length > 0) {
-      deps.markInputBucketsSynced(acceptedBucketIds)
+      deps.markInputBucketsSynced(acceptedBucketIds, syncUserId)
       console.log(`[syncWorker] Successfully synced ${acceptedBucketIds.length} input buckets.`)
     }
 
