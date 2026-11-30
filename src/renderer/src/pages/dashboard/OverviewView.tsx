@@ -8,9 +8,10 @@ import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
 
 interface OverviewViewProps {
   authStatus: AuthStatus
+  onAddNewUser?: () => void
 }
 
-export function OverviewView({ authStatus }: OverviewViewProps): React.JSX.Element {
+export function OverviewView({ authStatus, onAddNewUser }: OverviewViewProps): React.JSX.Element {
   const isAdmin = authStatus.user?.role === 'admin'
   const initialRange = getUtcDateRangeForPreset('7d')
 
@@ -79,7 +80,8 @@ export function OverviewView({ authStatus }: OverviewViewProps): React.JSX.Eleme
   return (
     <div className="space-y-6">
       <DashboardTopBar
-        title="Overview"
+        title="Admin Dashboard & Employee Activity"
+        subtitle="Monitor real-time tracking status, clicks, keystrokes, and work time (UTC)."
         preset={preset}
         fromDate={fromDate}
         toDate={toDate}
@@ -103,6 +105,7 @@ export function OverviewView({ authStatus }: OverviewViewProps): React.JSX.Eleme
         onRefresh={() => void loadOverview()}
         autoRefresh={autoRefresh}
         onToggleAutoRefresh={setAutoRefresh}
+        onAddNewUser={isAdmin ? onAddNewUser : undefined}
       />
 
       {error && (
