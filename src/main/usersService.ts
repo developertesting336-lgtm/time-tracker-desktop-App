@@ -293,3 +293,26 @@ export async function updateUser(
   if (!res.ok) return res
   return { ok: true, data: res.data.user }
 }
+
+export async function resetUserPassword(
+  userId: string,
+  temporaryPassword: string
+): Promise<UsersResult<{ success: true }>> {
+  if (typeof userId !== 'string' || !UUID_REGEX.test(userId.trim())) {
+    return { ok: false, error: { status: 400, message: 'Invalid user ID.' } }
+  }
+  if (typeof temporaryPassword !== 'string' || temporaryPassword.length < 12) {
+    return {
+      ok: false,
+      error: { status: 400, message: 'New password must be at least 12 characters.' }
+    }
+  }
+
+  const res = await fetchUsersApi<{ success: boolean }>(
+    `/api/users/${userId.trim()}/reset-password`,
+    'POST',
+    { temporary_password: temporaryPassword }
+  )
+  if (!res.ok) return res
+  return { ok: true, data: { success: true } }
+}

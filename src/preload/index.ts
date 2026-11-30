@@ -407,7 +407,12 @@ const api = {
     create: (input: CreateUserInput): Promise<UsersResult<TeamUser>> =>
       ipcRenderer.invoke('users:create', input),
     update: (userId: string, updates: UpdateUserInput): Promise<UsersResult<TeamUser>> =>
-      ipcRenderer.invoke('users:update', userId, updates)
+      ipcRenderer.invoke('users:update', userId, updates),
+    resetPassword: (
+      userId: string,
+      temporaryPassword: string
+    ): Promise<UsersResult<{ success: true }>> =>
+      ipcRenderer.invoke('users:resetPassword', userId, temporaryPassword)
   },
 
   // Backward compatibility flat functions

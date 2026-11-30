@@ -327,6 +327,10 @@ export interface Api {
     list: () => Promise<UsersResult<TeamUser[]>>
     create: (input: CreateUserInput) => Promise<UsersResult<TeamUser>>
     update: (userId: string, updates: UpdateUserInput) => Promise<UsersResult<TeamUser>>
+    resetPassword: (
+      userId: string,
+      temporaryPassword: string
+    ) => Promise<UsersResult<{ success: true }>>
   }
 
   // Compatibility methods

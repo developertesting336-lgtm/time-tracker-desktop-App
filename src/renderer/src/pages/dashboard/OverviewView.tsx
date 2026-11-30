@@ -19,7 +19,8 @@ import {
   AuthStatus,
   ReportByUserItem,
   ReportSummaryResponse,
-  TeamUser
+  TeamUser,
+  UserRole
 } from '../../../../preload'
 import { formatDurationHhMm } from '../../../../shared/timeUtils'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
@@ -27,6 +28,7 @@ import { Button } from '../../components/ui/Button'
 import { DashboardTopBar } from './DashboardTopBar'
 import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
 import { CreateUserModal } from './CreateUserModal'
+import { EditUserModal, EditableUserTarget } from './EditUserModal'
 
 interface OverviewViewProps {
   authStatus: AuthStatus
@@ -82,6 +84,7 @@ export function OverviewView({
   const [autoRefresh, setAutoRefresh] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [editingUser, setEditingUser] = useState<EditableUserTarget | null>(null)
 
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
@@ -558,8 +561,17 @@ export function OverviewView({
                                 <div className="inline-flex items-center gap-2">
                                   <button
                                     type="button"
-                                    onClick={onManageTeam}
-                                    title="Edit user in Team Management"
+                                    disabled={!row.userId}
+                                    onClick={() => {
+                                      if (!row.userId) return
+                                      setEditingUser({
+                                        id: row.userId,
+                                        name: row.name,
+                                        handle: getHandle(row.email, row.name),
+                                        role: row.role as UserRole
+                                      })
+                                    }}
+                                    title="Edit user"
                                     aria-label={`Edit ${row.name}`}
                                     className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
                                   >
@@ -652,11 +664,19 @@ export function OverviewView({
       ) : null}
 
       {isAdmin && (
-        <CreateUserModal
-          open={showCreateModal}
-          onClose={() => setShowCreateModal(false)}
-          onCreated={() => void loadOverview()}
-        />
+        <>
+          <CreateUserModal
+            open={showCreateModal}
+            onClose={() => setShowCreateModal(false)}
+            onCreated={() => void loadOverview()}
+          />
+          <EditUserModal
+            user={editingUser}
+            currentUserId={currentUserId}
+            onClose={() => setEditingUser(null)}
+            onSaved={() => void loadOverview()}
+          />
+        </>
       )}
     </div>
   )

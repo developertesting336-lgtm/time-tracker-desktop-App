@@ -73,6 +73,7 @@ import {
   listUsers,
   createUser,
   updateUser,
+  resetUserPassword,
   CreateUserInput,
   UpdateUserInput
 } from './usersService'
@@ -288,6 +289,9 @@ if (!gotSingleInstanceLock) {
   })
   ipcMain.handle('users:update', async (_event, userId: string, updates: UpdateUserInput) => {
     return updateUser(userId, updates)
+  })
+  ipcMain.handle('users:resetPassword', async (_event, userId: string, temporaryPassword: string) => {
+    return resetUserPassword(userId, temporaryPassword)
   })
 
   // Input Tracking (opt-in, privacy-safe counts only)
