@@ -23,6 +23,7 @@ import {
 } from '../../../../preload'
 import { formatDurationHhMm } from '../../../../shared/timeUtils'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
+import { Button } from '../../components/ui/Button'
 import { DashboardTopBar } from './DashboardTopBar'
 import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
 
@@ -253,15 +254,56 @@ export function OverviewView({
       />
 
       {error && (
-        <div className="px-4 py-3 rounded-[var(--radius-md)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex items-center gap-2.5 text-sm">
-          <AlertCircle className="w-5 h-5 text-[var(--color-danger)] shrink-0" />
-          <span>{error}</span>
+        <div className="px-4 py-3 rounded-[var(--radius-md)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-3 text-sm">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-5 h-5 text-[var(--color-danger)] shrink-0" />
+            <span>{error}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void loadOverview()}>
+            Retry
+          </Button>
         </div>
       )}
 
       {!error && loading && !summary ? (
-        <div className="text-sm text-[var(--text-secondary)] py-12 text-center">
-          Loading overview…
+        <div className="space-y-4" aria-busy="true" aria-label="Loading dashboard">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[var(--grid-gap)]">
+            {[0, 1, 2, 3].map((idx) => (
+              <Card key={idx}>
+                <CardContent className="p-5 space-y-3 animate-pulse">
+                  <div className="flex items-center justify-between">
+                    <div className="h-3 w-24 rounded bg-[var(--bg-muted)]" />
+                    <div className="h-4 w-4 rounded-full bg-[var(--bg-muted)]" />
+                  </div>
+                  <div className="h-7 w-20 rounded bg-[var(--bg-muted)]" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+
+          <Card>
+            <CardContent className="p-4 space-y-3 animate-pulse">
+              <div className="flex items-center justify-between pb-3 border-b border-[var(--border-subtle)]">
+                <div className="h-9 w-64 rounded-[var(--radius-sm)] bg-[var(--bg-muted)]" />
+                <div className="h-4 w-36 rounded bg-[var(--bg-muted)]" />
+              </div>
+              {[0, 1, 2, 3, 4].map((rowIdx) => (
+                <div key={rowIdx} className="flex items-center justify-between py-2.5 gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-[var(--radius-full)] bg-[var(--bg-muted)]" />
+                    <div className="space-y-1.5">
+                      <div className="h-3.5 w-28 rounded bg-[var(--bg-muted)]" />
+                      <div className="h-2.5 w-20 rounded bg-[var(--bg-muted)]" />
+                    </div>
+                  </div>
+                  <div className="h-5 w-20 rounded-[var(--radius-full)] bg-[var(--bg-muted)]" />
+                  <div className="h-4 w-14 rounded bg-[var(--bg-muted)]" />
+                  <div className="h-4 w-14 rounded bg-[var(--bg-muted)]" />
+                  <div className="h-4 w-16 rounded bg-[var(--bg-muted)]" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
         </div>
       ) : !error && summary ? (
         <div className="space-y-4">
@@ -364,8 +406,24 @@ export function OverviewView({
               </div>
 
               {filteredRows.length === 0 ? (
-                <div className="text-sm text-[var(--text-secondary)] py-10 text-center">
-                  No team members match the current search.
+                <div className="py-12 px-4 text-center space-y-2">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    {rows.length === 0
+                      ? 'No team activity recorded yet for this UTC range.'
+                      : 'No team members match your search.'}
+                  </p>
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {rows.length === 0
+                      ? 'Try expanding the date range or adding a team member.'
+                      : 'Adjust or clear your search query to see all members.'}
+                  </p>
+                  {searchQuery.trim() !== '' && (
+                    <div className="pt-1">
+                      <Button variant="outline" size="sm" onClick={() => setSearchQuery('')}>
+                        Clear search
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="overflow-x-auto max-h-[420px]">
