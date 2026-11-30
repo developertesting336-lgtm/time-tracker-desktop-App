@@ -30,6 +30,7 @@ import { DatePreset, getUtcDateRangeForPreset } from './datePresets'
 import { CreateUserModal } from './CreateUserModal'
 import { EditUserModal, EditableUserTarget } from './EditUserModal'
 import { DeactivateUserModal, DeactivateUserTarget } from './DeactivateUserModal'
+import { ScreenshotModal, ScreenshotModalTarget } from './ScreenshotModal'
 
 interface OverviewViewProps {
   authStatus: AuthStatus
@@ -85,6 +86,7 @@ export function OverviewView({
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [editingUser, setEditingUser] = useState<EditableUserTarget | null>(null)
   const [deactivatingUser, setDeactivatingUser] = useState<DeactivateUserTarget | null>(null)
+  const [screenshotUser, setScreenshotUser] = useState<ScreenshotModalTarget | null>(null)
 
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
@@ -541,12 +543,16 @@ export function OverviewView({
                             <td className="px-4 py-3 whitespace-nowrap">
                               <button
                                 type="button"
-                                disabled
-                                title="Coming soon"
-                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-success)] opacity-50 cursor-not-allowed"
+                                onClick={() =>
+                                  setScreenshotUser({
+                                    name: row.name,
+                                    handle: getHandle(row.email, row.name)
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-success)] hover:underline cursor-pointer"
                               >
                                 <Camera className="w-3.5 h-3.5" />
-                                <span>Coming soon</span>
+                                <span>Screenshots</span>
                               </button>
                             </td>
 
@@ -697,6 +703,11 @@ export function OverviewView({
           />
         </>
       )}
+
+      <ScreenshotModal
+        user={screenshotUser}
+        onClose={() => setScreenshotUser(null)}
+      />
     </div>
   )
 }
