@@ -43,7 +43,9 @@ import {
   clearScreenshotState,
   declineScreenshotConsent,
   getScreenshotSettingsState,
-  refreshScreenshotSettings
+  initScreenshotMonitor,
+  refreshScreenshotSettings,
+  stopScreenshotMonitor
 } from './services/screenshotService'
 import {
   createMainWindow,
@@ -347,6 +349,7 @@ if (!gotSingleInstanceLock) {
 
   // Initialize background sync worker
   initSyncWorker()
+  initScreenshotMonitor()
 
   // Check if launched with --hidden or wasOpenedAtLogin
   const startHidden = shouldStartHidden()
@@ -392,6 +395,7 @@ app.on('before-quit', (e) => {
     .catch(() => {})
     .finally(() => {
       stopSyncWorker()
+      stopScreenshotMonitor()
       stopProjectsService()
       destroyTray()
       try {

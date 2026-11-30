@@ -8,6 +8,7 @@ import {
 } from '../auth'
 import { getUserSetting, setUserSetting } from '../db'
 import { broadcastToWindows } from '../safeSend'
+import { getTimerState, onTimerStateChange, TimerState } from '../timerService'
 
 export interface ScreenshotSettingsState {
   enabled: boolean
@@ -36,6 +37,21 @@ const DEFAULT_SETTINGS_STATE: ScreenshotSettingsState = {
 
 let cachedUserId: string | null = null
 let cachedSettings: ScreenshotSettingsState = { ...DEFAULT_SETTINGS_STATE }
+
+export interface PendingScreenshotRequest {
+  id: string
+  user_id: string
+  requested_by: string | null
+  status: string
+  expires_at: string
+}
+
+const POLL_INTERVAL_MS = 15_000
+let pollTimer: NodeJS.Timeout | null = null
+let pollInFlight = false
+let pollGeneration = 0
+let unsubscribeTimer: (() => void) | null = null
+const handledRequestIds = new Set<string>()
 
 function readStoredChoice(userId: string): StoredConsentChoice | null {
   try {
@@ -112,7 +128,17 @@ export function getScreenshotSettingsState(): ScreenshotSettingsState {
   return { ...cachedSettings }
 }
 
+function stopPollingTimer(): void {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
 export function clearScreenshotState(): void {
+  pollGeneration += 1
+  stopPollingTimer()
+  handledRequestIds.clear()
   cachedUserId = null
   cachedSettings = { ...DEFAULT_SETTINGS_STATE }
   emitSettingsChanged()
@@ -236,4 +262,95 @@ export function declineScreenshotConsent(): ScreenshotSettingsState {
   }
   emitSettingsChanged()
   return { ...cachedSettings }
+}
+
+async function processPendingRequests(): Promise<void> {
+  // Capture and upload implemented in next step.
+}
+
+export async function pollPendingScreenshotRequestsOnce(): Promise<void> {
+  if (pollInFlight) return
+
+  const auth = getAuthStatus()
+  const userId = auth.user?.id ?? null
+  const timer = getTimerState()
+  if (!auth.authenticated || !userId || timer.status !== 'running' || !timer.entryId) {
+    stopPollingTimer()
+    return
+  }
+
+  const generation = pollGeneration
+  pollInFlight = true
+  try {
+    let settings = getScreenshotSettingsState()
+    if (!settings.loaded) {
+      settings = await refreshScreenshotSettings()
+    }
+    if (
+      generation !== pollGeneration ||
+      getAuthStatus().user?.id !== userId ||
+      getTimerState().status !== 'running'
+    ) {
+      return
+    }
+    if (!settings.enabled || !settings.consent_accepted) {
+      return
+    }
+
+    const res = await fetchWithAuth('/api/screenshots/requests/pending', { method: 'GET' })
+    if (!res.ok) return
+
+    const payload = (await res.json()) as { requests?: PendingScreenshotRequest[] }
+    if (
+      generation !== pollGeneration ||
+      getAuthStatus().user?.id !== userId ||
+      getTimerState().status !== 'running'
+    ) {
+      // User switched, signed out, or timer stopped/paused mid-poll: discard.
+      return
+    }
+
+    const currentEntryId = getTimerState().entryId
+    if (!currentEntryId) return
+
+    const requests = Array.isArray(payload.requests) ? payload.requests : []
+    if (requests.length > 0) {
+      await processPendingRequests()
+    }
+  } catch {
+    // Silent on network/offline errors; next poll will retry if still unexpired.
+  } finally {
+    pollInFlight = false
+  }
+}
+
+function syncPollingWithTimer(state: TimerState): void {
+  const auth = getAuthStatus()
+  if (state.status === 'running' && state.entryId && auth.authenticated && auth.user?.id) {
+    if (!pollTimer) {
+      pollTimer = setInterval(() => {
+        void pollPendingScreenshotRequestsOnce()
+      }, POLL_INTERVAL_MS)
+      void pollPendingScreenshotRequestsOnce()
+    }
+  } else {
+    stopPollingTimer()
+  }
+}
+
+export function initScreenshotMonitor(): void {
+  if (unsubscribeTimer) return
+  unsubscribeTimer = onTimerStateChange((state) => {
+    syncPollingWithTimer(state)
+  })
+  syncPollingWithTimer(getTimerState())
+}
+
+export function stopScreenshotMonitor(): void {
+  pollGeneration += 1
+  stopPollingTimer()
+  if (unsubscribeTimer) {
+    unsubscribeTimer()
+    unsubscribeTimer = null
+  }
 }
