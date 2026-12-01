@@ -283,9 +283,6 @@ export interface UpdateUserInput {
 export interface ScreenshotSettingsState {
   enabled: boolean
   interval_minutes: number
-  consent_version_required: number
-  consent_accepted: boolean
-  local_declined: boolean
   loaded: boolean
 }
 
@@ -453,19 +450,12 @@ const api = {
       ipcRenderer.invoke('users:resetPassword', userId, temporaryPassword)
   },
 
-  // Screenshot Monitoring & Consent
+  // Screenshot Monitoring
   screenshots: {
     getSettings: (): Promise<ScreenshotSettingsState> =>
       ipcRenderer.invoke('screenshots:getSettings'),
     refreshSettings: (): Promise<ScreenshotSettingsState> =>
       ipcRenderer.invoke('screenshots:refreshSettings'),
-    acceptConsent: (): Promise<{
-      success: boolean
-      settings: ScreenshotSettingsState
-      error?: string
-    }> => ipcRenderer.invoke('screenshots:acceptConsent'),
-    declineConsent: (): Promise<ScreenshotSettingsState> =>
-      ipcRenderer.invoke('screenshots:declineConsent'),
     updateScreenshotSettings: (userId: string, enabled: boolean): Promise<{ settings: ScreenshotSettingsState }> =>
       ipcRenderer.invoke('screenshots:updateUserSettings', userId, enabled),
     getUserScreenshotSettings: (userId: string): Promise<{ settings: ScreenshotSettingsState }> =>

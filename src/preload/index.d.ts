@@ -285,9 +285,6 @@ export type UsersResult<T> =
 export interface ScreenshotSettingsState {
   enabled: boolean
   interval_minutes: number
-  consent_version_required: number
-  consent_accepted: boolean
-  local_declined: boolean
   loaded: boolean
 }
 
@@ -373,12 +370,6 @@ export interface Api {
   screenshots: {
     getSettings: () => Promise<ScreenshotSettingsState>
     refreshSettings: () => Promise<ScreenshotSettingsState>
-    acceptConsent: () => Promise<{
-      success: boolean
-      settings: ScreenshotSettingsState
-      error?: string
-    }>
-    declineConsent: () => Promise<ScreenshotSettingsState>
     updateScreenshotSettings: (userId: string, enabled: boolean) => Promise<{
       settings: ScreenshotSettingsState
     }>

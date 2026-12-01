@@ -1,13 +1,10 @@
 export interface ScreenshotSettingsState {
   enabled: boolean
   interval_minutes: number
-  consent_version_required: number
-  consent_accepted: boolean
-  local_declined: boolean
   loaded: boolean
 }
 
-export type ScreenMonitoringStatus = 'off' | 'on' | 'consent_pending'
+export type ScreenMonitoringStatus = 'off' | 'on'
 
 export function isScreenMonitoringEnabled(
   settings: ScreenshotSettingsState | null | undefined
@@ -15,17 +12,10 @@ export function isScreenMonitoringEnabled(
   return Boolean(settings?.enabled)
 }
 
-export function hasConsentPending(
-  settings: ScreenshotSettingsState | null | undefined
-): boolean {
-  return Boolean(settings?.enabled && !settings.consent_accepted)
-}
-
 export function getScreenMonitoringStatus(
   settings: ScreenshotSettingsState | null | undefined
 ): ScreenMonitoringStatus {
   if (!settings?.enabled) return 'off'
-  if (!settings.consent_accepted) return 'consent_pending'
   return 'on'
 }
 
@@ -36,9 +26,6 @@ export function optimisticUpdateSettings(
   return {
     enabled: next,
     interval_minutes: current?.interval_minutes ?? 10,
-    consent_version_required: current?.consent_version_required ?? 1,
-    consent_accepted: current?.consent_accepted ?? false,
-    local_declined: current?.local_declined ?? false,
     loaded: true
   }
 }

@@ -26,7 +26,6 @@ import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
-import { ScreenshotConsentPage } from './pages/ScreenshotConsentPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
 import { ProjectsView } from './pages/dashboard/ProjectsView'
 
@@ -697,24 +696,6 @@ function App(): React.JSX.Element {
         timerStatus={timerState.status}
         onPasswordChanged={refreshAuthStatus}
         onLoggedOut={refreshAuthStatus}
-      />
-    )
-  }
-
-  const mustShowScreenshotConsent =
-    Boolean(authStatus.authenticated) &&
-    Boolean(screenshotSettings?.loaded) &&
-    Boolean(screenshotSettings?.enabled) &&
-    !screenshotSettings?.consent_accepted &&
-    !screenshotSettings?.local_declined
-
-  if (mustShowScreenshotConsent && screenshotSettings) {
-    return (
-      <ScreenshotConsentPage
-        authStatus={authStatus}
-        settings={screenshotSettings}
-        onAccepted={(next) => setScreenshotSettings(next)}
-        onDeclined={(next) => setScreenshotSettings(next)}
       />
     )
   }

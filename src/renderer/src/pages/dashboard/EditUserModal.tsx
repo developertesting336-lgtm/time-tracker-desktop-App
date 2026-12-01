@@ -7,7 +7,6 @@ import {
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
 import {
-  hasConsentPending,
   isScreenMonitoringEnabled,
   optimisticUpdateSettings,
   rollbackSettings
@@ -293,8 +292,8 @@ function EditUserForm({
                   </span>
                 </div>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Enable or disable screen monitoring for this user. When enabled
-                  but consent has not been accepted, captures will not occur.
+                  Enable or disable screen monitoring for this user. Captures are taken
+                  when the timer is running and requested by an admin or manager.
                 </p>
               </div>
             </div>
@@ -352,13 +351,6 @@ function EditUserForm({
                       }`}
                     />
                   </button>
-                  {hasConsentPending(screenshotSettings) && (
-                    <span
-                      className="px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 text-[10px] font-bold uppercase tracking-wider shrink-0"
-                    >
-                      Consent pending
-                    </span>
-                  )}
                 </>
               ) : null}
             </div>

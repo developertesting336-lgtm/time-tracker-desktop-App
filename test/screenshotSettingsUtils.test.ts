@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import {
-  hasConsentPending,
   isScreenMonitoringEnabled,
   mapFetchErrorToMessage,
   optimisticUpdateSettings,
@@ -11,9 +10,6 @@ import {
 const baseSettings: ScreenshotSettingsState = {
   enabled: true,
   interval_minutes: 10,
-  consent_version_required: 1,
-  consent_accepted: true,
-  local_declined: false,
   loaded: true
 }
 
@@ -36,38 +32,11 @@ describe('screenshotSettingsUtils', () => {
     })
   })
 
-  describe('hasConsentPending', () => {
-    it('returns true when enabled=true and consent_accepted=false', () => {
-      expect(
-        hasConsentPending({ ...baseSettings, consent_accepted: false })
-      ).toBe(true)
-    })
-
-    it('returns false when enabled=false', () => {
-      expect(
-        hasConsentPending({ ...baseSettings, enabled: false, consent_accepted: false })
-      ).toBe(false)
-    })
-
-    it('returns false when consent_accepted=true', () => {
-      expect(hasConsentPending(baseSettings)).toBe(false)
-    })
-
-    it('returns false when settings is null', () => {
-      expect(hasConsentPending(null)).toBe(false)
-    })
-
-    it('returns false when settings is undefined', () => {
-      expect(hasConsentPending(undefined)).toBe(false)
-    })
-  })
-
   describe('optimisticUpdateSettings', () => {
     it('creates optimistic settings with enabled flipped', () => {
       const result = optimisticUpdateSettings(baseSettings, false)
       expect(result.enabled).toBe(false)
       expect(result.interval_minutes).toBe(10)
-      expect(result.consent_accepted).toBe(true)
       expect(result.loaded).toBe(true)
     })
 
@@ -75,9 +44,6 @@ describe('screenshotSettingsUtils', () => {
       const result = optimisticUpdateSettings(null, true)
       expect(result.enabled).toBe(true)
       expect(result.interval_minutes).toBe(10)
-      expect(result.consent_version_required).toBe(1)
-      expect(result.consent_accepted).toBe(false)
-      expect(result.local_declined).toBe(false)
       expect(result.loaded).toBe(true)
     })
 
@@ -91,17 +57,12 @@ describe('screenshotSettingsUtils', () => {
       const current: ScreenshotSettingsState = {
         enabled: false,
         interval_minutes: 15,
-        consent_version_required: 2,
-        consent_accepted: true,
-        local_declined: true,
         loaded: true
       }
       const result = optimisticUpdateSettings(current, true)
       expect(result.enabled).toBe(true)
       expect(result.interval_minutes).toBe(15)
-      expect(result.consent_version_required).toBe(2)
-      expect(result.consent_accepted).toBe(true)
-      expect(result.local_declined).toBe(true)
+      expect(result.loaded).toBe(true)
     })
   })
 

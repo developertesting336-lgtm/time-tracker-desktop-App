@@ -118,7 +118,7 @@ export function DashboardPage({
     return acc + getEntryElapsedSeconds(entry)
   }, 0)
 
-  const monitoringOn = Boolean(screenshotSettings?.enabled && screenshotSettings?.consent_accepted)
+  const monitoringOn = Boolean(screenshotSettings?.enabled)
 
   return (
     <div className="space-y-6">

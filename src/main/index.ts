@@ -39,9 +39,7 @@ import {
   setInputTrackingEnabled
 } from './services/inputTracker'
 import {
-  acceptScreenshotConsent,
   clearScreenshotState,
-  declineScreenshotConsent,
   getScreenshotSettingsState,
   getUserScreenshotSettings,
   initScreenshotMonitor,
@@ -328,21 +326,13 @@ if (!gotSingleInstanceLock) {
     return setInputTrackingEnabled(enabled)
   })
 
-  // Screenshot Monitoring & Consent
+  // Screenshot Monitoring
   ipcMain.handle('screenshots:getSettings', async () => {
     return getScreenshotSettingsState()
   })
 
   ipcMain.handle('screenshots:refreshSettings', async () => {
     return refreshScreenshotSettings()
-  })
-
-  ipcMain.handle('screenshots:acceptConsent', async () => {
-    return acceptScreenshotConsent()
-  })
-
-  ipcMain.handle('screenshots:declineConsent', async () => {
-    return declineScreenshotConsent()
   })
 
   ipcMain.handle('screenshots:updateUserSettings', async (_, userId, enabled) => {
