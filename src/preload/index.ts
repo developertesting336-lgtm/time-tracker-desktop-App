@@ -466,6 +466,10 @@ const api = {
     }> => ipcRenderer.invoke('screenshots:acceptConsent'),
     declineConsent: (): Promise<ScreenshotSettingsState> =>
       ipcRenderer.invoke('screenshots:declineConsent'),
+    updateScreenshotSettings: (userId: string, enabled: boolean): Promise<{ settings: ScreenshotSettingsState }> =>
+      ipcRenderer.invoke('screenshots:updateUserSettings', userId, enabled),
+    getUserScreenshotSettings: (userId: string): Promise<{ settings: ScreenshotSettingsState }> =>
+      ipcRenderer.invoke('screenshots:getUserScreenshotSettings', userId),
     onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void): (() => void) => {
       const listener = (_: IpcRendererEvent, settings: ScreenshotSettingsState): void =>
         callback(settings)

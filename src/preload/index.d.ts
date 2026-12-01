@@ -379,6 +379,12 @@ export interface Api {
       error?: string
     }>
     declineConsent: () => Promise<ScreenshotSettingsState>
+    updateScreenshotSettings: (userId: string, enabled: boolean) => Promise<{
+      settings: ScreenshotSettingsState
+    }>
+    getUserScreenshotSettings: (userId: string) => Promise<{
+      settings: ScreenshotSettingsState
+    }>
     onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void) => () => void
   }
 

@@ -19,6 +19,7 @@ import {
   AuthStatus,
   ReportByUserItem,
   ReportSummaryResponse,
+  ScreenshotSettingsState,
   TeamUser,
   UserRole
 } from '../../../../preload'
@@ -100,11 +101,56 @@ export function OverviewView({
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
   const [byUserToday, setByUserToday] = useState<ReportByUserItem[]>([])
   const [teamUsers, setTeamUsers] = useState<TeamUser[] | null>(null)
+  const [userScreenshotSettings, setUserScreenshotSettings] = useState<
+    Map<string, ScreenshotSettingsState>
+  >(new Map())
   const [loading, setLoading] = useState(true)
   const loadingRef = useRef(false)
   const lastLoadAtRef = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
+  const [updatingScreenshotUser, setUpdatingScreenshotUser] = useState<string | null>(null)
+
+  const isScreenMonitoringEnabled = useCallback(
+    (userId: string): boolean => {
+      return userScreenshotSettings.get(userId)?.enabled ?? false
+    },
+    [userScreenshotSettings]
+  )
+
+  const hasConsentPending = useCallback(
+    (userId: string): boolean => {
+      const s = userScreenshotSettings.get(userId)
+      return Boolean(s?.enabled && !s?.consent_accepted)
+    },
+    [userScreenshotSettings]
+  )
+
+  const isUpdatingUser = useCallback(
+    (userId: string): boolean => updatingScreenshotUser === userId,
+    [updatingScreenshotUser]
+  )
+
+  const toggleUserScreenMonitoring = useCallback(
+    async (userId: string): Promise<void> => {
+      const current = isScreenMonitoringEnabled(userId)
+      const next = !current
+      setUpdatingScreenshotUser(userId)
+      try {
+        await window.api.screenshots.updateScreenshotSettings(userId, next)
+        const res = await window.api.screenshots.getUserScreenshotSettings(userId)
+        userScreenshotSettings.set(userId, res.settings)
+        setUserScreenshotSettings(new Map(userScreenshotSettings))
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : 'Failed to update screenshot settings.'
+        )
+      } finally {
+        setUpdatingScreenshotUser(null)
+      }
+    },
+    [isScreenMonitoringEnabled, userScreenshotSettings]
+  )
 
   const loadOverview = useCallback(
     async (options?: { silent?: boolean }): Promise<void> => {
@@ -149,6 +195,24 @@ export function OverviewView({
 
         if (isAdmin && usersRes) {
           setTeamUsers(usersRes.ok ? usersRes.data : null)
+
+          // Load per-user screenshot settings for the admin toggle
+          if (usersRes.ok && usersRes.data.length > 0) {
+            const settingsMap = new Map<string, ScreenshotSettingsState>()
+            await Promise.all(
+              usersRes.data.map(async (u) => {
+                try {
+                  const res = await window.api.screenshots.getUserScreenshotSettings(
+                    u.id
+                  )
+                  settingsMap.set(u.id, res.settings)
+                } catch {
+                  // ignore per-user settings errors
+                }
+              })
+            )
+            setUserScreenshotSettings(settingsMap)
+          }
         }
 
         setLastUpdatedAt(new Date())
@@ -576,7 +640,8 @@ export function OverviewView({
                           <th className="w-[8%] px-3 py-3 leading-tight">Total Time</th>
                           <th className="w-[10%] px-3 py-3 leading-tight">Clicks (Today / Total)</th>
                           <th className="w-[10%] px-3 py-3 leading-tight">Keys (Today / Total)</th>
-                          <th className="w-[9%] px-3 py-3 leading-tight">Mouse Motion</th>
+                          <th className="w-[10%] px-3 py-3 leading-tight">Mouse Motion</th>
+                          <th className="w-[14%] px-3 py-3 leading-tight">Screen Monitoring</th>
                           <th className="w-[22%] px-3 py-3 text-right leading-tight sticky right-0 z-20 bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] shadow-[var(--shadow-sm)]">
                             Actions
                           </th>
@@ -694,6 +759,54 @@ export function OverviewView({
 
                               <td className="px-3 py-2.5 text-xs tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
                                 {row.todayMouseSeconds.toLocaleString()}s
+                              </td>
+
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                {isAdmin && row.userId ? (
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span
+                                      className={`text-xs font-medium shrink-0 ${
+                                        isScreenMonitoringEnabled(row.userId!)
+                                          ? 'text-emerald-600'
+                                          : 'text-[var(--text-secondary)]'
+                                      }`}
+                                    >
+                                      {isScreenMonitoringEnabled(row.userId!)
+                                        ? 'Enabled'
+                                        : 'Disabled'}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={isScreenMonitoringEnabled(row.userId!)}
+                                      aria-label={`Screen monitoring for ${row.name}`}
+                                      onClick={() =>
+                                        toggleUserScreenMonitoring(row.userId!)
+                                      }
+                                      disabled={isUpdatingUser(row.userId!)}
+                                      className={`relative inline-flex w-11 h-6 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 ${
+                                        isScreenMonitoringEnabled(row.userId!)
+                                          ? 'bg-emerald-600'
+                                          : 'bg-[var(--border-strong)]'
+                                      }`}
+                                    >
+                                      <span
+                                        className={`block h-4 w-4 rounded-full bg-white transition-transform ${
+                                          isScreenMonitoringEnabled(row.userId!)
+                                            ? 'translate-x-6'
+                                            : 'translate-x-1'
+                                        }`}
+                                      />
+                                    </button>
+                                    {hasConsentPending(row.userId!) && (
+                                      <span
+                                        className="px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 text-[10px] font-bold uppercase tracking-wider shrink-0"
+                                      >
+                                        Consent pending
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : null}
                               </td>
 
                               <td className="px-3 py-2.5 sticky right-0 z-10 bg-[var(--bg-surface)] group-hover:bg-[var(--bg-row-hover)] border-l border-[var(--border-subtle)] shadow-[var(--shadow-sm)] transition-colors">
@@ -919,6 +1032,9 @@ export function OverviewView({
           <EditUserModal
             user={editingUser}
             currentUserId={currentUserId}
+            screenshotSettings={
+              editingUser ? userScreenshotSettings.get(editingUser.id) ?? null : null
+            }
             onClose={() => setEditingUser(null)}
             onSaved={() => void loadOverview()}
           />

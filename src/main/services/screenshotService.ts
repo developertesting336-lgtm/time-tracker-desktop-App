@@ -269,6 +269,59 @@ export function declineScreenshotConsent(): ScreenshotSettingsState {
   return { ...cachedSettings }
 }
 
+export async function updateUserScreenshotSettings(
+  userId: string,
+  enabled: boolean
+): Promise<{ settings: ScreenshotSettingsState }> {
+  const auth = getAuthStatus()
+  const serverUrl = getServerUrl()
+  if (!auth.authenticated || !serverUrl) {
+    throw new Error('Not signed in or server not configured')
+  }
+
+  const res = await fetch(`${serverUrl}/api/admin/users/${userId}/screenshot-settings`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${getAccessToken()}`
+    },
+    body: JSON.stringify({ enabled })
+  })
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error || `Failed to update screenshot settings (HTTP ${res.status})`)
+  }
+
+  const data = (await res.json()) as { settings: ScreenshotSettingsState }
+  return { settings: data.settings }
+}
+
+export async function getUserScreenshotSettings(
+  userId: string
+): Promise<{ settings: ScreenshotSettingsState }> {
+  const auth = getAuthStatus()
+  const serverUrl = getServerUrl()
+  if (!auth.authenticated || !serverUrl) {
+    throw new Error('Not signed in or server not configured')
+  }
+
+  const res = await fetch(`${serverUrl}/api/admin/users/${userId}/screenshot-settings`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${getAccessToken()}`
+    }
+  })
+
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error || `Failed to get screenshot settings (HTTP ${res.status})`)
+  }
+
+  const data = (await res.json()) as { settings: ScreenshotSettingsState }
+  return { settings: data.settings }
+}
+
 async function capturePrimaryDisplayJpeg(): Promise<{
   buffer: Buffer
   width: number
