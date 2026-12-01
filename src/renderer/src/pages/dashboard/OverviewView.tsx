@@ -24,6 +24,12 @@ import {
   UserRole
 } from '../../../../preload'
 import { formatDurationHhMm } from '../../../../shared/timeUtils'
+import {
+  hasConsentPending,
+  isScreenMonitoringEnabled,
+  optimisticUpdateSettings,
+  rollbackSettings
+} from './screenshotSettingsUtils'
 import { Card, CardContent } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { DashboardTopBar } from './DashboardTopBar'
@@ -110,46 +116,66 @@ export function OverviewView({
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
   const [updatingScreenshotUser, setUpdatingScreenshotUser] = useState<string | null>(null)
-
-  const isScreenMonitoringEnabled = useCallback(
-    (userId: string): boolean => {
-      return userScreenshotSettings.get(userId)?.enabled ?? false
-    },
-    [userScreenshotSettings]
-  )
-
-  const hasConsentPending = useCallback(
-    (userId: string): boolean => {
-      const s = userScreenshotSettings.get(userId)
-      return Boolean(s?.enabled && !s?.consent_accepted)
-    },
-    [userScreenshotSettings]
-  )
+  const [rowScreenshotErrors, setRowScreenshotErrors] = useState<
+    Map<string, string>
+  >(new Map())
 
   const isUpdatingUser = useCallback(
     (userId: string): boolean => updatingScreenshotUser === userId,
     [updatingScreenshotUser]
   )
 
+  const setRowError = useCallback(
+    (userId: string, message: string): void => {
+      rowScreenshotErrors.set(userId, message)
+      setRowScreenshotErrors(new Map(rowScreenshotErrors))
+    },
+    [rowScreenshotErrors]
+  )
+
+  const clearRowError = useCallback(
+    (userId: string): void => {
+      rowScreenshotErrors.delete(userId)
+      setRowScreenshotErrors(new Map(rowScreenshotErrors))
+    },
+    [rowScreenshotErrors]
+  )
+
   const toggleUserScreenMonitoring = useCallback(
     async (userId: string): Promise<void> => {
-      const current = isScreenMonitoringEnabled(userId)
+      const current = isScreenMonitoringEnabled(
+        userScreenshotSettings.get(userId)
+      )
       const next = !current
+
+      const prevSettings = userScreenshotSettings.get(userId)
+      const optimisticSettings = optimisticUpdateSettings(prevSettings, next)
+      userScreenshotSettings.set(userId, optimisticSettings)
+      setUserScreenshotSettings(new Map(userScreenshotSettings))
+      clearRowError(userId)
       setUpdatingScreenshotUser(userId)
+
       try {
         await window.api.screenshots.updateScreenshotSettings(userId, next)
         const res = await window.api.screenshots.getUserScreenshotSettings(userId)
         userScreenshotSettings.set(userId, res.settings)
         setUserScreenshotSettings(new Map(userScreenshotSettings))
       } catch (err) {
-        setError(
+        const rolledBack = rollbackSettings(
+          userScreenshotSettings,
+          userId,
+          prevSettings
+        )
+        setUserScreenshotSettings(rolledBack)
+        setRowError(
+          userId,
           err instanceof Error ? err.message : 'Failed to update screenshot settings.'
         )
       } finally {
         setUpdatingScreenshotUser(null)
       }
     },
-    [isScreenMonitoringEnabled, userScreenshotSettings]
+    [userScreenshotSettings, setRowError, clearRowError]
   )
 
   const loadOverview = useCallback(
@@ -195,24 +221,6 @@ export function OverviewView({
 
         if (isAdmin && usersRes) {
           setTeamUsers(usersRes.ok ? usersRes.data : null)
-
-          // Load per-user screenshot settings for the admin toggle
-          if (usersRes.ok && usersRes.data.length > 0) {
-            const settingsMap = new Map<string, ScreenshotSettingsState>()
-            await Promise.all(
-              usersRes.data.map(async (u) => {
-                try {
-                  const res = await window.api.screenshots.getUserScreenshotSettings(
-                    u.id
-                  )
-                  settingsMap.set(u.id, res.settings)
-                } catch {
-                  // ignore per-user settings errors
-                }
-              })
-            )
-            setUserScreenshotSettings(settingsMap)
-          }
         }
 
         setLastUpdatedAt(new Date())
@@ -358,6 +366,28 @@ export function OverviewView({
     const start = (safePage - 1) * PAGE_SIZE
     return filteredRows.slice(start, start + PAGE_SIZE)
   }, [filteredRows, safePage])
+
+  useEffect(() => {
+    const loadPageSettings = async (): Promise<void> => {
+      if (!isAdmin) return
+      await Promise.all(
+        pagedRows.map(async (row) => {
+          if (!row.userId) return
+          try {
+            const res = await window.api.screenshots.getUserScreenshotSettings(
+              row.userId
+            )
+            userScreenshotSettings.set(row.userId, res.settings)
+            setUserScreenshotSettings(new Map(userScreenshotSettings))
+            clearRowError(row.userId)
+          } catch {
+            // ignore per-user settings errors during page load
+          }
+        })
+      )
+    }
+    void loadPageSettings()
+  }, [pagedRows, isAdmin, userScreenshotSettings, clearRowError])
 
   const pageNumbers = useMemo<Array<number | 'ellipsis'>>(() => {
     if (totalPages <= 7) {
@@ -762,48 +792,92 @@ export function OverviewView({
                               </td>
 
                               <td className="px-3 py-2.5 whitespace-nowrap">
-                                {isAdmin && row.userId ? (
+                                {isAdmin ? (
                                   <div className="flex items-center gap-2 shrink-0">
-                                    <span
-                                      className={`text-xs font-medium shrink-0 ${
-                                        isScreenMonitoringEnabled(row.userId!)
-                                          ? 'text-emerald-600'
-                                          : 'text-[var(--text-secondary)]'
-                                      }`}
-                                    >
-                                      {isScreenMonitoringEnabled(row.userId!)
-                                        ? 'Enabled'
-                                        : 'Disabled'}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      role="switch"
-                                      aria-checked={isScreenMonitoringEnabled(row.userId!)}
-                                      aria-label={`Screen monitoring for ${row.name}`}
-                                      onClick={() =>
-                                        toggleUserScreenMonitoring(row.userId!)
-                                      }
-                                      disabled={isUpdatingUser(row.userId!)}
-                                      className={`relative inline-flex w-11 h-6 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 ${
-                                        isScreenMonitoringEnabled(row.userId!)
-                                          ? 'bg-emerald-600'
-                                          : 'bg-[var(--border-strong)]'
-                                      }`}
-                                    >
-                                      <span
-                                        className={`block h-4 w-4 rounded-full bg-white transition-transform ${
-                                          isScreenMonitoringEnabled(row.userId!)
-                                            ? 'translate-x-6'
-                                            : 'translate-x-1'
-                                        }`}
-                                      />
-                                    </button>
-                                    {hasConsentPending(row.userId!) && (
-                                      <span
-                                        className="px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 text-[10px] font-bold uppercase tracking-wider shrink-0"
-                                      >
-                                        Consent pending
-                                      </span>
+                                    {row.userId ? (
+                                      <>
+                                        <span
+                                          className={`text-xs font-medium shrink-0 ${
+                                            isScreenMonitoringEnabled(
+                                              userScreenshotSettings.get(row.userId)
+                                            )
+                                              ? 'text-emerald-600'
+                                              : 'text-[var(--text-secondary)]'
+                                          }`}
+                                        >
+                                          {isScreenMonitoringEnabled(
+                                            userScreenshotSettings.get(row.userId)
+                                          )
+                                            ? 'Enabled'
+                                            : 'Disabled'}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          role="switch"
+                                          aria-checked={isScreenMonitoringEnabled(
+                                            userScreenshotSettings.get(row.userId)
+                                          )}
+                                          aria-label={`Screen monitoring for ${row.name}`}
+                                          onClick={() => {
+                                            if (!row.userId) return
+                                            toggleUserScreenMonitoring(row.userId)
+                                          }}
+                                          disabled={isUpdatingUser(row.userId)}
+                                          className={`relative inline-flex w-11 h-6 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 ${
+                                            isScreenMonitoringEnabled(
+                                              userScreenshotSettings.get(row.userId)
+                                            )
+                                              ? 'bg-emerald-600'
+                                              : 'bg-[var(--border-strong)]'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`block h-4 w-4 rounded-full bg-white transition-transform ${
+                                              isScreenMonitoringEnabled(
+                                                userScreenshotSettings.get(row.userId)
+                                              )
+                                                ? 'translate-x-6'
+                                                : 'translate-x-1'
+                                            }`}
+                                          />
+                                        </button>
+                                        {hasConsentPending(
+                                          userScreenshotSettings.get(row.userId)
+                                        ) && (
+                                          <span
+                                            className="px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 text-[10px] font-bold uppercase tracking-wider shrink-0"
+                                          >
+                                            Consent pending
+                                          </span>
+                                        )}
+                                        {rowScreenshotErrors.get(row.userId) && (
+                                          <span
+                                            className="px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-danger-bg)] text-[var(--color-danger)] border border-[var(--color-danger)]/30 text-[10px] font-bold uppercase tracking-wider shrink-0 cursor-pointer"
+                                            onClick={() => {
+                                              if (!row.userId) return
+                                              toggleUserScreenMonitoring(row.userId)
+                                            }}
+                                          >
+                                            Error — retry
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span className="text-xs font-medium shrink-0 text-[var(--text-secondary)]">
+                                          Disabled
+                                        </span>
+                                        <button
+                                          type="button"
+                                          role="switch"
+                                          aria-checked={false}
+                                          aria-label={`Screen monitoring for ${row.name}`}
+                                          disabled
+                                          className="relative inline-flex w-11 h-6 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 bg-[var(--border-strong)]"
+                                        >
+                                          <span className="block h-4 w-4 rounded-full bg-white transition-transform translate-x-1" />
+                                        </button>
+                                      </>
                                     )}
                                   </div>
                                 ) : null}
@@ -1035,6 +1109,12 @@ export function OverviewView({
             screenshotSettings={
               editingUser ? userScreenshotSettings.get(editingUser.id) ?? null : null
             }
+            onScreenshotSettingsChange={(settings) => {
+              if (editingUser) {
+                userScreenshotSettings.set(editingUser.id, settings)
+                setUserScreenshotSettings(new Map(userScreenshotSettings))
+              }
+            }}
             onClose={() => setEditingUser(null)}
             onSaved={() => void loadOverview()}
           />

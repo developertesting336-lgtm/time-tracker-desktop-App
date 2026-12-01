@@ -17,13 +17,15 @@ interface EditUserModalProps {
   onClose: () => void
   onSaved: () => void
   screenshotSettings?: ScreenshotSettingsState | null
+  onScreenshotSettingsChange?: (settings: ScreenshotSettingsState) => void
 }
 
 export function EditUserModal({
   user,
   currentUserId,
   onClose,
-  onSaved
+  onSaved,
+  onScreenshotSettingsChange
 }: EditUserModalProps): React.JSX.Element {
   return (
     <Modal
@@ -39,6 +41,7 @@ export function EditUserModal({
           currentUserId={currentUserId}
           onClose={onClose}
           onSaved={onSaved}
+          onScreenshotSettingsChange={onScreenshotSettingsChange}
         />
       ) : null}
     </Modal>
@@ -50,12 +53,14 @@ function EditUserForm({
   currentUserId,
   onClose,
   onSaved,
+  onScreenshotSettingsChange,
   screenshotSettings = null
 }: {
   user: EditableUserTarget
   currentUserId: string
   onClose: () => void
   onSaved: () => void
+  onScreenshotSettingsChange?: (settings: ScreenshotSettingsState) => void
   screenshotSettings?: ScreenshotSettingsState | null
 }): React.JSX.Element {
   const [fullName, setFullName] = useState(user.name)
@@ -81,13 +86,14 @@ function EditUserForm({
 
   const handleScreenshotToggle = async (): Promise<void> => {
     const next = !screenshotEnabled
-    setScreenshotUpdating(true)
+      setScreenshotUpdating(true)
     try {
       const res = await window.api.screenshots.updateScreenshotSettings(
         user.id,
         next
       )
       setScreenshotEnabled(res.settings.enabled)
+      onScreenshotSettingsChange?.(res.settings)
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to update screenshot settings.'
