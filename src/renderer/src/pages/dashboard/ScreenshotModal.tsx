@@ -3,6 +3,7 @@ import { Camera, Image as ImageIcon, X, RefreshCw } from 'lucide-react'
 import { Modal } from '../../components/ui/Modal'
 
 export interface ScreenshotModalTarget {
+  id: string
   name: string
   handle: string
 }
@@ -36,7 +37,7 @@ export function ScreenshotModal({
     if (!user) return
     try {
       const res = await window.api.screenshots.getScreenshots({
-        user_id: user.handle,
+        user_id: user.id,
         limit: 20
       })
       const items = (res.screenshots || []).map((shot: { id: string; captured_at: string }) => ({
@@ -71,7 +72,7 @@ export function ScreenshotModal({
     setRequesting(true)
     setError(null)
     try {
-      await window.api.screenshots.requestScreenshot(user.handle)
+      await window.api.screenshots.requestScreenshot(user.id)
       setTimeout(() => {
         void fetchScreenshots()
       }, 2000)

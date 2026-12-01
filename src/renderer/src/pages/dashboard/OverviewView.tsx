@@ -702,10 +702,11 @@ export function OverviewView({
                                     type="button"
                                     title="Screenshots"
                                     aria-label={`Screenshots for ${row.name}`}
-                                    onClick={() =>
+onClick={() =>
                                       setScreenshotUser({
                                         name: row.name,
-                                        handle
+                                        handle: getHandle(row.email, row.name),
+                                        id: row.userId ?? ''
                                       })
                                     }
                                     className="inline-flex items-center gap-1 p-1.5 xl:px-1.5 xl:py-1 rounded-[var(--radius-sm)] text-xs font-medium text-[var(--color-success)] hover:bg-[var(--color-success-bg)] cursor-pointer transition-colors"
