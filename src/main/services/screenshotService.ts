@@ -397,10 +397,7 @@ export async function pollPendingScreenshotRequestsOnce(): Promise<void> {
   const generation = pollGeneration
   pollInFlight = true
   try {
-    let settings = getScreenshotSettingsState()
-    if (!settings.loaded) {
-      settings = await refreshScreenshotSettings()
-    }
+    const settings = await refreshScreenshotSettings()
     if (
       generation !== pollGeneration ||
       getAuthStatus().user?.id !== userId ||
