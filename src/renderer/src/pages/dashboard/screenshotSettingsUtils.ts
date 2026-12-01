@@ -56,3 +56,25 @@ export function rollbackSettings(
   }
   return next
 }
+
+export function mapFetchErrorToMessage(
+  status: number | null,
+  isNetworkError: boolean
+): string {
+  if (isNetworkError) return "Can't reach server."
+  if (status === 401) return 'Session expired. Sign in again.'
+  if (status === 403) return 'Admin only.'
+  if (status === 404) return 'Server does not support this yet.'
+  return `Request failed (HTTP ${status ?? 'unknown'})`
+}
+
+export function shouldSkipSettingsFetch(
+  userId: string | null,
+  inFlight: Set<string>,
+  errors: Map<string, string>
+): boolean {
+  if (!userId) return true
+  if (inFlight.has(userId)) return true
+  if (errors.has(userId)) return true
+  return false
+}

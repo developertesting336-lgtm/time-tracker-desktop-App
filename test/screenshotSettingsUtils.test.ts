@@ -2,9 +2,10 @@ import { describe, it, expect } from 'vitest'
 import {
   hasConsentPending,
   isScreenMonitoringEnabled,
+  mapFetchErrorToMessage,
   optimisticUpdateSettings,
   rollbackSettings,
-  type ScreenMonitoringStatus,
+  shouldSkipSettingsFetch,
   type ScreenshotSettingsState
 } from '../src/renderer/src/pages/dashboard/screenshotSettingsUtils'
 
@@ -142,6 +143,62 @@ describe('screenshotSettingsUtils', () => {
       const result = rollbackSettings(current, 'user-1', null)
       expect(result.has('user-1')).toBe(false)
       expect(result.get('user-2')?.enabled).toBe(false)
+    })
+  })
+
+  describe('mapFetchErrorToMessage', () => {
+    it('maps 401 to session expired message', () => {
+      expect(mapFetchErrorToMessage(401, false)).toBe('Session expired. Sign in again.')
+    })
+
+    it('maps 403 to admin only message', () => {
+      expect(mapFetchErrorToMessage(403, false)).toBe('Admin only.')
+    })
+
+    it('maps 404 to server does not support message', () => {
+      expect(mapFetchErrorToMessage(404, false)).toBe('Server does not support this yet.')
+    })
+
+    it('maps network error to can not reach server message', () => {
+      expect(mapFetchErrorToMessage(null, true)).toBe("Can't reach server.")
+    })
+
+    it('maps network error with priority over status', () => {
+      expect(mapFetchErrorToMessage(401, true)).toBe("Can't reach server.")
+    })
+
+    it('returns generic message for other statuses', () => {
+      expect(mapFetchErrorToMessage(500, false)).toBe('Request failed (HTTP 500)')
+    })
+
+    it('returns generic message for null status without network error', () => {
+      expect(mapFetchErrorToMessage(null, false)).toBe('Request failed (HTTP unknown)')
+    })
+  })
+
+  describe('shouldSkipSettingsFetch', () => {
+    it('skips when userId is null', () => {
+      expect(shouldSkipSettingsFetch(null, new Set(), new Map())).toBe(true)
+    })
+
+    it('skips when userId is in flight', () => {
+      expect(shouldSkipSettingsFetch('user-1', new Set(['user-1']), new Map())).toBe(true)
+    })
+
+    it('skips when userId has an error', () => {
+      expect(shouldSkipSettingsFetch('user-1', new Set(), new Map([['user-1', 'Error']]))).toBe(true)
+    })
+
+    it('does not skip when userId is clean', () => {
+      expect(shouldSkipSettingsFetch('user-1', new Set(), new Map())).toBe(false)
+    })
+
+    it('does not skip when a different user is in flight', () => {
+      expect(shouldSkipSettingsFetch('user-1', new Set(['user-2']), new Map())).toBe(false)
+    })
+
+    it('does not skip when a different user has an error', () => {
+      expect(shouldSkipSettingsFetch('user-1', new Set(), new Map([['user-2', 'Error']]))).toBe(false)
     })
   })
 })

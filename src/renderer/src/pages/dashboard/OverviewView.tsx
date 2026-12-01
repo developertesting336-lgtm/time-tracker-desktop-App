@@ -119,6 +119,9 @@ export function OverviewView({
   const [rowScreenshotErrors, setRowScreenshotErrors] = useState<
     Map<string, string>
   >(new Map())
+  const [screenshotSettingsInFlight, setScreenshotSettingsInFlight] = useState<
+    Set<string>
+  >(new Set())
 
   const isUpdatingUser = useCallback(
     (userId: string): boolean => updatingScreenshotUser === userId,
@@ -143,6 +146,8 @@ export function OverviewView({
 
   const toggleUserScreenMonitoring = useCallback(
     async (userId: string): Promise<void> => {
+      if (screenshotSettingsInFlight.has(userId)) return
+
       const current = isScreenMonitoringEnabled(
         userScreenshotSettings.get(userId)
       )
@@ -154,6 +159,7 @@ export function OverviewView({
       setUserScreenshotSettings(new Map(userScreenshotSettings))
       clearRowError(userId)
       setUpdatingScreenshotUser(userId)
+      setScreenshotSettingsInFlight(new Set([...screenshotSettingsInFlight, userId]))
 
       try {
         await window.api.screenshots.updateScreenshotSettings(userId, next)
@@ -173,9 +179,17 @@ export function OverviewView({
         )
       } finally {
         setUpdatingScreenshotUser(null)
+        const nextInFlight = new Set(screenshotSettingsInFlight)
+        nextInFlight.delete(userId)
+        setScreenshotSettingsInFlight(nextInFlight)
       }
     },
-    [userScreenshotSettings, setRowError, clearRowError]
+    [
+      userScreenshotSettings,
+      setRowError,
+      clearRowError,
+      screenshotSettingsInFlight
+    ]
   )
 
   const loadOverview = useCallback(
@@ -373,21 +387,28 @@ export function OverviewView({
       await Promise.all(
         pagedRows.map(async (row) => {
           if (!row.userId) return
+          if (screenshotSettingsInFlight.has(row.userId)) return
+          if (rowScreenshotErrors.has(row.userId)) return
           try {
             const res = await window.api.screenshots.getUserScreenshotSettings(
               row.userId
             )
+            setScreenshotSettingsInFlight(new Set([...screenshotSettingsInFlight, row.userId]))
             userScreenshotSettings.set(row.userId, res.settings)
             setUserScreenshotSettings(new Map(userScreenshotSettings))
             clearRowError(row.userId)
           } catch {
             // ignore per-user settings errors during page load
+          } finally {
+            const nextInFlight = new Set(screenshotSettingsInFlight)
+            nextInFlight.delete(row.userId)
+            setScreenshotSettingsInFlight(nextInFlight)
           }
         })
       )
     }
     void loadPageSettings()
-  }, [pagedRows, isAdmin, userScreenshotSettings, clearRowError])
+  }, [pagedRows, isAdmin, userScreenshotSettings, clearRowError, screenshotSettingsInFlight, rowScreenshotErrors])
 
   const pageNumbers = useMemo<Array<number | 'ellipsis'>>(() => {
     if (totalPages <= 7) {
@@ -822,7 +843,10 @@ export function OverviewView({
                                             if (!row.userId) return
                                             toggleUserScreenMonitoring(row.userId)
                                           }}
-                                          disabled={isUpdatingUser(row.userId)}
+                                          disabled={
+                                            isUpdatingUser(row.userId) ||
+                                            screenshotSettingsInFlight.has(row.userId)
+                                          }
                                           className={`relative inline-flex w-11 h-6 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 ${
                                             isScreenMonitoringEnabled(
                                               userScreenshotSettings.get(row.userId)

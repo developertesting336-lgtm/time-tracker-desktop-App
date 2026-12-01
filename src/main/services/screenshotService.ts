@@ -279,15 +279,26 @@ export async function updateUserScreenshotSettings(
     throw new Error('Not signed in or server not configured')
   }
 
-  const res = await fetch(`${serverUrl}/api/admin/users/${userId}/screenshot-settings`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${getAccessToken()}`
-    },
-    body: JSON.stringify({ enabled })
-  })
+  const res = await authenticatedFetchWithRetry(
+    `${serverUrl}/api/admin/users/${userId}/screenshot-settings`,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ enabled })
+    }
+  )
 
+  if (res.status === 401) {
+    throw new Error('Session expired. Sign in again.')
+  }
+  if (res.status === 403) {
+    throw new Error('Admin only.')
+  }
+  if (res.status === 404) {
+    throw new Error('Server does not support this yet.')
+  }
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(body.error || `Failed to update screenshot settings (HTTP ${res.status})`)
@@ -306,13 +317,23 @@ export async function getUserScreenshotSettings(
     throw new Error('Not signed in or server not configured')
   }
 
-  const res = await fetch(`${serverUrl}/api/admin/users/${userId}/screenshot-settings`, {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${getAccessToken()}`
+  const res = await authenticatedFetchWithRetry(
+    `${serverUrl}/api/admin/users/${userId}/screenshot-settings`,
+    {
+      method: 'GET',
+      headers: {}
     }
-  })
+  )
 
+  if (res.status === 401) {
+    throw new Error('Session expired. Sign in again.')
+  }
+  if (res.status === 403) {
+    throw new Error('Admin only.')
+  }
+  if (res.status === 404) {
+    throw new Error('Server does not support this yet.')
+  }
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string }
     throw new Error(body.error || `Failed to get screenshot settings (HTTP ${res.status})`)
@@ -320,6 +341,46 @@ export async function getUserScreenshotSettings(
 
   const data = (await res.json()) as { settings: ScreenshotSettingsState }
   return { settings: data.settings }
+}
+
+async function authenticatedFetchWithRetry(
+  url: string,
+  init: RequestInit
+): Promise<Response> {
+  const token = await getAccessToken()
+  let res = await fetch(url, {
+    ...init,
+    headers: {
+      ...init.headers,
+      Authorization: `Bearer ${token}`
+    }
+  })
+
+  if (res.status === 401) {
+    let refreshed = ''
+    let refreshError: Error | null = null
+    try {
+      refreshed = await forceRefreshAccessToken()
+    } catch (err) {
+      refreshError = err instanceof Error ? err : new Error(String(err))
+    }
+
+    if (refreshError !== null) {
+      if (!getAuthStatus().authenticated) {
+        throw new Error('Session expired. Sign in again.')
+      }
+      throw refreshError
+    }
+    res = await fetch(url, {
+      ...init,
+      headers: {
+        ...init.headers,
+        Authorization: `Bearer ${refreshed}`
+      }
+    })
+  }
+
+  return res
 }
 
 async function capturePrimaryDisplayJpeg(): Promise<{
