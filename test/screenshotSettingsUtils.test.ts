@@ -5,7 +5,6 @@ import {
   mapFetchErrorToMessage,
   optimisticUpdateSettings,
   rollbackSettings,
-  shouldSkipSettingsFetch,
   type ScreenshotSettingsState
 } from '../src/renderer/src/pages/dashboard/screenshotSettingsUtils'
 
@@ -173,32 +172,6 @@ describe('screenshotSettingsUtils', () => {
 
     it('returns generic message for null status without network error', () => {
       expect(mapFetchErrorToMessage(null, false)).toBe('Request failed (HTTP unknown)')
-    })
-  })
-
-  describe('shouldSkipSettingsFetch', () => {
-    it('skips when userId is null', () => {
-      expect(shouldSkipSettingsFetch(null, new Set(), new Map())).toBe(true)
-    })
-
-    it('skips when userId is in flight', () => {
-      expect(shouldSkipSettingsFetch('user-1', new Set(['user-1']), new Map())).toBe(true)
-    })
-
-    it('skips when userId has an error', () => {
-      expect(shouldSkipSettingsFetch('user-1', new Set(), new Map([['user-1', 'Error']]))).toBe(true)
-    })
-
-    it('does not skip when userId is clean', () => {
-      expect(shouldSkipSettingsFetch('user-1', new Set(), new Map())).toBe(false)
-    })
-
-    it('does not skip when a different user is in flight', () => {
-      expect(shouldSkipSettingsFetch('user-1', new Set(['user-2']), new Map())).toBe(false)
-    })
-
-    it('does not skip when a different user has an error', () => {
-      expect(shouldSkipSettingsFetch('user-1', new Set(), new Map([['user-2', 'Error']]))).toBe(false)
     })
   })
 })

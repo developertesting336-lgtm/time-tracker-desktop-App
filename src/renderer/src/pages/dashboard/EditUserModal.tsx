@@ -1,8 +1,17 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { Pencil, X, Eye, EyeOff, Camera } from 'lucide-react'
-import { ScreenshotSettingsState, UserRole } from '../../../../preload'
+import {
+  ScreenshotSettingsState,
+  UserRole
+} from '../../../../preload'
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
+import {
+  hasConsentPending,
+  isScreenMonitoringEnabled,
+  optimisticUpdateSettings,
+  rollbackSettings
+} from './screenshotSettingsUtils'
 
 export interface EditableUserTarget {
   id: string
@@ -16,16 +25,13 @@ interface EditUserModalProps {
   currentUserId: string
   onClose: () => void
   onSaved: () => void
-  screenshotSettings?: ScreenshotSettingsState | null
-  onScreenshotSettingsChange?: (settings: ScreenshotSettingsState) => void
 }
 
 export function EditUserModal({
   user,
   currentUserId,
   onClose,
-  onSaved,
-  onScreenshotSettingsChange
+  onSaved
 }: EditUserModalProps): React.JSX.Element {
   return (
     <Modal
@@ -41,7 +47,6 @@ export function EditUserModal({
           currentUserId={currentUserId}
           onClose={onClose}
           onSaved={onSaved}
-          onScreenshotSettingsChange={onScreenshotSettingsChange}
         />
       ) : null}
     </Modal>
@@ -52,16 +57,12 @@ function EditUserForm({
   user,
   currentUserId,
   onClose,
-  onSaved,
-  onScreenshotSettingsChange,
-  screenshotSettings = null
+  onSaved
 }: {
   user: EditableUserTarget
   currentUserId: string
   onClose: () => void
   onSaved: () => void
-  onScreenshotSettingsChange?: (settings: ScreenshotSettingsState) => void
-  screenshotSettings?: ScreenshotSettingsState | null
 }): React.JSX.Element {
   const [fullName, setFullName] = useState(user.name)
   const [newPassword, setNewPassword] = useState('')
@@ -69,13 +70,36 @@ function EditUserForm({
   const [role, setRole] = useState<UserRole>(user.role)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [screenshotEnabled, setScreenshotEnabled] = useState(
-    screenshotSettings?.enabled ?? false
-  )
+
+  const [screenshotSettings, setScreenshotSettings] = useState<
+    ScreenshotSettingsState | null
+  >(null)
+  const [screenshotLoading, setScreenshotLoading] = useState(false)
+  const [screenshotError, setScreenshotError] = useState<string | null>(null)
   const [screenshotUpdating, setScreenshotUpdating] = useState(false)
 
   const nameInputRef = useRef<HTMLInputElement>(null)
   const isSelf = user.id === currentUserId
+
+  useEffect(() => {
+    const loadSettings = async (): Promise<void> => {
+      setScreenshotLoading(true)
+      setScreenshotError(null)
+      try {
+        const res = await window.api.screenshots.getUserScreenshotSettings(
+          user.id
+        )
+        setScreenshotSettings(res.settings)
+      } catch (err) {
+        setScreenshotError(
+          err instanceof Error ? err.message : 'Failed to load screenshot settings.'
+        )
+      } finally {
+        setScreenshotLoading(false)
+      }
+    }
+    void loadSettings()
+  }, [user.id])
 
   const handleClose = (): void => {
     setNewPassword('')
@@ -84,25 +108,36 @@ function EditUserForm({
     onClose()
   }
 
-  const handleScreenshotToggle = async (): Promise<void> => {
-    const next = !screenshotEnabled
-      setScreenshotUpdating(true)
+  const handleScreenshotToggle = useCallback(async (): Promise<void> => {
+    if (screenshotUpdating || !screenshotSettings) return
+
+    const current = screenshotSettings.enabled
+    const next = !current
+    const prevSettings = screenshotSettings
+
+    const optimisticSettings = optimisticUpdateSettings(prevSettings, next)
+    setScreenshotSettings(optimisticSettings)
+    setScreenshotUpdating(true)
+    setScreenshotError(null)
+
     try {
-      const res = await window.api.screenshots.updateScreenshotSettings(
-        user.id,
-        next
-      )
-      setScreenshotEnabled(res.settings.enabled)
-      onScreenshotSettingsChange?.(res.settings)
+      await window.api.screenshots.updateScreenshotSettings(user.id, next)
+      const res = await window.api.screenshots.getUserScreenshotSettings(user.id)
+      setScreenshotSettings(res.settings)
     } catch (err) {
-      setError(
+      const rolledBack = rollbackSettings(
+        new Map([[user.id, prevSettings]]),
+        user.id,
+        prevSettings
+      )
+      setScreenshotSettings(rolledBack.get(user.id) ?? null)
+      setScreenshotError(
         err instanceof Error ? err.message : 'Failed to update screenshot settings.'
       )
-      setScreenshotEnabled(screenshotEnabled)
     } finally {
       setScreenshotUpdating(false)
     }
-  }
+  }, [screenshotUpdating, screenshotSettings, user.id])
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -265,41 +300,67 @@ function EditUserForm({
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
-              <span
-                className={`text-xs font-medium shrink-0 ${
-                  screenshotEnabled ? 'text-emerald-600' : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                {screenshotEnabled ? 'Enabled' : 'Disabled'}
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={screenshotEnabled}
-                aria-label="Screen monitoring toggle"
-                onClick={handleScreenshotToggle}
-                disabled={screenshotUpdating}
-                className={`relative inline-flex w-11 h-6 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 ${
-                  screenshotEnabled
-                    ? 'bg-emerald-600'
-                    : 'bg-[var(--border-strong)]'
-                }`}
-              >
-                <span
-                  className={`block h-4 w-4 rounded-full bg-white transition-transform ${
-                    screenshotEnabled
-                      ? 'translate-x-6'
-                      : 'translate-x-1'
-                  }`}
-                />
-              </button>
-              {screenshotSettings?.enabled && !screenshotSettings?.consent_accepted && (
-                <span
-                  className="px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 text-[10px] font-bold uppercase tracking-wider shrink-0"
-                >
-                  Consent pending
-                </span>
-              )}
+              {screenshotLoading ? (
+                <span className="text-xs text-[var(--text-secondary)]">Loading…</span>
+              ) : screenshotError ? (
+                <>
+                  <span
+                    className="text-xs font-medium shrink-0 text-[var(--color-danger)]"
+                  >
+                    Error
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleScreenshotToggle}
+                    disabled={screenshotUpdating}
+                    className="text-xs text-[var(--color-danger)] underline underline-offset-4 hover:text-[var(--color-danger)]/80 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </>
+              ) : screenshotSettings ? (
+                <>
+                  <span
+                    className={`text-xs font-medium shrink-0 ${
+                      isScreenMonitoringEnabled(screenshotSettings)
+                        ? 'text-emerald-600'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {isScreenMonitoringEnabled(screenshotSettings)
+                      ? 'Enabled'
+                      : 'Disabled'}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isScreenMonitoringEnabled(screenshotSettings)}
+                    aria-label="Screen monitoring toggle"
+                    onClick={handleScreenshotToggle}
+                    disabled={screenshotUpdating}
+                    className={`relative inline-flex w-11 h-6 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2 ${
+                      isScreenMonitoringEnabled(screenshotSettings)
+                        ? 'bg-emerald-600'
+                        : 'bg-[var(--border-strong)]'
+                    }`}
+                  >
+                    <span
+                      className={`block h-4 w-4 rounded-full bg-white transition-transform ${
+                        isScreenMonitoringEnabled(screenshotSettings)
+                          ? 'translate-x-6'
+                          : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                  {hasConsentPending(screenshotSettings) && (
+                    <span
+                      className="px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--color-warning-bg)] text-[var(--color-warning)] border border-[var(--color-warning)]/30 text-[10px] font-bold uppercase tracking-wider shrink-0"
+                    >
+                      Consent pending
+                    </span>
+                  )}
+                </>
+              ) : null}
             </div>
           </div>
         </div>
