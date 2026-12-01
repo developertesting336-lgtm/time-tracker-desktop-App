@@ -6,8 +6,7 @@ import {
   TimeEntry,
   InputStats,
   InputStatus,
-  InputTotals,
-  ScreenshotSettingsState
+  InputTotals
 } from '../../../preload'
 import { computeLiveElapsedSeconds } from '../../../shared/timeUtils'
 import { HeroTimerCard } from '../components/features/dashboard/HeroTimerCard'
@@ -16,7 +15,7 @@ import { InputActivityCard } from '../components/features/dashboard/InputActivit
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { getProjectColor } from '../components/features/dashboard/ProjectCombobox'
 import { formatDuration, formatTimerClock } from '../lib/utils'
-import { Camera, CameraOff, Clock, History } from 'lucide-react'
+import { Clock, History } from 'lucide-react'
 
 interface DashboardPageProps {
   timerState: TimerState
@@ -35,7 +34,6 @@ interface DashboardPageProps {
   inputTotals: InputTotals
   inputLiveStats: InputStats | null
   inputStatus: InputStatus
-  screenshotSettings?: ScreenshotSettingsState | null
 }
 
 export function DashboardPage({
@@ -54,8 +52,7 @@ export function DashboardPage({
   onOpenSettings,
   inputTotals,
   inputLiveStats,
-  inputStatus,
-  screenshotSettings
+  inputStatus
 }: DashboardPageProps): React.JSX.Element {
   const isRunning = timerState.status === 'running'
   const isPaused = timerState.status === 'paused'
@@ -118,25 +115,12 @@ export function DashboardPage({
     return acc + getEntryElapsedSeconds(entry)
   }, 0)
 
-  const monitoringOn = Boolean(screenshotSettings?.enabled)
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-end">
-        <div
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-full)] border text-xs font-medium select-none ${
-            monitoringOn
-              ? 'border-[var(--color-success)]/30 bg-[var(--color-success-bg)] text-[var(--color-success)]'
-              : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-          }`}
-          data-testid="screen-monitoring-indicator"
-        >
-          {monitoringOn ? (
-            <Camera className="w-3.5 h-3.5 shrink-0" />
-          ) : (
-            <CameraOff className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" />
-          )}
-          <span>{monitoringOn ? 'Screen monitoring: on' : 'Screen monitoring: off'}</span>
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[var(--radius-full)] border text-xs font-medium select-none border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+          <History className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" />
+          <span>Time Tracker</span>
         </div>
       </div>
 

@@ -11,13 +11,11 @@ import { broadcastToWindows } from '../safeSend'
 import { getTimerState, onTimerStateChange, TimerState } from '../timerService'
 
 export interface ScreenshotSettingsState {
-  enabled: boolean
   interval_minutes: number
   loaded: boolean
 }
 
 const DEFAULT_SETTINGS_STATE: ScreenshotSettingsState = {
-  enabled: false,
   interval_minutes: 10,
   loaded: false
 }
@@ -133,7 +131,6 @@ export async function refreshScreenshotSettings(): Promise<ScreenshotSettingsSta
       return getScreenshotSettingsState()
     }
     const data = (await res.json()) as {
-      enabled?: boolean
       interval_minutes?: number
     }
 
@@ -144,7 +141,6 @@ export async function refreshScreenshotSettings(): Promise<ScreenshotSettingsSta
 
     cachedUserId = userId
     cachedSettings = {
-      enabled: Boolean(data.enabled),
       interval_minutes: typeof data.interval_minutes === 'number' ? data.interval_minutes : 10,
       loaded: true
     }
@@ -153,120 +149,6 @@ export async function refreshScreenshotSettings(): Promise<ScreenshotSettingsSta
   } catch {
     return getScreenshotSettingsState()
   }
-}
-
-export async function updateUserScreenshotSettings(
-  userId: string,
-  enabled: boolean
-): Promise<{ settings: ScreenshotSettingsState }> {
-  const auth = getAuthStatus()
-  const serverUrl = getServerUrl()
-  if (!auth.authenticated || !serverUrl) {
-    throw new Error('Not signed in or server not configured')
-  }
-
-  const res = await authenticatedFetchWithRetry(
-    `${serverUrl}/api/admin/users/${userId}/screenshot-settings`,
-    {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ enabled })
-    }
-  )
-
-  if (res.status === 401) {
-    throw new Error('Session expired. Sign in again.')
-  }
-  if (res.status === 403) {
-    throw new Error('Admin only.')
-  }
-  if (res.status === 404) {
-    throw new Error('Server does not support this yet.')
-  }
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string }
-    throw new Error(body.error || `Failed to update screenshot settings (HTTP ${res.status})`)
-  }
-
-  const data = (await res.json()) as { settings: ScreenshotSettingsState }
-  return { settings: data.settings }
-}
-
-export async function getUserScreenshotSettings(
-  userId: string
-): Promise<{ settings: ScreenshotSettingsState }> {
-  const auth = getAuthStatus()
-  const serverUrl = getServerUrl()
-  if (!auth.authenticated || !serverUrl) {
-    throw new Error('Not signed in or server not configured')
-  }
-
-  const res = await authenticatedFetchWithRetry(
-    `${serverUrl}/api/admin/users/${userId}/screenshot-settings`,
-    {
-      method: 'GET',
-      headers: {}
-    }
-  )
-
-  if (res.status === 401) {
-    throw new Error('Session expired. Sign in again.')
-  }
-  if (res.status === 403) {
-    throw new Error('Admin only.')
-  }
-  if (res.status === 404) {
-    throw new Error('Server does not support this yet.')
-  }
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string }
-    throw new Error(body.error || `Failed to get screenshot settings (HTTP ${res.status})`)
-  }
-
-  const data = (await res.json()) as { settings: ScreenshotSettingsState }
-  return { settings: data.settings }
-}
-
-async function authenticatedFetchWithRetry(
-  url: string,
-  init: RequestInit
-): Promise<Response> {
-  const token = await getAccessToken()
-  let res = await fetch(url, {
-    ...init,
-    headers: {
-      ...init.headers,
-      Authorization: `Bearer ${token}`
-    }
-  })
-
-  if (res.status === 401) {
-    let refreshed = ''
-    let refreshError: Error | null = null
-    try {
-      refreshed = await forceRefreshAccessToken()
-    } catch (err) {
-      refreshError = err instanceof Error ? err : new Error(String(err))
-    }
-
-    if (refreshError !== null) {
-      if (!getAuthStatus().authenticated) {
-        throw new Error('Session expired. Sign in again.')
-      }
-      throw refreshError
-    }
-    res = await fetch(url, {
-      ...init,
-      headers: {
-        ...init.headers,
-        Authorization: `Bearer ${refreshed}`
-      }
-    })
-  }
-
-  return res
 }
 
 async function capturePrimaryDisplayJpeg(): Promise<{
@@ -397,15 +279,12 @@ export async function pollPendingScreenshotRequestsOnce(): Promise<void> {
   const generation = pollGeneration
   pollInFlight = true
   try {
-    const settings = await refreshScreenshotSettings()
+    await refreshScreenshotSettings()
     if (
       generation !== pollGeneration ||
       getAuthStatus().user?.id !== userId ||
       getTimerState().status !== 'running'
     ) {
-      return
-    }
-    if (!settings.enabled) {
       return
     }
 

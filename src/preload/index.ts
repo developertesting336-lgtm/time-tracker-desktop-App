@@ -281,7 +281,6 @@ export interface UpdateUserInput {
 }
 
 export interface ScreenshotSettingsState {
-  enabled: boolean
   interval_minutes: number
   loaded: boolean
 }
@@ -456,10 +455,6 @@ const api = {
       ipcRenderer.invoke('screenshots:getSettings'),
     refreshSettings: (): Promise<ScreenshotSettingsState> =>
       ipcRenderer.invoke('screenshots:refreshSettings'),
-    updateScreenshotSettings: (userId: string, enabled: boolean): Promise<{ settings: ScreenshotSettingsState }> =>
-      ipcRenderer.invoke('screenshots:updateUserSettings', userId, enabled),
-    getUserScreenshotSettings: (userId: string): Promise<{ settings: ScreenshotSettingsState }> =>
-      ipcRenderer.invoke('screenshots:getUserScreenshotSettings', userId),
     onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void): (() => void) => {
       const listener = (_: IpcRendererEvent, settings: ScreenshotSettingsState): void =>
         callback(settings)
