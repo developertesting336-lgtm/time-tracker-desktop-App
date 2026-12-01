@@ -41,8 +41,11 @@ import {
 import {
   clearScreenshotState,
   getScreenshotSettingsState,
+  getScreenshots,
+  getScreenshotUrl,
   initScreenshotMonitor,
   refreshScreenshotSettings,
+  requestScreenshot,
   stopScreenshotMonitor
 } from './services/screenshotService'
 import {
@@ -331,6 +334,18 @@ if (!gotSingleInstanceLock) {
 
   ipcMain.handle('screenshots:refreshSettings', async () => {
     return refreshScreenshotSettings()
+  })
+
+  ipcMain.handle('screenshots:requestScreenshot', async (_, userId: string) => {
+    return requestScreenshot(userId)
+  })
+
+  ipcMain.handle('screenshots:getScreenshots', async (_, params: any) => {
+    return getScreenshots(params)
+  })
+
+  ipcMain.handle('screenshots:getScreenshotUrl', async (_, screenshotId: string) => {
+    return getScreenshotUrl(screenshotId)
   })
 
   // Initialize boot auto-start and system tray

@@ -455,6 +455,12 @@ const api = {
       ipcRenderer.invoke('screenshots:getSettings'),
     refreshSettings: (): Promise<ScreenshotSettingsState> =>
       ipcRenderer.invoke('screenshots:refreshSettings'),
+    requestScreenshot: (userId: string): Promise<{ request: { id: string } }> =>
+      ipcRenderer.invoke('screenshots:requestScreenshot', userId),
+    getScreenshots: (params: any): Promise<{ screenshots: any[] }> =>
+      ipcRenderer.invoke('screenshots:getScreenshots', params),
+    getScreenshotUrl: (screenshotId: string): Promise<{ url: string; filename: string; expires_in_seconds: number }> =>
+      ipcRenderer.invoke('screenshots:getScreenshotUrl', screenshotId),
     onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void): (() => void) => {
       const listener = (_: IpcRendererEvent, settings: ScreenshotSettingsState): void =>
         callback(settings)

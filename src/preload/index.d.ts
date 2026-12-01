@@ -369,6 +369,13 @@ export interface Api {
   screenshots: {
     getSettings: () => Promise<ScreenshotSettingsState>
     refreshSettings: () => Promise<ScreenshotSettingsState>
+    requestScreenshot: (userId: string) => Promise<{ request: { id: string } }>
+    getScreenshots: (params: any) => Promise<{ screenshots: any[] }>
+    getScreenshotUrl: (screenshotId: string) => Promise<{
+      url: string
+      filename: string
+      expires_in_seconds: number
+    }>
     onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void) => () => void
   }
 

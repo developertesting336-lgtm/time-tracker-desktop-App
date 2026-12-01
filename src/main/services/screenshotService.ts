@@ -345,3 +345,79 @@ export function stopScreenshotMonitor(): void {
     unsubscribeTimer = null
   }
 }
+
+export async function requestScreenshot(userId: string): Promise<{ request: { id: string } }> {
+  const auth = getAuthStatus()
+  const serverUrl = getServerUrl()
+  if (!auth.authenticated || !serverUrl) {
+    throw new Error('Not signed in or server not configured')
+  }
+
+  const res = await fetchWithAuth('/api/screenshots/requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId })
+  })
+
+  if (res.status === 401) throw new Error('Session expired. Sign in again.')
+  if (res.status === 403) throw new Error('Admin only.')
+  if (res.status === 404) throw new Error('User not found.')
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error || `Failed to request screenshot (HTTP ${res.status})`)
+  }
+
+  return await res.json()
+}
+
+export async function getScreenshots(params: {
+  user_id?: string
+  from?: string
+  to?: string
+  limit?: number
+  offset?: number
+}): Promise<{ screenshots: Array<{ id: string; captured_at: string; storage_path: string; size_bytes: number; width: number | null; height: number | null }> }> {
+  const auth = getAuthStatus()
+  const serverUrl = getServerUrl()
+  if (!auth.authenticated || !serverUrl) {
+    throw new Error('Not signed in or server not configured')
+  }
+
+  const qs = new URLSearchParams()
+  if (params.user_id) qs.set('user_id', params.user_id)
+  if (params.from) qs.set('from', params.from)
+  if (params.to) qs.set('to', params.to)
+  if (params.limit !== undefined) qs.set('limit', String(params.limit))
+  if (params.offset !== undefined) qs.set('offset', String(params.offset))
+
+  const res = await fetchWithAuth(`/api/screenshots?${qs.toString()}`, { method: 'GET' })
+
+  if (res.status === 401) throw new Error('Session expired. Sign in again.')
+  if (res.status === 403) throw new Error('Admin only.')
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error || `Failed to get screenshots (HTTP ${res.status})`)
+  }
+
+  return await res.json()
+}
+
+export async function getScreenshotUrl(screenshotId: string): Promise<{ url: string; filename: string; expires_in_seconds: number }> {
+  const auth = getAuthStatus()
+  const serverUrl = getServerUrl()
+  if (!auth.authenticated || !serverUrl) {
+    throw new Error('Not signed in or server not configured')
+  }
+
+  const res = await fetchWithAuth(`/api/screenshots/${screenshotId}/url`, { method: 'GET' })
+
+  if (res.status === 401) throw new Error('Session expired. Sign in again.')
+  if (res.status === 403) throw new Error('Admin only.')
+  if (res.status === 404) throw new Error('Screenshot not found.')
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error || `Failed to get screenshot URL (HTTP ${res.status})`)
+  }
+
+  return await res.json()
+}
