@@ -18,10 +18,13 @@ import {
   getAuthStatus,
   getAccessToken,
   forceRefreshAccessToken,
+  isAccountBlockedResponse,
+  markAccountBlocked,
   markSessionExpired
 } from './auth'
 import { refreshProjects } from './projectsService'
 import { onEntryFinalized, onTimerStateChange, getTimerState } from './timerService'
+import { logErrorThrottled, logWarn, resetLogThrottle } from './logger'
 
 export interface SyncWorkerDeps {
   getPendingClosedEntries?: typeof getPendingEntriesForSync
@@ -36,6 +39,7 @@ export interface SyncWorkerDeps {
   getAccessToken?: typeof getAccessToken
   forceRefreshAccessToken?: typeof forceRefreshAccessToken
   markSessionExpired?: typeof markSessionExpired
+  markAccountBlocked?: typeof markAccountBlocked
   refreshProjects?: () => Promise<unknown>
   fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
   broadcastSyncState?: () => void
@@ -57,6 +61,7 @@ function createDefaultDeps(): Required<SyncWorkerDeps> {
     getAccessToken,
     forceRefreshAccessToken,
     markSessionExpired,
+    markAccountBlocked,
     refreshProjects,
     fetchFn: (url: string, init?: RequestInit) => net.fetch(url, init) as unknown as Promise<Response>,
     broadcastSyncState
@@ -305,8 +310,15 @@ async function executeSyncCycle(): Promise<void> {
       }
     }
 
+    if (await isAccountBlockedResponse(response)) {
+      deps.markAccountBlocked()
+      lastSyncError = 'Your account is blocked. Contact your administrator.'
+      return
+    }
+
     if (!response.ok) {
       const errText = await response.text()
+      logWarn('syncWorker', `Sync push failed: POST /api/sync/push -> HTTP ${response.status}`)
       throw new Error(`Server returned HTTP ${response.status}: ${errText || response.statusText}`)
     }
 
@@ -354,6 +366,7 @@ async function executeSyncCycle(): Promise<void> {
 
     lastSyncError = null
     consecutiveFailures = 0
+    resetLogThrottle('sync:push')
 
     // Refresh project cache after sync
     void deps.refreshProjects()
@@ -370,8 +383,11 @@ async function executeSyncCycle(): Promise<void> {
     consecutiveFailures++
 
     const delayMs = getNextBackoffDelay()
-    console.error(
-      `[syncWorker] Sync attempt failed (${errorMsg}). Retrying in Math.round(${delayMs / 1000})s (attempt #${consecutiveFailures}).`
+    logErrorThrottled(
+      'sync:push',
+      'syncWorker',
+      `Sync attempt failed (${errorMsg}). Retrying in ${Math.round(delayMs / 1000)}s (attempt #${consecutiveFailures}).`,
+      err
     )
 
     if (retryTimer) clearTimeout(retryTimer)
@@ -425,35 +441,45 @@ export async function flushSyncOnQuit(timeoutMs: number = 2000): Promise<void> {
 /**
  * Initializes sync worker event hooks and periodic intervals.
  */
-export function initSyncWorker(): void {
-  // Hook 1: Whenever a timer entry is stopped or recovered
-  onEntryFinalized((_entryId) => {
-    console.log('[syncWorker] Timer entry finalized. Triggering sync.')
-    void runSync()
-  })
+let syncHooksRegistered = false
 
-  // Hook 2: Sync every 2 minutes while a timer is running, and sync on pause
-  let lastStatus = getTimerState().status
-  onTimerStateChange((state) => {
-    if (state.status === 'running') {
-      startRunningSyncInterval()
-    } else {
-      stopRunningSyncInterval()
-    }
-    if (state.status === 'paused' && lastStatus !== 'paused') {
-      console.log('[syncWorker] Timer paused. Triggering sync.')
+export function initSyncWorker(): void {
+  if (!syncHooksRegistered) {
+    syncHooksRegistered = true
+    // Hook 1: Whenever a timer entry is stopped or recovered
+    onEntryFinalized((_entryId) => {
+      console.log('[syncWorker] Timer entry finalized. Triggering sync.')
       void runSync()
-    }
-    lastStatus = state.status
-  })
-  if (lastStatus === 'running') {
+    })
+
+    // Hook 2: Sync every 2 minutes while a timer is running, and sync on pause
+    let lastStatus = getTimerState().status
+    onTimerStateChange((state) => {
+      if (state.status === 'running') {
+        startRunningSyncInterval()
+        if (lastStatus !== 'running') {
+          void runSync()
+        }
+      } else {
+        stopRunningSyncInterval()
+      }
+      if (state.status === 'paused' && lastStatus !== 'paused') {
+        console.log('[syncWorker] Timer paused. Triggering sync.')
+        void runSync()
+      }
+      lastStatus = state.status
+    })
+  }
+  if (getTimerState().status === 'running') {
     startRunningSyncInterval()
   }
 
   // Hook 3: Periodic fallback interval (every 5 minutes)
-  fallbackPeriodicInterval = setInterval(() => {
-    void runSync()
-  }, 5 * 60 * 1000)
+  if (!fallbackPeriodicInterval) {
+    fallbackPeriodicInterval = setInterval(() => {
+      void runSync()
+    }, 5 * 60 * 1000)
+  }
 
   // Run initial sync on startup
   setTimeout(() => {

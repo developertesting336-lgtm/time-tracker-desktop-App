@@ -1,5 +1,18 @@
 import { app, shell, ipcMain, session } from 'electron'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
+import { logError, logWarn } from './logger'
+import { createIpcHandler } from './ipcHelper'
+
+// Global process error handlers
+process.on('unhandledRejection', (reason) => {
+  logError('process', 'Unhandled promise rejection in main process', reason)
+})
+
+process.on('uncaughtException', (err) => {
+  logError('process', 'Uncaught exception in main process', err)
+})
+
+const handleIpc = createIpcHandler(ipcMain)
 import {
   startActivityPoller,
   stopActivityPoller,
@@ -39,13 +52,16 @@ import {
   setInputTrackingEnabled
 } from './services/inputTracker'
 import {
+  captureScreenshotForUser,
   clearScreenshotState,
+  deleteAllScreenshotsForUser,
+  deleteScreenshot,
+  downloadScreenshot,
   getScreenshotSettingsState,
   getScreenshots,
   getScreenshotUrl,
   initScreenshotMonitor,
   refreshScreenshotSettings,
-  requestScreenshot,
   stopScreenshotMonitor
 } from './services/screenshotService'
 import {
@@ -61,6 +77,8 @@ import {
   login,
   logout,
   changePassword,
+  registerAccountBlockedHook,
+  registerLoginSuccessHook,
   setServerUrl,
   restoreSessionOnLaunch
 } from './auth'
@@ -88,14 +106,22 @@ import {
   CreateUserInput,
   UpdateUserInput
 } from './usersService'
-
-process.on('uncaughtException', (error) => {
-  console.error('[Process] Uncaught exception:', error)
-})
-
-process.on('unhandledRejection', (reason) => {
-  console.error('[Process] Unhandled promise rejection:', reason)
-})
+import {
+  assignUsersToAdmin,
+  blockSuperAdminUser,
+  createAdmin,
+  deactivateAdmin,
+  fetchAdmins,
+  fetchSuperAdminAuditLogs,
+  fetchSuperAdminDashboard,
+  fetchSuperAdminScreenshots,
+  fetchSuperAdminScreenshotUrl,
+  fetchSuperAdminUsers,
+  unblockSuperAdminUser,
+  updateAdmin,
+  updateAdminPermissions,
+  updateSuperAdminUser
+} from './superAdminService'
 
 // Requirement 1: Single instance lock. Second instance focuses existing window.
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
@@ -121,8 +147,8 @@ if (!gotSingleInstanceLock) {
   // Content Security Policy header enforcement
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const csp = is.dev
-      ? "default-src 'self' 'unsafe-inline' http: ws:; script-src 'self' 'unsafe-inline' 'unsafe-eval' http:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: http: https:;"
-      : "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self';"
+      ? "default-src 'self' 'unsafe-inline' http: ws:; script-src 'self' 'unsafe-inline' 'unsafe-eval' http:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://whopmnpdkaajmxnwtfot.supabase.co; connect-src 'self' ws: http: https:;"
+      : "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://whopmnpdkaajmxnwtfot.supabase.co; connect-src 'self';"
 
     callback({
       responseHeaders: {
@@ -149,16 +175,16 @@ if (!gotSingleInstanceLock) {
   // -----------------------------------------------------------
 
   // Projects
-  ipcMain.handle('projects:getAll', async () => {
+  handleIpc('projects:getAll', async () => {
     return getSelectableProjects()
   })
 
-  ipcMain.handle('projects:refresh', async () => {
+  handleIpc('projects:refresh', async () => {
     return refreshProjects()
   })
 
   // Timer Actions
-  ipcMain.handle('timer:start', async (_event, projectId?: unknown) => {
+  handleIpc('timer:start', async (_event, projectId?: unknown) => {
     if (projectId !== undefined && projectId !== null && typeof projectId !== 'string') {
       throw new Error('Invalid projectId: expected string or null/undefined')
     }
@@ -167,7 +193,7 @@ if (!gotSingleInstanceLock) {
     return result
   })
 
-  ipcMain.handle('timer:pause', async (_event, reason?: unknown) => {
+  handleIpc('timer:pause', async (_event, reason?: unknown) => {
     const validReason =
       typeof reason === 'string' && ['manual', 'idle', 'locked', 'sleep'].includes(reason)
         ? (reason as 'manual' | 'idle' | 'locked' | 'sleep')
@@ -176,44 +202,44 @@ if (!gotSingleInstanceLock) {
     return pauseTimer(validReason)
   })
 
-  ipcMain.handle('timer:resume', async () => {
+  handleIpc('timer:resume', async () => {
     return resumeTimer()
   })
 
-  ipcMain.handle('timer:stop', async () => {
+  handleIpc('timer:stop', async () => {
     stopActivityPoller()
     return stopTimer()
   })
 
-  ipcMain.handle('timer:getState', async () => {
+  handleIpc('timer:getState', async () => {
     return getTimerState()
   })
 
-  ipcMain.handle('timer:getRecoveryNotice', async () => {
+  handleIpc('timer:getRecoveryNotice', async () => {
     return getRecoveryNotice()
   })
 
   // Entries & Activities
-  ipcMain.handle('entries:getToday', async () => {
+  handleIpc('entries:getToday', async () => {
     return getTodayEntries().map((entry) => ({
       ...entry,
       project_name: entry.project_id ? getProjectName(entry.project_id) : null
     }))
   })
 
-  ipcMain.handle('activity:getToday', async () => {
+  handleIpc('activity:getToday', async () => {
     return getTodayActivity()
   })
 
-  ipcMain.handle('activity:getTodaySegments', async () => {
+  handleIpc('activity:getTodaySegments', async () => {
     return getTodaySegments()
   })
 
-  ipcMain.handle('activity:getState', async () => {
+  handleIpc('activity:getState', async () => {
     return getActivityState()
   })
 
-  ipcMain.handle('system:openSettings', async () => {
+  handleIpc('system:openSettings', async () => {
     if (process.platform === 'darwin') {
       shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
     }
@@ -222,11 +248,11 @@ if (!gotSingleInstanceLock) {
   // -----------------------------------------------------------
   // User Auth & Sync IPC Handlers
   // -----------------------------------------------------------
-  ipcMain.handle('auth:getStatus', async () => {
+  handleIpc('auth:getStatus', async () => {
     return getAuthStatus()
   })
 
-  ipcMain.handle(
+  handleIpc(
     'auth:login',
     async (_event, serverUrl: unknown, email: unknown, password: unknown) => {
       const sUrl = typeof serverUrl === 'string' ? serverUrl : undefined
@@ -241,7 +267,7 @@ if (!gotSingleInstanceLock) {
     }
   )
 
-  ipcMain.handle('auth:logout', async () => {
+  handleIpc('auth:logout', async () => {
     const result = await logout()
     if (result.success) {
       clearScreenshotState()
@@ -250,7 +276,7 @@ if (!gotSingleInstanceLock) {
     return result
   })
 
-  ipcMain.handle(
+  handleIpc(
     'auth:changePassword',
     async (_event, currentPassword: unknown, newPassword: unknown) => {
       if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
@@ -260,18 +286,18 @@ if (!gotSingleInstanceLock) {
     }
   )
 
-  ipcMain.handle('auth:setServerUrl', async (_event, url: unknown) => {
+  handleIpc('auth:setServerUrl', async (_event, url: unknown) => {
     if (typeof url !== 'string') {
       return { success: false, error: 'Server URL must be a string' }
     }
     return setServerUrl(url)
   })
 
-  ipcMain.handle('sync:getState', async () => {
+  handleIpc('sync:getState', async () => {
     return getSyncState()
   })
 
-  ipcMain.handle('sync:trigger', async () => {
+  handleIpc('sync:trigger', async () => {
     await runSync()
   })
 
@@ -280,47 +306,56 @@ if (!gotSingleInstanceLock) {
     resetBackoffAndTrigger()
   })
 
+  ipcMain.on(
+    'renderer:logError',
+    (_event, payload: { source?: string; message?: string; stack?: string } | undefined) => {
+      const source = payload?.source || 'renderer'
+      const message = payload?.message || 'Unknown renderer error'
+      logError('renderer', `[${source}] ${message}`, payload?.stack ? { stack: payload.stack } : undefined)
+    }
+  )
+
   // Admin / Manager Reports IPC Handlers
-  ipcMain.handle('reports:summary', async (_event, params: ReportsQueryParams) => {
+  handleIpc('reports:summary', async (_event, params: ReportsQueryParams) => {
     return fetchReportSummary(params)
   })
-  ipcMain.handle('reports:byUser', async (_event, params: ReportsQueryParams) => {
+  handleIpc('reports:byUser', async (_event, params: ReportsQueryParams) => {
     return fetchReportByUser(params)
   })
-  ipcMain.handle('reports:byProject', async (_event, params: ReportsQueryParams) => {
+  handleIpc('reports:byProject', async (_event, params: ReportsQueryParams) => {
     return fetchReportByProject(params)
   })
-  ipcMain.handle('reports:byDay', async (_event, params: ReportsQueryParams) => {
+  handleIpc('reports:byDay', async (_event, params: ReportsQueryParams) => {
     return fetchReportByDay(params)
   })
-  ipcMain.handle('reports:userDetails', async (_event, userId: string) => {
+  handleIpc('reports:userDetails', async (_event, userId: string) => {
     return fetchUserDetails(userId)
   })
 
   // Admin User Management IPC Handlers
-  ipcMain.handle('users:list', async () => {
+  handleIpc('users:list', async () => {
     return listUsers()
   })
-  ipcMain.handle('users:create', async (_event, input: CreateUserInput) => {
+  handleIpc('users:create', async (_event, input: CreateUserInput) => {
     return createUser(input)
   })
-  ipcMain.handle('users:update', async (_event, userId: string, updates: UpdateUserInput) => {
+  handleIpc('users:update', async (_event, userId: string, updates: UpdateUserInput) => {
     return updateUser(userId, updates)
   })
-  ipcMain.handle('users:resetPassword', async (_event, userId: string, temporaryPassword: string) => {
+  handleIpc('users:resetPassword', async (_event, userId: string, temporaryPassword: string) => {
     return resetUserPassword(userId, temporaryPassword)
   })
 
   // Input Tracking (opt-in, privacy-safe counts only)
-  ipcMain.handle('input:getTodayTotals', async () => {
+  handleIpc('input:getTodayTotals', async () => {
     return getTodayInputTotals()
   })
 
-  ipcMain.handle('input:getStatus', async () => {
+  handleIpc('input:getStatus', async () => {
     return getInputStatus()
   })
 
-  ipcMain.handle('input:setEnabled', async (_event, enabled: unknown) => {
+  handleIpc('input:setEnabled', async (_event, enabled: unknown) => {
     if (typeof enabled !== 'boolean') {
       throw new Error('Invalid enabled: expected boolean')
     }
@@ -328,24 +363,113 @@ if (!gotSingleInstanceLock) {
   })
 
   // Screenshot Monitoring
-  ipcMain.handle('screenshots:getSettings', async () => {
+  handleIpc('screenshots:getSettings', async () => {
     return getScreenshotSettingsState()
   })
 
-  ipcMain.handle('screenshots:refreshSettings', async () => {
+  handleIpc('screenshots:refreshSettings', async () => {
     return refreshScreenshotSettings()
   })
 
-  ipcMain.handle('screenshots:requestScreenshot', async (_, userId: string) => {
-    return requestScreenshot(userId)
+  handleIpc('screenshots:capture', async (_, userId: string) => {
+    return captureScreenshotForUser(userId)
   })
 
-  ipcMain.handle('screenshots:getScreenshots', async (_, params: any) => {
+  handleIpc('screenshots:getScreenshots', async (_, params: any) => {
     return getScreenshots(params)
   })
 
-  ipcMain.handle('screenshots:getScreenshotUrl', async (_, screenshotId: string) => {
+  handleIpc('screenshots:getScreenshotUrl', async (_, screenshotId: string) => {
     return getScreenshotUrl(screenshotId)
+  })
+
+  handleIpc('screenshots:deleteAll', async (_, userId: string) => {
+    return deleteAllScreenshotsForUser(userId)
+  })
+
+  handleIpc('screenshots:deleteOne', async (_, screenshotId: string) => {
+    return deleteScreenshot(screenshotId)
+  })
+
+  handleIpc('screenshots:download', async (_, screenshotId: string) => {
+    return downloadScreenshot(screenshotId)
+  })
+
+  // Super Admin
+  handleIpc('superAdmin:dashboard', async () => {
+    return fetchSuperAdminDashboard()
+  })
+
+  handleIpc('superAdmin:listUsers', async (_event, query: any) => {
+    return fetchSuperAdminUsers(query ?? {})
+  })
+
+  handleIpc('superAdmin:updateUser', async (_event, userId: string, updates: any) => {
+    return updateSuperAdminUser(userId, updates ?? {})
+  })
+
+  handleIpc('superAdmin:blockUser', async (_event, userId: string, reason?: string) => {
+    return blockSuperAdminUser(userId, reason)
+  })
+
+  handleIpc('superAdmin:unblockUser', async (_event, userId: string) => {
+    return unblockSuperAdminUser(userId)
+  })
+
+  handleIpc('superAdmin:listAdmins', async () => {
+    return fetchAdmins()
+  })
+
+  handleIpc(
+    'superAdmin:createAdmin',
+    async (_event, input: { email: string; name: string; password?: string }) => {
+      return createAdmin(input)
+    }
+  )
+
+  handleIpc('superAdmin:updateAdmin', async (_event, adminId: string, updates: any) => {
+    return updateAdmin(adminId, updates ?? {})
+  })
+
+  handleIpc('superAdmin:deactivateAdmin', async (_event, adminId: string) => {
+    return deactivateAdmin(adminId)
+  })
+
+  handleIpc('superAdmin:updateAdminPermissions', async (_event, adminId: string, perms: any) => {
+    return updateAdminPermissions(adminId, perms ?? {})
+  })
+
+  handleIpc('superAdmin:assignUsers', async (_event, adminId: string, userIds: string[]) => {
+    return assignUsersToAdmin(adminId, userIds)
+  })
+
+  handleIpc('superAdmin:listScreenshots', async (_event, query: any) => {
+    return fetchSuperAdminScreenshots(query ?? {})
+  })
+
+  handleIpc('superAdmin:getScreenshotUrl', async (_event, screenshotId: string) => {
+    return fetchSuperAdminScreenshotUrl(screenshotId)
+  })
+
+  handleIpc('superAdmin:listAuditLogs', async (_event, query: any) => {
+    return fetchSuperAdminAuditLogs(query ?? {})
+  })
+
+  // Hook blocked & re-login lifecycle across timer, sync, and screenshot services
+  registerAccountBlockedHook(() => {
+    try {
+      stopTimer()
+    } catch (err) {
+      logWarn('auth', 'Failed to stop timer on account blocked', err)
+    }
+    stopSyncWorker()
+    stopScreenshotMonitor()
+  })
+
+  registerLoginSuccessHook(() => {
+    initSyncWorker()
+    initScreenshotMonitor()
+    resetBackoffAndTrigger()
   })
 
   // Initialize boot auto-start and system tray
@@ -376,6 +500,9 @@ if (!gotSingleInstanceLock) {
   app.on('activate', function () {
     showMainWindow()
   })
+}).catch((err) => {
+  logError('app', 'Fatal error during app startup', err)
+  app.exit(1)
 })
 
 let isQuittingFlushDone = false
@@ -397,7 +524,9 @@ app.on('before-quit', (e) => {
   }
 
   flushSyncOnQuit(2000)
-    .catch(() => {})
+    .catch((err) => {
+      logWarn('app', 'Final sync flush on quit failed', err)
+    })
     .finally(() => {
       stopSyncWorker()
       stopScreenshotMonitor()

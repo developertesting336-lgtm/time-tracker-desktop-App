@@ -20,7 +20,9 @@ function getWindowDimensionsForRole(): {
   const status = getAuthStatus()
   const isAdminOrManager =
     status.authenticated &&
-    (status.user?.role === 'admin' || status.user?.role === 'manager')
+    (status.user?.role === 'super_admin' ||
+      status.user?.role === 'admin' ||
+      status.user?.role === 'manager')
 
   if (isAdminOrManager) {
     return { width: 1200, height: 760, minWidth: 960, minHeight: 640 }

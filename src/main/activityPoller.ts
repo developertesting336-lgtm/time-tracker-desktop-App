@@ -18,6 +18,7 @@ import {
   setSetting
 } from './db'
 import { getTimerState, onEntryFinalized } from './timerService'
+import { logErrorThrottled } from './logger'
 
 export interface WindowInfo {
   title: string
@@ -543,7 +544,7 @@ async function pollActiveWindow(): Promise<void> {
       logActivity(cleanAppName, cleanTitle, now, 0, timer.entryId)
     }
   } catch (error) {
-    console.error('[activityPoller] Error polling active window:', error)
+    logErrorThrottled('activityPoller:poll', 'activityPoller', 'Error polling active window', error)
   } finally {
     isPolling = false
   }

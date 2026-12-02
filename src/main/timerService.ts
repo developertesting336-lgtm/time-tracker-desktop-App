@@ -16,6 +16,7 @@ import {
 import { IDLE_THRESHOLD_SECONDS } from './constants'
 import { onTimerPause, onTimerResume } from './activityPoller'
 import { safeOnTimerPause, safeOnTimerResume } from './services/inputTracker'
+import { logError } from './logger'
 
 export type TimerStatus = 'running' | 'paused' | 'stopped'
 export type PauseReason = 'manual' | 'idle' | 'locked' | 'sleep' | null
@@ -94,7 +95,7 @@ function notifyEntryFinalized(entryId: string): void {
     try {
       listener(entryId)
     } catch (err) {
-      console.error('[TimerService] Error in entryFinalized listener:', err)
+      logError('timerService', 'Error in entryFinalized listener', err)
     }
   }
 }
@@ -118,7 +119,7 @@ export function broadcastTimerState(): void {
     try {
       listener(stateSnapshot)
     } catch (err) {
-      console.error('[timerService] Error in state listener:', err)
+      logError('timerService', 'Error in state listener', err)
     }
   }
   broadcastToWindows('timer:stateChanged', stateSnapshot)

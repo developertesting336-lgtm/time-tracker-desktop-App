@@ -5,6 +5,7 @@
 import { net } from 'electron'
 import { broadcastToWindows } from './safeSend'
 import * as os from 'os'
+import { logError, logWarn } from './logger'
 import {
   claimLegacyEntriesForUser,
   clearServerProjectCache,
@@ -26,7 +27,7 @@ const AUTH_USER_KEY = 'auth_user'
 const CURRENT_USER_ID_KEY = 'current_user_id'
 const DEVICE_ID_KEY = 'device_id'
 
-export type UserRole = 'admin' | 'manager' | 'employee'
+export type UserRole = 'super_admin' | 'admin' | 'manager' | 'employee'
 
 export interface AuthUser {
   id: string
@@ -41,6 +42,7 @@ export interface AuthStatus {
   mustChangePassword: boolean
   serverUrl: string
   sessionExpired: boolean
+  blocked?: boolean
   encryptionAvailable: boolean
 }
 
@@ -59,12 +61,18 @@ export interface AuthDeps {
   claimLegacyEntries?: (userId: string) => void
   clearProjectCache?: () => void
   onProjectsRefresh?: () => Promise<void> | void
-  emitEvent?: (channel: 'auth:changed' | 'auth:unauthorized', payload?: unknown) => void
+  onAccountBlocked?: () => void
+  onLoginSuccess?: () => void
+  emitEvent?: (
+    channel: 'auth:changed' | 'auth:unauthorized' | 'auth:blocked',
+    payload?: unknown
+  ) => void
 }
 
 let accessToken: string | null = null
 let accessTokenExpiresAt = 0
 let sessionExpired = false
+let accountBlocked = false
 let refreshInFlight: Promise<string> | null = null
 
 let deps: Required<AuthDeps> = createDefaultDeps()
@@ -84,6 +92,8 @@ function createDefaultDeps(): Required<AuthDeps> {
     claimLegacyEntries: claimLegacyEntriesForUser,
     clearProjectCache: clearServerProjectCache,
     onProjectsRefresh: () => {},
+    onAccountBlocked: () => {},
+    onLoginSuccess: () => {},
     emitEvent: (channel, payload) => {
       broadcastToWindows(channel, payload)
     }
@@ -94,12 +104,36 @@ export function _setAuthDepsForTest(overrides?: AuthDeps): void {
   accessToken = null
   accessTokenExpiresAt = 0
   sessionExpired = false
+  accountBlocked = false
+  accountBlocked = false
   refreshInFlight = null
   deps = { ...createDefaultDeps(), ...overrides }
 }
 
 export function registerProjectsRefreshHook(fn: () => Promise<void> | void): void {
   deps.onProjectsRefresh = fn
+}
+
+export function registerAccountBlockedHook(fn: () => void): void {
+  deps.onAccountBlocked = fn
+}
+
+export function registerLoginSuccessHook(fn: () => void): void {
+  deps.onLoginSuccess = fn
+}
+
+/**
+ * Returns true ONLY when HTTP status is 403 and parsed JSON body has code === 'ACCOUNT_BLOCKED'.
+ */
+export async function isAccountBlockedResponse(res: Response): Promise<boolean> {
+  if (res.status !== 403) return false
+  try {
+    const clone = typeof res.clone === 'function' ? res.clone() : res
+    const body = (await clone.json()) as { code?: string } | null
+    return body?.code === 'ACCOUNT_BLOCKED'
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -206,6 +240,7 @@ export function getAuthStatus(): AuthStatus {
     mustChangePassword: cached?.mustChangePassword ?? false,
     serverUrl: getServerUrl(),
     sessionExpired,
+    blocked: accountBlocked,
     encryptionAvailable: isEncryptionAvailable()
   }
 }
@@ -245,15 +280,29 @@ export async function login(
         }
       })
     })
-  } catch {
+  } catch (err) {
+    logError('auth', 'Sign-in failed: POST /api/auth/login -> network error', err)
     return { success: false, error: 'Cannot reach server' }
   }
 
+  if (await isAccountBlockedResponse(res)) {
+    logWarn('auth', 'Sign-in blocked: POST /api/auth/login -> HTTP 403 ACCOUNT_BLOCKED')
+    markAccountBlocked()
+    return { success: false, error: 'Your account is blocked. Contact your administrator.' }
+  }
+
+  if (await isAccountBlockedResponse(res)) {
+    markAccountBlocked()
+    throw new Error('Account is blocked')
+  }
+
   if (res.status === 401) {
+    logWarn('auth', 'Sign-in failed: POST /api/auth/login -> HTTP 401')
     return { success: false, error: 'Invalid email or password' }
   }
 
   if (!res.ok) {
+    logWarn('auth', `Sign-in failed: POST /api/auth/login -> HTTP ${res.status}`)
     return { success: false, error: `Sign-in failed (HTTP ${res.status})` }
   }
 
@@ -291,6 +340,7 @@ export async function login(
   accessToken = data.access_token
   accessTokenExpiresAt = deps.now() + expiresInSec * 1000
   sessionExpired = false
+  accountBlocked = false
 
   const storeRes = storeRefreshToken(data.refresh_token)
   clearDeviceToken()
@@ -311,6 +361,12 @@ export async function login(
 
   deps.claimLegacyEntries(data.user.id)
   emitAuthChanged()
+
+  try {
+    deps.onLoginSuccess()
+  } catch {
+    // non-blocking
+  }
 
   try {
     await deps.onProjectsRefresh()
@@ -350,6 +406,11 @@ async function performRefresh(): Promise<string> {
       return accessToken
     }
     throw new Error('Cannot reach server to refresh session')
+  }
+
+  if (await isAccountBlockedResponse(res)) {
+    markAccountBlocked()
+    throw new Error('Account is blocked')
   }
 
   if (res.status === 401) {
@@ -393,6 +454,7 @@ async function performRefresh(): Promise<string> {
   accessToken = data.access_token
   accessTokenExpiresAt = deps.now() + expiresInSec * 1000
   sessionExpired = false
+  accountBlocked = false
 
   if (data.user) {
     saveCachedProfile({
@@ -449,6 +511,31 @@ export function markSessionExpired(): void {
 }
 
 /**
+ * Idempotently handles 403 ACCOUNT_BLOCKED:
+ * 1. Stops any running timer + sync/screenshot polling (wrapped in try/catch).
+ * 2. Clears session tokens while keeping all local SQLite data intact.
+ * 3. Broadcasts 'auth:blocked' and 'auth:changed' exactly once.
+ */
+export function markAccountBlocked(): void {
+  if (accountBlocked) return
+  accountBlocked = true
+
+  try {
+    deps.onAccountBlocked()
+  } catch (err) {
+    logWarn('auth', 'onAccountBlocked hook failed', err)
+  }
+
+  accessToken = null
+  accessTokenExpiresAt = 0
+  clearRefreshToken()
+  clearDeviceToken()
+  sessionExpired = true
+  deps.emitEvent('auth:blocked')
+  emitAuthChanged()
+}
+
+/**
  * Restores session on app launch using stored refresh token.
  * Offline failures keep the cached session active so local tracking works.
  */
@@ -461,9 +548,8 @@ export async function restoreSessionOnLaunch(): Promise<void> {
   try {
     await getAccessToken()
     emitAuthChanged()
-  } catch {
-    // If 401 occurred, performRefresh already set sessionExpired=true.
-    // If offline/network error, keep cached user session active.
+  } catch (err) {
+    logWarn('auth', 'Session restore token refresh did not complete', err)
   }
 }
 
@@ -484,14 +570,15 @@ export async function logout(): Promise<{ success: boolean; error?: string }> {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken })
       })
-    } catch {
-      // Best-effort network call
+    } catch (err) {
+      logWarn('auth', 'Logout server notification failed: POST /api/auth/logout', err)
     }
   }
 
   accessToken = null
   accessTokenExpiresAt = 0
   sessionExpired = false
+  accountBlocked = false
   clearRefreshToken()
   clearDeviceToken()
   saveCachedProfile(null)
@@ -534,12 +621,19 @@ export async function changePassword(
         new_password: newPassword
       })
     })
-  } catch {
+  } catch (err) {
+    logError('auth', 'Change password failed: POST /api/auth/change-password -> network error', err)
     return { success: false, error: 'Cannot reach server' }
   }
 
   if (!res.ok) {
-    if (res.status === 401) {
+    logWarn('auth', `Change password failed: POST /api/auth/change-password -> HTTP ${res.status}`)
+    if (await isAccountBlockedResponse(res)) {
+    markAccountBlocked()
+    throw new Error('Account is blocked')
+  }
+
+  if (res.status === 401) {
       return { success: false, error: 'Current password is incorrect.' }
     }
     return { success: false, error: `Password change failed (HTTP ${res.status})` }

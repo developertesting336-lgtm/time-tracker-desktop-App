@@ -218,4 +218,37 @@ describe('reportsService', () => {
     expect(serialized).not.toContain(initialToken)
     expect(serialized).not.toContain(refreshedToken)
   })
+
+  it('includes the action name and friendly 404 guidance instead of generic Request failed', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const fetchFn = vi.fn().mockResolvedValue(
+      new Response('<!DOCTYPE html><html><body>Cannot GET /api/reports/summary</body></html>', {
+        status: 404,
+        headers: { 'Content-Type': 'text/html' }
+      })
+    )
+
+    _setReportsServiceDepsForTest({
+      getAuthStatus: () => ({
+        authenticated: true,
+        serverUrl: 'http://localhost:3001',
+        user: { id: 'u3', email: 'a@example.com', name: 'Adm', role: 'admin' }
+      }),
+      getAccessToken: vi.fn().mockResolvedValue('valid-token'),
+      fetchFn
+    })
+
+    const res = await fetchReportSummary({ from: '2026-05-01', to: '2026-05-07' })
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error.status).toBe(404)
+      expect(res.error.message).toContain('Load report summary failed')
+      expect(res.error.message).toContain('404')
+      expect(res.error.message).not.toContain('Request failed')
+    }
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('GET /api/reports/summary -> HTTP 404')
+    )
+  })
 })

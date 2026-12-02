@@ -11,6 +11,7 @@ import {
   getAuthStatus,
   registerProjectsRefreshHook
 } from './auth'
+import { logErrorThrottled, logWarn } from './logger'
 
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000
 const FOCUS_THROTTLE_MS = 60 * 1000
@@ -89,18 +90,25 @@ export async function refreshProjects(): Promise<Project[]> {
       }
 
       if (!res.ok) {
+        logWarn('projectsService', `Refresh projects failed: GET /api/projects/mine -> HTTP ${res.status}`)
         return deps.getSelectableProjects()
       }
 
       const data = (await res.json()) as { projects?: ServerProjectWire[] }
       if (!Array.isArray(data.projects)) {
+        logWarn('projectsService', 'Refresh projects failed: unexpected response payload')
         return deps.getSelectableProjects()
       }
 
       deps.upsertServerProjects(status.user.id, data.projects)
       deps.emitProjectsChanged()
-    } catch {
-      // Silent on failure: keep existing cached projects
+    } catch (err) {
+      logErrorThrottled(
+        'projects:refresh',
+        'projectsService',
+        'Refresh projects failed: GET /api/projects/mine',
+        err
+      )
     }
     return deps.getSelectableProjects()
   })().finally(() => {

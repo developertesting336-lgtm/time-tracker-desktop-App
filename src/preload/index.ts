@@ -46,7 +46,7 @@ export interface ActivitySegment {
 
 export type SyncStatus = 'pending' | 'synced' | 'failed'
 
-export type UserRole = 'admin' | 'manager' | 'employee'
+export type UserRole = 'super_admin' | 'admin' | 'manager' | 'employee'
 
 export interface AuthUser {
   id: string
@@ -61,6 +61,7 @@ export interface AuthStatus {
   mustChangePassword: boolean
   serverUrl: string
   sessionExpired: boolean
+  blocked?: boolean
   encryptionAvailable: boolean
 }
 
@@ -270,22 +271,126 @@ export interface TeamUser {
 export interface CreateUserInput {
   email: string
   name: string
-  role: 'admin' | 'manager' | 'employee'
+  role: UserRole
   temporary_password: string
 }
 
 export interface UpdateUserInput {
   name?: string
-  role?: 'admin' | 'manager' | 'employee'
+  role?: UserRole
   is_active?: boolean
 }
 
 export interface ScreenshotSettingsState {
+  enabled: boolean
   interval_minutes: number
+  consent_accepted: boolean
+  stored_count: number
+  max_per_user: number
   loaded: boolean
 }
 
 export type UsersResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { status: number; message: string } }
+
+export interface SuperAdminDashboardStats {
+  total_users: number
+  active_users: number
+  blocked_users: number
+  total_admins: number
+  active_admins: number
+  blocked_admins?: number
+  total_employees?: number
+  active_employees?: number
+  total_screenshots: number
+  active_timers: number
+  live_sessions?: number
+}
+
+export interface SuperAdminUserItem {
+  id: string
+  email: string
+  name: string
+  role: UserRole
+  is_active: boolean
+  must_change_password: boolean
+  status: 'active' | 'blocked'
+  blocked_at: string | null
+  blocked_by: string | null
+  cascade_blocked_by?: string | null
+  admin_id: string | null
+  admin_name?: string | null
+  admin_email?: string | null
+  scope_mode: 'all' | 'assigned'
+  today_duration_ms?: number
+  total_duration_ms?: number
+  total_clicks?: number
+  total_keys?: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AdminPermissions {
+  view_screenshots: boolean
+  create_users: boolean
+  export_reports: boolean
+  edit_projects: boolean
+}
+
+export interface AdminWithDetails extends SuperAdminUserItem {
+  assigned_users_count: number
+  total_duration_ms?: number
+  permissions: AdminPermissions
+}
+
+export interface SuperAdminUsersQuery {
+  search?: string
+  role?: UserRole
+  status?: 'active' | 'blocked'
+  admin_id?: string
+  is_active?: boolean
+  tz?: string
+  limit?: number
+  offset?: number
+}
+
+export interface SuperAdminScreenshotsQuery {
+  admin_id?: string
+  user_id?: string
+  from?: string
+  to?: string
+  limit?: number
+  offset?: number
+}
+
+export interface SuperAdminScreenshotItem {
+  id: string
+  entry_id: string
+  user_id: string
+  user_name: string | null
+  user_email: string | null
+  admin_id: string | null
+  captured_at: string
+  size_bytes: number
+  width: number | null
+  height: number | null
+  created_at: string
+}
+
+export interface AuditLogItem {
+  id: string
+  actor_id: string | null
+  actor_email?: string | null
+  actor_name?: string | null
+  action: string
+  target_type: string
+  target_id: string | null
+  metadata: Record<string, unknown>
+  created_at: string
+}
+
+export type SuperAdminResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { status: number; message: string } }
 
@@ -385,6 +490,13 @@ const api = {
       return () => {
         ipcRenderer.removeListener('auth:unauthorized', listener)
       }
+    },
+    onBlocked: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('auth:blocked', listener)
+      return () => {
+        ipcRenderer.removeListener('auth:blocked', listener)
+      }
     }
   },
   sync: {
@@ -455,12 +567,24 @@ const api = {
       ipcRenderer.invoke('screenshots:getSettings'),
     refreshSettings: (): Promise<ScreenshotSettingsState> =>
       ipcRenderer.invoke('screenshots:refreshSettings'),
-    requestScreenshot: (userId: string): Promise<{ request: { id: string } }> =>
-      ipcRenderer.invoke('screenshots:requestScreenshot', userId),
-    getScreenshots: (params: any): Promise<{ screenshots: any[] }> =>
+    capture: (userId: string): Promise<{ ok: true; screenshot_id: string | null }> =>
+      ipcRenderer.invoke('screenshots:capture', userId),
+    getScreenshots: (
+      params: any
+    ): Promise<{ items?: any[]; screenshots?: any[]; total?: number; max_per_user?: number }> =>
       ipcRenderer.invoke('screenshots:getScreenshots', params),
     getScreenshotUrl: (screenshotId: string): Promise<{ url: string; filename: string; expires_in_seconds: number }> =>
       ipcRenderer.invoke('screenshots:getScreenshotUrl', screenshotId),
+    deleteAll: (
+      userId: string
+    ): Promise<{ success: boolean; deleted_count: number; failed_count: number }> =>
+      ipcRenderer.invoke('screenshots:deleteAll', userId),
+    deleteOne: (screenshotId: string): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('screenshots:deleteOne', screenshotId),
+    download: (
+      screenshotId: string
+    ): Promise<{ ok: boolean; canceled?: boolean; filePath?: string }> =>
+      ipcRenderer.invoke('screenshots:download', screenshotId),
     onSettingsChanged: (callback: (settings: ScreenshotSettingsState) => void): (() => void) => {
       const listener = (_: IpcRendererEvent, settings: ScreenshotSettingsState): void =>
         callback(settings)
@@ -468,6 +592,90 @@ const api = {
       return () => {
         ipcRenderer.removeListener('screenshots:settingsChanged', listener)
       }
+    }
+  },
+
+  // Super Admin
+  superAdmin: {
+    dashboard: (): Promise<SuperAdminResult<SuperAdminDashboardStats>> =>
+      ipcRenderer.invoke('superAdmin:dashboard'),
+    listUsers: (
+      query?: SuperAdminUsersQuery
+    ): Promise<
+      SuperAdminResult<{ total: number; limit: number; offset: number; items: SuperAdminUserItem[] }>
+    > => ipcRenderer.invoke('superAdmin:listUsers', query),
+    updateUser: (
+      userId: string,
+      updates: {
+        name?: string
+        role?: 'admin' | 'manager' | 'employee'
+        is_active?: boolean
+        admin_id?: string | null
+      }
+    ): Promise<SuperAdminResult<{ user: SuperAdminUserItem }>> =>
+      ipcRenderer.invoke('superAdmin:updateUser', userId, updates),
+    blockUser: (
+      userId: string,
+      reason?: string
+    ): Promise<SuperAdminResult<{ user: SuperAdminUserItem }>> =>
+      ipcRenderer.invoke('superAdmin:blockUser', userId, reason),
+    unblockUser: (userId: string): Promise<SuperAdminResult<{ user: SuperAdminUserItem }>> =>
+      ipcRenderer.invoke('superAdmin:unblockUser', userId),
+    listAdmins: (): Promise<SuperAdminResult<{ admins: AdminWithDetails[] }>> =>
+      ipcRenderer.invoke('superAdmin:listAdmins'),
+    createAdmin: (input: {
+      email: string
+      name: string
+      password?: string
+    }): Promise<SuperAdminResult<{ admin: SuperAdminUserItem }>> =>
+      ipcRenderer.invoke('superAdmin:createAdmin', input),
+    updateAdmin: (
+      adminId: string,
+      updates: { name?: string; is_active?: boolean; scope_mode?: 'all' | 'assigned' }
+    ): Promise<SuperAdminResult<{ admin: SuperAdminUserItem }>> =>
+      ipcRenderer.invoke('superAdmin:updateAdmin', adminId, updates),
+    deactivateAdmin: (
+      adminId: string
+    ): Promise<SuperAdminResult<{ admin: SuperAdminUserItem; unassigned_count: number }>> =>
+      ipcRenderer.invoke('superAdmin:deactivateAdmin', adminId),
+    updateAdminPermissions: (
+      adminId: string,
+      permissions: Partial<AdminPermissions>
+    ): Promise<SuperAdminResult<{ permissions: AdminPermissions }>> =>
+      ipcRenderer.invoke('superAdmin:updateAdminPermissions', adminId, permissions),
+    assignUsers: (
+      adminId: string,
+      userIds: string[]
+    ): Promise<SuperAdminResult<{ assigned_count: number }>> =>
+      ipcRenderer.invoke('superAdmin:assignUsers', adminId, userIds),
+    listScreenshots: (
+      query?: SuperAdminScreenshotsQuery
+    ): Promise<
+      SuperAdminResult<{
+        from: string
+        to: string
+        total: number
+        limit: number
+        offset: number
+        items: SuperAdminScreenshotItem[]
+      }>
+    > => ipcRenderer.invoke('superAdmin:listScreenshots', query),
+    getScreenshotUrl: (
+      screenshotId: string
+    ): Promise<SuperAdminResult<{ url: string; expires_in_seconds: number }>> =>
+      ipcRenderer.invoke('superAdmin:getScreenshotUrl', screenshotId),
+    listAuditLogs: (query?: {
+      action?: string
+      actor_id?: string
+      limit?: number
+      offset?: number
+    }): Promise<SuperAdminResult<{ total: number; items: AuditLogItem[] }>> =>
+      ipcRenderer.invoke('superAdmin:listAuditLogs', query)
+  },
+
+  diagnostics: {
+    reportRendererError: (payload: { source: string; message: string; stack?: string }): void => {
+      ipcRenderer.send('renderer:logError', payload)
     }
   },
 

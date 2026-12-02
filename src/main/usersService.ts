@@ -6,8 +6,9 @@ import {
   markSessionExpired,
   AuthStatus
 } from './auth'
+import { logError, logWarn } from './logger'
 
-export type UserRole = 'admin' | 'manager' | 'employee'
+export type UserRole = 'super_admin' | 'admin' | 'manager' | 'employee'
 
 export interface TeamUser {
   id: string
@@ -72,7 +73,10 @@ export function _setUsersServiceDepsForTest(overrides?: UsersServiceDeps): void 
 }
 
 export function canManageUsers(status: AuthStatus): boolean {
-  return Boolean(status.authenticated && status.user?.role === 'admin')
+  return Boolean(
+    status.authenticated &&
+      (status.user?.role === 'admin' || status.user?.role === 'super_admin')
+  )
 }
 
 export function validateCreateUserInput(
@@ -171,9 +175,33 @@ export function validateUpdateUserInput(
   return { valid: true, userId: userId.trim(), normalized }
 }
 
+function buildUsersHttpErrorMessage(
+  action: string,
+  method: string,
+  path: string,
+  status: number,
+  serverError?: string
+): string {
+  const detail = serverError ? ` (${serverError})` : ''
+  const msg = `${action} failed: ${method} ${path} -> HTTP ${status}${detail}`
+  if (status >= 500) {
+    logError('usersService', msg)
+  } else {
+    logWarn('usersService', msg)
+  }
+  if (serverError) {
+    return `${action} failed: ${serverError}`
+  }
+  if (status === 404) {
+    return `${action} failed: endpoint or user not found (HTTP 404).`
+  }
+  return `${action} failed (HTTP ${status}).`
+}
+
 async function fetchUsersApi<T>(
   path: string,
   method: 'GET' | 'POST' | 'PATCH',
+  action: string,
   body?: unknown
 ): Promise<UsersResult<T>> {
   const status = deps.getAuthStatus()
@@ -212,7 +240,8 @@ async function fetchUsersApi<T>(
   let res: Response
   try {
     res = await doFetch(token)
-  } catch {
+  } catch (err) {
+    logError('usersService', `${action} failed: ${method} ${path} -> network error`, err)
     return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
   }
 
@@ -232,13 +261,14 @@ async function fetchUsersApi<T>(
   }
 
   if (!res.ok) {
-    let msg = `Request failed (HTTP ${res.status})`
+    let serverError: string | undefined
     try {
       const errBody = (await res.json()) as { error?: string }
-      if (errBody?.error) msg = errBody.error
+      if (errBody?.error) serverError = errBody.error
     } catch {
       // ignore parse error
     }
+    const msg = buildUsersHttpErrorMessage(action, method, path, res.status, serverError)
     return { ok: false, error: { status: res.status, message: msg } }
   }
 
@@ -247,7 +277,7 @@ async function fetchUsersApi<T>(
 }
 
 export async function listUsers(): Promise<UsersResult<TeamUser[]>> {
-  const res = await fetchUsersApi<{ users: TeamUser[] }>('/api/users', 'GET')
+  const res = await fetchUsersApi<{ users: TeamUser[] }>('/api/users', 'GET', 'Load team users')
   if (!res.ok) return res
   return { ok: true, data: Array.isArray(res.data?.users) ? res.data.users : [] }
 }
@@ -258,7 +288,12 @@ export async function createUser(input: CreateUserInput): Promise<UsersResult<Te
     return { ok: false, error: validation.error }
   }
 
-  const res = await fetchUsersApi<{ user: TeamUser }>('/api/users', 'POST', validation.normalized)
+  const res = await fetchUsersApi<{ user: TeamUser }>(
+    '/api/users',
+    'POST',
+    'Create user',
+    validation.normalized
+  )
   if (!res.ok) return res
   return { ok: true, data: res.data.user }
 }
@@ -288,6 +323,7 @@ export async function updateUser(
   const res = await fetchUsersApi<{ user: TeamUser }>(
     `/api/users/${validation.userId}`,
     'PATCH',
+    'Update user',
     validation.normalized
   )
   if (!res.ok) return res
@@ -311,6 +347,7 @@ export async function resetUserPassword(
   const res = await fetchUsersApi<{ success: boolean }>(
     `/api/users/${userId.trim()}/reset-password`,
     'POST',
+    'Reset user password',
     { temporary_password: temporaryPassword }
   )
   if (!res.ok) return res

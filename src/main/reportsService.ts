@@ -6,6 +6,7 @@ import {
   markSessionExpired,
   AuthStatus
 } from './auth'
+import { logError, logWarn } from './logger'
 
 const MAX_RANGE_MS = 366 * 24 * 60 * 60 * 1000
 const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/
@@ -128,7 +129,11 @@ export function _setReportsServiceDepsForTest(overrides?: ReportsServiceDeps): v
 
 export function canAccessReports(status: AuthStatus): boolean {
   if (!status.authenticated || !status.user) return false
-  return status.user.role === 'admin' || status.user.role === 'manager'
+  return (
+    status.user.role === 'admin' ||
+    status.user.role === 'manager' ||
+    status.user.role === 'super_admin'
+  )
 }
 
 export function validateReportParams(
@@ -209,6 +214,36 @@ export function validateReportParams(
   }
 }
 
+const REPORT_ACTION_LABELS: Record<'summary' | 'by-user' | 'by-project' | 'by-day', string> = {
+  summary: 'Load report summary',
+  'by-user': 'Load user report',
+  'by-project': 'Load project report',
+  'by-day': 'Load daily report'
+}
+
+function buildReportHttpErrorMessage(
+  action: string,
+  method: string,
+  path: string,
+  status: number,
+  serverError?: string
+): string {
+  const detail = serverError ? ` (${serverError})` : ''
+  const msg = `${action} failed: ${method} ${path} -> HTTP ${status}${detail}`
+  if (status >= 500) {
+    logError('reportsService', msg)
+  } else {
+    logWarn('reportsService', msg)
+  }
+  if (serverError) {
+    return `${action} failed: ${serverError}`
+  }
+  if (status === 404) {
+    return `${action} failed: endpoint or resource not found (HTTP 404). Check that the server is running the latest version.`
+  }
+  return `${action} failed (HTTP ${status}).`
+}
+
 async function fetchReport<T>(
   endpoint: 'summary' | 'by-user' | 'by-project' | 'by-day',
   rawParams: ReportsQueryParams
@@ -217,7 +252,7 @@ async function fetchReport<T>(
   if (!status.authenticated || !status.user) {
     return { ok: false, error: { status: 401, message: 'Not authenticated.' } }
   }
-  if (status.user.role !== 'admin' && status.user.role !== 'manager') {
+  if (!canAccessReports(status)) {
     return {
       ok: false,
       error: { status: 403, message: 'Forbidden: dashboard access requires admin or manager role.' }
@@ -263,7 +298,8 @@ async function fetchReport<T>(
   let res: Response
   try {
     res = await doFetch(token)
-  } catch {
+  } catch (err) {
+    logError('reportsService', `${REPORT_ACTION_LABELS[endpoint]} failed: GET /api/reports/${endpoint} -> network error`, err)
     return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
   }
 
@@ -283,13 +319,21 @@ async function fetchReport<T>(
   }
 
   if (!res.ok) {
-    let msg = `Request failed (HTTP ${res.status})`
+    let serverError: string | undefined
     try {
       const errBody = (await res.json()) as { error?: string }
-      if (errBody?.error) msg = errBody.error
+      if (errBody?.error) serverError = errBody.error
     } catch {
       // ignore parse error
     }
+    const action = REPORT_ACTION_LABELS[endpoint]
+    const msg = buildReportHttpErrorMessage(
+      action,
+      'GET',
+      `/api/reports/${endpoint}`,
+      res.status,
+      serverError
+    )
     return { ok: false, error: { status: res.status, message: msg } }
   }
 
@@ -388,7 +432,8 @@ export async function fetchUserDetails(
   let res: Response
   try {
     res = await doFetch(token)
-  } catch {
+  } catch (err) {
+    logError('reportsService', 'Load user activity details failed: GET /api/entries -> network error', err)
     return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
   }
 
@@ -407,7 +452,21 @@ export async function fetchUserDetails(
   }
 
   if (!res.ok) {
-    return { ok: false, error: { status: res.status, message: `Request failed (HTTP ${res.status})` } }
+    let serverError: string | undefined
+    try {
+      const errBody = (await res.json()) as { error?: string }
+      if (errBody?.error) serverError = errBody.error
+    } catch {
+      // ignore parse error
+    }
+    const msg = buildReportHttpErrorMessage(
+      'Load user activity details',
+      'GET',
+      '/api/entries',
+      res.status,
+      serverError
+    )
+    return { ok: false, error: { status: res.status, message: msg } }
   }
 
   interface RawEntry {
