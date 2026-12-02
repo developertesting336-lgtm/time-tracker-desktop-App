@@ -72,3 +72,27 @@
     rgba(245, 158, 11, 0.18) 12px
   );
 }
+
+/* Thin dark horizontal scrollbar for screenshot thumbnail strip */
+.screenshot-strip-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) var(--bg-app);
+}
+
+.screenshot-strip-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.screenshot-strip-scroll::-webkit-scrollbar-track {
+  background: var(--bg-app);
+  border-radius: var(--radius-full);
+}
+
+.screenshot-strip-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: var(--radius-full);
+}
+
+.screenshot-strip-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}

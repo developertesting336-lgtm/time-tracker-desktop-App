@@ -25,8 +25,10 @@ import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
+import { AccountBlockedPage } from './pages/AccountBlockedPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
 import { ProjectsView } from './pages/dashboard/ProjectsView'
+import { SuperAdminDashboard } from './pages/superadmin/SuperAdminDashboard'
 
 type AdminSubSection = 'overview' | 'projects'
 
@@ -409,9 +411,14 @@ function App(): React.JSX.Element {
     return () => unsubscribe()
   }, [])
 
-  // Subscribe to Auth changes & unauthorized events
+  // Subscribe to Auth changes, blocked & unauthorized events
   useEffect(() => {
     const unsubUnauthorized = window.api?.auth?.onUnauthorized?.(() => {
+      if (isMountedRef.current) {
+        refreshAuthStatus()
+      }
+    })
+    const unsubBlocked = window.api?.auth?.onBlocked?.(() => {
       if (isMountedRef.current) {
         refreshAuthStatus()
       }
@@ -427,6 +434,7 @@ function App(): React.JSX.Element {
 
     return () => {
       unsubUnauthorized?.()
+      unsubBlocked?.()
       unsubChanged?.()
     }
   }, [refreshAuthStatus])
@@ -631,6 +639,15 @@ function App(): React.JSX.Element {
     return <div className="h-screen w-screen bg-[#090a0f]" />
   }
 
+  if (authStatus.blocked && !showReauthLogin) {
+    return (
+      <AccountBlockedPage
+        authStatus={authStatus}
+        onSwitchAccount={() => setShowReauthLogin(true)}
+      />
+    )
+  }
+
   const timerActive = timerState.status === 'running' || timerState.status === 'paused'
   const mustShowLogin =
     showReauthLogin ||
@@ -662,7 +679,13 @@ function App(): React.JSX.Element {
   const isAdminOrManager =
     Boolean(authStatus.authenticated) &&
     (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
-  const effectiveTab: NavTab = currentTab === 'admin' && !isAdminOrManager ? 'dashboard' : currentTab
+  const isSuperAdmin =
+    Boolean(authStatus.authenticated) && authStatus.user?.role === 'super_admin'
+  const effectiveTab: NavTab =
+    (currentTab === 'admin' && !isAdminOrManager) ||
+    (currentTab === 'superadmin' && !isSuperAdmin)
+      ? 'dashboard'
+      : currentTab
 
   return (
     <AppShell
@@ -738,6 +761,8 @@ function App(): React.JSX.Element {
           {adminSection === 'projects' && <ProjectsView />}
         </div>
       )}
+
+      {effectiveTab === 'superadmin' && isSuperAdmin && <SuperAdminDashboard />}
     </AppShell>
   )
 }

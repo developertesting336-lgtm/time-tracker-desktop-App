@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Clock, BarChart2, Camera, X, AlertCircle } from 'lucide-react'
+import { Clock, BarChart2, X, AlertCircle } from 'lucide-react'
 import { UserDetailsResponse } from '../../../../preload'
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
@@ -15,8 +15,6 @@ interface UserDetailsModalProps {
   user: UserDetailsTarget | null
   onClose: () => void
 }
-
-const DISABLED_TOOLTIP = "Screenshot capture isn't enabled yet"
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -120,15 +118,6 @@ function UserDetailsContent({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled
-            title={DISABLED_TOOLTIP}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-medium border border-[var(--color-success)]/40 bg-[var(--color-success-bg)] text-[var(--color-success)] opacity-50 cursor-not-allowed"
-          >
-            <Camera className="w-3.5 h-3.5" />
-            <span>Take Screenshot</span>
-          </button>
-          <button
-            type="button"
             onClick={onClose}
             aria-label="Close modal"
             className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-colors"
@@ -201,13 +190,12 @@ function UserDetailsContent({
                               </td>
                               <td className="px-4 py-2.5 whitespace-nowrap">
                                 <span
-                                  className={`px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-medium border ${
-                                    s.status === 'running'
-                                      ? 'bg-[var(--color-success-bg)] text-[var(--color-success)] border-[var(--color-success)]/30'
-                                      : s.status === 'paused'
-                                        ? 'bg-[var(--color-warning-bg)] text-[var(--color-warning)] border-[var(--color-warning)]/30'
-                                        : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                                  }`}
+                                  className={`px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-medium border ${s.status === 'running'
+                                    ? 'bg-[var(--color-success-bg)] text-[var(--color-success)] border-[var(--color-success)]/30'
+                                    : s.status === 'paused'
+                                      ? 'bg-[var(--color-warning-bg)] text-[var(--color-warning)] border-[var(--color-warning)]/30'
+                                      : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+                                    }`}
                                 >
                                   {s.status}
                                 </span>

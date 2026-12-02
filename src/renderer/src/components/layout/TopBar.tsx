@@ -2,7 +2,7 @@ import React from 'react'
 import { CloudCheck, RefreshCw, AlertCircle, ShieldAlert, LogOut } from 'lucide-react'
 import { SyncStateSnapshot, AuthStatus, TimerStatus } from '../../../../preload'
 
-export type NavTab = 'dashboard' | 'timeline' | 'account' | 'admin'
+export type NavTab = 'dashboard' | 'timeline' | 'account' | 'admin' | 'superadmin'
 
 interface TopBarProps {
   currentTab: NavTab
@@ -44,12 +44,15 @@ export function TopBar({
   const canAccessAdmin =
     Boolean(authStatus?.authenticated) &&
     (authStatus?.user?.role === 'admin' || authStatus?.user?.role === 'manager')
+  const canAccessSuperAdmin =
+    Boolean(authStatus?.authenticated) && authStatus?.user?.role === 'super_admin'
 
   const tabs: Array<{ id: NavTab; label: string }> = [
     { id: 'dashboard', label: 'Tracker' },
     { id: 'timeline', label: 'Timeline' },
     { id: 'account', label: 'Account' },
-    ...(canAccessAdmin ? [{ id: 'admin' as const, label: 'Admin Panel' }] : [])
+    ...(canAccessAdmin ? [{ id: 'admin' as const, label: 'Admin Panel' }] : []),
+    ...(canAccessSuperAdmin ? [{ id: 'superadmin' as const, label: 'Superadmin Console' }] : [])
   ]
 
   return (
@@ -58,15 +61,20 @@ export function TopBar({
       <nav className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
         {tabs.map((tab) => {
           const isActive = currentTab === tab.id
+          const isSuperAdminTab = tab.id === 'superadmin'
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => onSelectTab(tab.id)}
               className={`px-3.5 py-2 rounded-[var(--radius-sm)] text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                isActive
-                  ? 'bg-[var(--accent-primary)] text-white shadow-[var(--shadow-sm)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                isSuperAdminTab
+                  ? isActive
+                    ? 'bg-[#635bff] text-white shadow-[var(--shadow-sm)]'
+                    : 'bg-[#635bff]/20 text-[#c7c3ff] border border-[#635bff]/40 hover:bg-[#635bff]/30'
+                  : isActive
+                    ? 'bg-[var(--accent-primary)] text-white shadow-[var(--shadow-sm)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
               }`}
             >
               {tab.label}
@@ -134,7 +142,7 @@ export function TopBar({
                   {authStatus.user.name}
                 </span>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/30">
-                  {authStatus.user.role}
+                  {authStatus.user.role === 'super_admin' ? 'SUPERADMIN' : authStatus.user.role}
                 </span>
               </div>
               <div className="text-[11px] text-[var(--text-muted)] truncate max-w-[160px]">
