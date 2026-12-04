@@ -88,7 +88,7 @@ export function OverviewView({
   const [fromDate, setFromDate] = useState(initialRange.from)
   const [toDate, setToDate] = useState(initialRange.to)
   const [searchQuery, setSearchQuery] = useState('')
-  const debouncedSearch = useDebouncedValue(searchQuery, 200)
+  const debouncedSearch = useDebouncedValue(searchQuery, 300)
   const [page, setPage] = useState(1)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [editingUser, setEditingUser] = useState<EditableUserTarget | null>(null)
@@ -100,19 +100,33 @@ export function OverviewView({
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
   const [byUserToday, setByUserToday] = useState<ReportByUserItem[]>([])
   const [teamUsers, setTeamUsers] = useState<TeamUser[] | null>(null)
-  const [loading, setLoading] = useState(true)
-  const loadingRef = useRef(false)
+  const [initialLoading, setInitialLoading] = useState(true)
+  const [isFetching, setIsFetching] = useState(false)
+  const isMountedRef = useRef(true)
+  const hasLoadedRef = useRef(false)
+  const requestIdRef = useRef(0)
+  const inFlightCountRef = useRef(0)
   const lastLoadAtRef = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
 
+  useEffect(() => {
+    isMountedRef.current = true
+    return () => {
+      isMountedRef.current = false
+    }
+  }, [])
+
   const loadOverview = useCallback(
-    async (options?: { silent?: boolean }): Promise<void> => {
-      if (loadingRef.current) return
+    async (options?: { silent?: boolean; showFetching?: boolean }): Promise<void> => {
       const silent = options?.silent ?? false
-      loadingRef.current = true
+      const showFetching = options?.showFetching ?? !silent
+      const reqId = ++requestIdRef.current
+      inFlightCountRef.current += 1
+      if (showFetching && hasLoadedRef.current) {
+        setIsFetching(true)
+      }
       if (!silent) {
-        setLoading(true)
         setError(null)
       }
       try {
@@ -136,6 +150,8 @@ export function OverviewView({
           isAdmin ? window.api.users.list() : Promise.resolve(null)
         ])
 
+        if (!isMountedRef.current || reqId !== requestIdRef.current) return
+
         if (!summaryRes.ok) {
           if (!silent) {
             setError(summaryRes.error.message)
@@ -151,16 +167,18 @@ export function OverviewView({
           setTeamUsers(usersRes.ok ? usersRes.data : null)
         }
 
+        hasLoadedRef.current = true
         setLastUpdatedAt(new Date())
       } catch (err) {
-        if (!silent) {
+        if (isMountedRef.current && reqId === requestIdRef.current && !silent) {
           setError(err instanceof Error ? err.message : 'Failed to load overview.')
         }
       } finally {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1)
         lastLoadAtRef.current = Date.now()
-        loadingRef.current = false
-        if (!silent) {
-          setLoading(false)
+        if (isMountedRef.current && reqId === requestIdRef.current) {
+          setIsFetching(false)
+          setInitialLoading(false)
         }
       }
     },
@@ -170,7 +188,7 @@ export function OverviewView({
   useEffect(() => {
     if (!canAutoRefresh) return
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !loadingRef.current) {
+      if (document.visibilityState === 'visible' && inFlightCountRef.current === 0) {
         void loadOverview({ silent: true })
       }
     }, 60_000)
@@ -178,7 +196,7 @@ export function OverviewView({
     const handleVisibilityChange = (): void => {
       if (
         document.visibilityState === 'visible' &&
-        !loadingRef.current &&
+        inFlightCountRef.current === 0 &&
         Date.now() - lastLoadAtRef.current > 60_000
       ) {
         void loadOverview({ silent: true })
@@ -290,6 +308,11 @@ export function OverviewView({
   const PAGE_SIZE = 10
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(totalPages)
+    }
+  }, [page, totalPages])
   const pagedRows = useMemo(() => {
     const start = (safePage - 1) * PAGE_SIZE
     return filteredRows.slice(start, start + PAGE_SIZE)
@@ -319,7 +342,7 @@ export function OverviewView({
       <DashboardTopBar
         title="Admin Dashboard & Team Activity"
         subtitle={`Monitor real-time tracking status, clicks, keystrokes, and work time (${userTimeZone}).`}
-        loading={loading}
+        loading={initialLoading || isFetching}
         lastUpdatedAt={lastUpdatedAt}
         onRefresh={() => void loadOverview()}
         onAddNewUser={
@@ -339,7 +362,7 @@ export function OverviewView({
         </div>
       )}
 
-      {!error && loading && !summary ? (
+      {!error && initialLoading && !summary ? (
         <div className="space-y-4" aria-busy="true" aria-label="Loading dashboard">
           <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-[var(--grid-gap)]">
             {[0, 1, 2, 3].map((idx) => (
@@ -379,7 +402,7 @@ export function OverviewView({
             </CardContent>
           </Card>
         </div>
-      ) : !error && summary ? (
+      ) : summary ? (
         <div className="space-y-4">
           {/* Four KPI Cards */}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-[var(--grid-gap)]">
@@ -492,6 +515,7 @@ export function OverviewView({
                         type="button"
                         onClick={() => {
                           setPreset(p.id)
+                          setPage(1)
                           if (p.id !== 'custom') {
                             const r = getLocalDateRangeForPreset(p.id)
                             setFromDate(r.from)
@@ -516,6 +540,7 @@ export function OverviewView({
                         value={fromDate}
                         onChange={(e) => {
                           setPreset('custom')
+                          setPage(1)
                           setFromDate(e.target.value)
                         }}
                         className="px-2 py-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)]"
@@ -527,6 +552,7 @@ export function OverviewView({
                         value={toDate}
                         onChange={(e) => {
                           setPreset('custom')
+                          setPage(1)
                           setToDate(e.target.value)
                         }}
                         className="px-2 py-1 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)]"
@@ -535,6 +561,15 @@ export function OverviewView({
                   )}
                 </div>
               </div>
+
+              {isFetching && !initialLoading && (
+                <div
+                  aria-label="Refreshing team activity"
+                  className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
+                >
+                  <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
+                </div>
+              )}
 
               {filteredRows.length === 0 ? (
                 <div className="py-12 px-4 text-center space-y-2">
@@ -581,7 +616,11 @@ export function OverviewView({
                           </th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[var(--border-subtle)]">
+                      <tbody
+                        className={`divide-y divide-[var(--border-subtle)] transition-opacity duration-150 ${
+                          isFetching && !initialLoading ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
                         {pagedRows.map((row) => {
                           const isSelf = row.userId === currentUserId
                           const handle = getHandle(row.email, row.name)
@@ -913,18 +952,18 @@ export function OverviewView({
           <CreateUserModal
             open={showCreateModal}
             onClose={() => setShowCreateModal(false)}
-            onCreated={() => void loadOverview()}
+            onCreated={() => void loadOverview({ silent: true, showFetching: true })}
           />
           <EditUserModal
             user={editingUser}
             currentUserId={currentUserId}
             onClose={() => setEditingUser(null)}
-            onSaved={() => void loadOverview()}
+            onSaved={() => void loadOverview({ silent: true, showFetching: true })}
           />
           <DeactivateUserModal
             user={deactivatingUser}
             onClose={() => setDeactivatingUser(null)}
-            onDeactivated={() => void loadOverview()}
+            onDeactivated={() => void loadOverview({ silent: true, showFetching: true })}
           />
         </>
       )}
