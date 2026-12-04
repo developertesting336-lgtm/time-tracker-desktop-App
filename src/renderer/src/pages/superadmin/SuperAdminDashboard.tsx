@@ -425,7 +425,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
             onClick={() => setShowAddEmployee(true)}
           >
             <UserPlus className="w-3.5 h-3.5" />
-            Add Employee
+            Add User
           </Button>
         </div>
       </div>
@@ -466,7 +466,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
             <div className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 flex items-start justify-between">
               <div>
                 <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                  Total Employees
+                  Team Members
                 </p>
                 <div className="flex items-baseline gap-2 mt-2">
                   <span className="text-2xl font-bold text-[var(--text-primary)] tabular-nums">
@@ -532,7 +532,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
             </span>
           </div>
           <p className="text-xs text-[var(--text-secondary)]">
-            Blocking an administrator automatically blocks all employees managed by them.
+            Blocking an administrator automatically blocks all team members managed by them.
             Unblocking restores only cascade-blocked users.
           </p>
         </div>
@@ -599,7 +599,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                       <strong className="text-[var(--text-primary)] font-semibold">
                         {admin.assigned_users_count}
                       </strong>{' '}
-                      managed employees
+                      managed members
                     </span>
                     <span className="flex items-center gap-1.5 text-emerald-400 tabular-nums">
                       <Clock className="w-3.5 h-3.5" />
@@ -688,7 +688,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-[#a5a0ff]" />
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              All Managed Employees
+              All Managed Accounts
             </h2>
             <span className="text-[0.6875rem] font-medium px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
               {users.length} of {usersTotal}
@@ -736,7 +736,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Search employees..."
+                placeholder="Search accounts..."
                 className="h-9 pl-8 pr-3 w-56 rounded-[var(--radius-md)] bg-[var(--bg-input)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#635bff]"
               />
             </div>
@@ -746,7 +746,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
         <div className="overflow-x-auto relative">
           {isFetchingUsers && !initialLoading && (
             <div
-              aria-label="Loading employees page"
+              aria-label="Loading accounts page"
               className="h-0.5 w-full bg-[#635bff]/20 overflow-hidden"
             >
               <div className="h-full w-1/3 bg-[#635bff] animate-pulse" />
@@ -755,7 +755,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                <th className="py-3 px-4">Employee</th>
+                <th className="py-3 px-4">Account</th>
                 <th className="py-3 px-4">Assigned Admin</th>
                 <th className="py-3 px-4">Account Status</th>
                 <th className="py-3 px-4">Today (by start time)</th>
@@ -783,7 +783,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                     colSpan={7}
                     className="py-10 px-4 text-center text-sm text-[var(--text-secondary)]"
                   >
-                    No employees match the current filter.
+                    No accounts match the current filter.
                   </td>
                 </tr>
               ) : (
@@ -815,7 +815,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                               <span className="font-semibold text-[var(--text-primary)] truncate">
                                 {user.name}
                               </span>
-                              {user.role !== 'employee' && (
+                              {user.role !== 'user' && (
                                 <span className="text-[0.5625rem] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
                                   {user.role}
                                 </span>
@@ -973,7 +973,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                 <strong className="text-[var(--text-primary)]">
                   {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, usersTotal)}
                 </strong>{' '}
-                of {usersTotal} {debouncedSearch ? 'matching employees' : 'employees'}
+                of {usersTotal} {debouncedSearch ? 'matching accounts' : 'accounts'}
               </>
             )}
           </span>

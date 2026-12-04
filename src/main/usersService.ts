@@ -9,7 +9,7 @@ import {
 } from './auth'
 import { logError, logWarn } from './logger'
 
-export type UserRole = 'super_admin' | 'admin' | 'manager' | 'employee'
+export type UserRole = 'super_admin' | 'admin' | 'manager' | 'user'
 
 export interface TeamUser {
   id: string
@@ -54,7 +54,7 @@ export interface UsersServiceDeps {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const VALID_ROLES = new Set<UserRole>(['admin', 'manager', 'employee'])
+const VALID_ROLES = new Set<UserRole>(['admin', 'manager', 'user'])
 
 let deps: Required<UsersServiceDeps> = createDefaultDeps()
 
@@ -101,7 +101,7 @@ export function validateCreateUserInput(
   if (!VALID_ROLES.has(role)) {
     return {
       valid: false,
-      error: { status: 400, message: 'Role must be admin, manager, or employee.' }
+      error: { status: 400, message: 'Role must be admin, manager, or user.' }
     }
   }
   if (tempPassword.length > 0 && tempPassword.length < 12) {
@@ -110,7 +110,7 @@ export function validateCreateUserInput(
       error: { status: 400, message: 'Password must be at least 12 characters.' }
     }
   }
-  if (tempPassword.length === 0 && role !== 'employee') {
+  if (tempPassword.length === 0 && role !== 'user') {
     return {
       valid: false,
       error: { status: 400, message: 'Admins and managers must have a personal password.' }
@@ -155,7 +155,7 @@ export function validateUpdateUserInput(
     if (!VALID_ROLES.has(obj.role as UserRole)) {
       return {
         valid: false,
-        error: { status: 400, message: 'Role must be admin, manager, or employee.' }
+        error: { status: 400, message: 'Role must be admin, manager, or user.' }
       }
     }
     normalized.role = obj.role as UserRole

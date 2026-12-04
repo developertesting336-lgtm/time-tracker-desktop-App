@@ -78,7 +78,7 @@ describe('reportsService', () => {
     expect(
       canAccessReports({
         authenticated: true,
-        user: { id: 'u1', email: 'e@example.com', name: 'Emp', role: 'employee' }
+        user: { id: 'u1', email: 'e@example.com', name: 'Emp', role: 'user' }
       })
     ).toBe(false)
     expect(
@@ -99,7 +99,7 @@ describe('reportsService', () => {
     _setReportsServiceDepsForTest({
       getAuthStatus: () => ({
         authenticated: true,
-        user: { id: 'u1', email: 'e@example.com', name: 'Emp', role: 'employee' }
+        user: { id: 'u1', email: 'e@example.com', name: 'Emp', role: 'user' }
       }),
       getAccessToken,
       fetchFn

@@ -102,7 +102,7 @@ describe('Persistent session & cross-platform tokenStorage', () => {
         id: 'u-1',
         email: 'user@example.com',
         name: 'Test User',
-        role: 'employee',
+        role: 'user',
         mustChangePassword: false
       })
     )
@@ -168,7 +168,7 @@ describe('Persistent session & cross-platform tokenStorage', () => {
         id: 'u-1',
         email: 'user@example.com',
         name: 'Test User',
-        role: 'employee',
+        role: 'user',
         mustChangePassword: false
       })
     )
@@ -214,7 +214,7 @@ describe('Persistent session & cross-platform tokenStorage', () => {
           },
           getAuthStatus: () => ({
             authenticated: true,
-            user: { id: 'u-1', email: 'u@e.com', name: 'U', role: 'employee' },
+            user: { id: 'u-1', email: 'u@e.com', name: 'U', role: 'user' },
             mustChangePassword: false,
             serverUrl: 'http://localhost:3000',
             sessionExpired: false,

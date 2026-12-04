@@ -106,7 +106,7 @@ describe('admin-controlled silent screenshot capture', () => {
     _setScreenshotServiceDepsForTest({
       getAuthStatus: () => ({
         authenticated: true,
-        user: { id: EMP_ID, email: 'emp@example.com', name: 'Emp', role: 'employee' },
+        user: { id: EMP_ID, email: 'emp@example.com', name: 'Emp', role: 'user' },
         mustChangePassword: false,
         serverUrl: 'http://localhost:3000',
         sessionExpired: false,

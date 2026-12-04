@@ -222,7 +222,7 @@ export function AddEmployeeModal({
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [role, setRole] = useState<'employee' | 'manager'>('employee')
+  const [role, setRole] = useState<'user' | 'manager'>('user')
   const [assignedAdminId, setAssignedAdminId] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -234,7 +234,7 @@ export function AddEmployeeModal({
     setEmail('')
     setPassword('')
     setShowPassword(false)
-    setRole('employee')
+    setRole('user')
     setAssignedAdminId('')
     setError(null)
     onClose()
@@ -257,7 +257,7 @@ export function AddEmployeeModal({
       setError('Password must be at least 12 characters.')
       return
     }
-    if (password.length === 0 && role !== 'employee') {
+    if (password.length === 0 && role !== 'user') {
       setError('Managers must have a personal password (min 12 chars).')
       return
     }
@@ -294,21 +294,21 @@ export function AddEmployeeModal({
       onCreated()
     } catch (err) {
       setPassword('')
-      setError(err instanceof Error ? err.message : 'Failed to create employee.')
+      setError(err instanceof Error ? err.message : 'Failed to create user.')
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <Modal open={open} onClose={handleClose} ariaLabel="Add Employee" maxWidthClass="max-w-md">
+    <Modal open={open} onClose={handleClose} ariaLabel="Add User" maxWidthClass="max-w-md">
       <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[var(--accent-muted)] text-[var(--accent-text)] flex items-center justify-center">
               <UserPlus className="w-4 h-4" />
             </div>
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">Add Employee</h2>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">Add User</h2>
           </div>
           <button
             type="button"
@@ -362,7 +362,7 @@ export function AddEmployeeModal({
                 disabled={submitting}
                 className="w-full h-11 px-3.5 pr-10 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
                 placeholder={
-                  role === 'employee'
+                  role === 'user'
                     ? 'Leave blank to use default password'
                     : 'Enter personal password (min 12 chars)'
                 }
@@ -385,12 +385,12 @@ export function AddEmployeeModal({
               </label>
               <select
                 value={role}
-                onChange={(e) => setRole(e.target.value as 'employee' | 'manager')}
+                onChange={(e) => setRole(e.target.value as 'user' | 'manager')}
                 disabled={submitting}
                 className="w-full h-11 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] [color-scheme:dark]"
               >
-                <option value="employee" className="bg-[#0f1118] text-[var(--text-primary)]">
-                  Employee
+                <option value="user" className="bg-[#0f1118] text-[var(--text-primary)]">
+                  User
                 </option>
                 <option value="manager" className="bg-[#0f1118] text-[var(--text-primary)]">
                   Manager
@@ -426,7 +426,7 @@ export function AddEmployeeModal({
             Cancel
           </Button>
           <Button type="submit" variant="primary" isLoading={submitting} disabled={submitting}>
-            Create Employee
+            Create User
           </Button>
         </div>
       </form>
@@ -447,7 +447,7 @@ export function EditUserOrAdminModal({
 }): React.JSX.Element | null {
   const { showToast } = useToast()
   const [name, setName] = useState('')
-  const [role, setRole] = useState<'admin' | 'manager' | 'employee'>('employee')
+  const [role, setRole] = useState<'admin' | 'manager' | 'user'>('user')
   const [isActive, setIsActive] = useState(true)
   const [adminId, setAdminId] = useState<string>('')
   const [newPassword, setNewPassword] = useState('')
@@ -460,7 +460,7 @@ export function EditUserOrAdminModal({
   useEffect(() => {
     if (!target) return
     setName(target.name)
-    if (target.role === 'admin' || target.role === 'manager' || target.role === 'employee') {
+    if (target.role === 'admin' || target.role === 'manager' || target.role === 'user') {
       setRole(target.role)
     }
     setIsActive(target.is_active)
@@ -620,15 +620,15 @@ export function EditUserOrAdminModal({
             <select
               value={role}
               onChange={(e) => {
-                const nextRole = e.target.value as 'admin' | 'manager' | 'employee'
+                const nextRole = e.target.value as 'admin' | 'manager' | 'user'
                 setRole(nextRole)
                 if (nextRole === 'admin') setAdminId('')
               }}
               disabled={submitting || resettingPassword}
               className="w-full h-11 px-3 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] [color-scheme:dark]"
             >
-              <option value="employee" className="bg-[#0f1118] text-[var(--text-primary)]">
-                Employee
+              <option value="user" className="bg-[#0f1118] text-[var(--text-primary)]">
+                User
               </option>
               <option value="manager" className="bg-[#0f1118] text-[var(--text-primary)]">
                 Manager
@@ -678,7 +678,7 @@ export function EditUserOrAdminModal({
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               Password (leave blank to use the default password)
             </label>
-            {role === 'employee' && (
+            {role === 'user' && (
               <Button
                 type="button"
                 variant="ghost"
@@ -827,7 +827,7 @@ export function ConfirmBlockModal({
             </p>
             {isAdmin && isBlock && (
               <p className="text-xs text-[var(--color-warning)] pt-1">
-                Cascade effect: {affectedCount ?? 0} assigned employee/manager account(s) managed by{' '}
+                Cascade effect: {affectedCount ?? 0} assigned user/manager account(s) managed by{' '}
                 {target.name} will also be blocked (users already individually blocked stay
                 unchanged). Unblocking this administrator later restores only cascade-blocked users.
               </p>
@@ -1079,7 +1079,7 @@ export function AdminEmployeePickerModal({
     <Modal
       open={true}
       onClose={onClose}
-      ariaLabel={`Select employee for ${admin.name}`}
+      ariaLabel={`Select team member for ${admin.name}`}
       maxWidthClass="max-w-md"
     >
       <div className="p-6 space-y-4">
@@ -1101,7 +1101,7 @@ export function AdminEmployeePickerModal({
         </div>
 
         <p className="text-xs text-[var(--text-secondary)]">
-          Choose a managed employee to open their screenshot viewer.
+          Choose a managed team member to open their screenshot viewer.
         </p>
 
         {loading ? (
@@ -1115,7 +1115,7 @@ export function AdminEmployeePickerModal({
           </div>
         ) : employees.length === 0 ? (
           <div className="py-8 text-center text-xs text-[var(--text-secondary)]">
-            No employees are currently assigned to this administrator.
+            No team members are currently assigned to this administrator.
           </div>
         ) : (
           <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
@@ -1181,7 +1181,7 @@ export function ConfirmDeactivateAdminModal({
               inactive and unassign{' '}
               <strong>
                 {admin.assigned_users_count}{' '}
-                {admin.assigned_users_count === 1 ? 'employee' : 'employees'}
+                {admin.assigned_users_count === 1 ? 'member' : 'members'}
               </strong>{' '}
               without deleting any history.
             </p>
@@ -1205,6 +1205,25 @@ export function ConfirmDeactivateAdminModal({
       </div>
     </Modal>
   )
+}
+
+function normalizeAuditMetadataValue(value: unknown): unknown {
+  if (value === 'employee') return 'user'
+  if (Array.isArray(value)) return value.map(normalizeAuditMetadataValue)
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = normalizeAuditMetadataValue(v)
+    }
+    return out
+  }
+  return value
+}
+
+function normalizeAuditMetadataForDisplay(
+  metadata: Record<string, unknown>
+): Record<string, unknown> {
+  return normalizeAuditMetadataValue(metadata) as Record<string, unknown>
 }
 
 export function AuditLogsModal({
@@ -1300,7 +1319,7 @@ export function AuditLogsModal({
                 </div>
                 {log.metadata && Object.keys(log.metadata).length > 0 && (
                   <pre className="text-[11px] text-[var(--text-muted)] bg-[var(--bg-app)] p-2 rounded overflow-x-auto">
-                    {JSON.stringify(log.metadata)}
+                    {JSON.stringify(normalizeAuditMetadataForDisplay(log.metadata))}
                   </pre>
                 )}
               </div>
@@ -1781,7 +1800,7 @@ export function DefaultPasswordModal({
             ? 'Checking status...'
             : isSet && updatedAt
               ? `Last changed: ${new Date(updatedAt).toLocaleString()}`
-              : 'Not configured yet. Employees created with a blank password will use this shared password.'}
+              : 'Not configured yet. Users created with a blank password will use this shared password.'}
         </p>
 
         {error && (

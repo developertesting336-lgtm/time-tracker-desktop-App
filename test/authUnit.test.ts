@@ -164,7 +164,7 @@ describe('auth & tokenStorage unit tests', () => {
           id: 'user-1',
           email: 'alice@example.com',
           name: 'Alice',
-          role: 'employee',
+          role: 'user',
           must_change_password: false
         },
         device_id: 'dev-1'
@@ -178,7 +178,7 @@ describe('auth & tokenStorage unit tests', () => {
       id: 'user-1',
       email: 'alice@example.com',
       name: 'Alice',
-      role: 'employee'
+      role: 'user'
     })
 
     // Access token never in settingsStore; refresh token only encrypted
@@ -221,7 +221,7 @@ describe('auth & tokenStorage unit tests', () => {
     settingsStore['current_user_id'] = 'user-1'
     settingsStore['current_user_email'] = 'alice@example.com'
     settingsStore['current_user_name'] = 'Alice'
-    settingsStore['current_user_role'] = 'employee'
+    settingsStore['current_user_role'] = 'user'
     storeRefreshToken(SECRET_REFRESH_1)
 
     let refreshCount = 0
@@ -288,7 +288,7 @@ describe('auth & tokenStorage unit tests', () => {
           id: 'user-1',
           email: 'alice@example.com',
           name: 'Alice',
-          role: 'employee',
+          role: 'user',
           must_change_password: false
         }
       })
@@ -349,7 +349,7 @@ describe('auth & tokenStorage unit tests', () => {
           id: 'user-1',
           email: 'alice@example.com',
           name: 'Alice',
-          role: 'employee',
+          role: 'user',
           must_change_password: false
         }
       })
@@ -374,7 +374,7 @@ describe('auth & tokenStorage unit tests', () => {
           id: 'user-2',
           email: 'bob@example.com',
           name: 'Bob',
-          role: 'employee',
+          role: 'user',
           must_change_password: false
         }
       })
@@ -407,7 +407,7 @@ describe('auth & tokenStorage unit tests', () => {
           id: 'user-1',
           email: 'alice@example.com',
           name: 'Alice',
-          role: 'employee',
+          role: 'user',
           must_change_password: true
         }
       })
@@ -423,5 +423,25 @@ describe('auth & tokenStorage unit tests', () => {
     const res = await changePassword(SECRET_PASSWORD, SECRET_NEW_PASSWORD)
     expect(res.success).toBe(true)
     expect(getAuthStatus().mustChangePassword).toBe(false)
+  })
+
+  it('normalizes legacy cached "employee" role to "user" on read without logging out', async () => {
+    storeRefreshToken(SECRET_REFRESH_1)
+    settingsStore['auth_user'] = JSON.stringify({
+      id: 'legacy-u-1',
+      email: 'legacy@example.com',
+      name: 'Legacy User',
+      role: 'employee',
+      mustChangePassword: false
+    })
+
+    const status = getAuthStatus()
+    expect(status.authenticated).toBe(true)
+    expect(status.user).toEqual({
+      id: 'legacy-u-1',
+      email: 'legacy@example.com',
+      name: 'Legacy User',
+      role: 'user'
+    })
   })
 })

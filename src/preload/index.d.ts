@@ -44,7 +44,7 @@ export interface ActivitySegment {
 
 export type SyncStatus = 'pending' | 'synced' | 'failed'
 
-export type UserRole = 'super_admin' | 'admin' | 'manager' | 'employee'
+export type UserRole = 'super_admin' | 'admin' | 'manager' | 'user'
 
 export interface AuthUser {
   id: string
@@ -257,7 +257,7 @@ export interface TeamUser {
   id: string
   email: string
   name: string
-  role: 'admin' | 'manager' | 'employee'
+  role: 'admin' | 'manager' | 'user'
   is_active: boolean
   must_change_password: boolean
   failed_login_count: number
@@ -515,7 +515,7 @@ export interface Api {
       userId: string,
       updates: {
         name?: string
-        role?: 'admin' | 'manager' | 'employee'
+        role?: 'admin' | 'manager' | 'user'
         is_active?: boolean
         admin_id?: string | null
       }

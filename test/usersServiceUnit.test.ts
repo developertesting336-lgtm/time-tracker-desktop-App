@@ -48,7 +48,7 @@ describe('usersService role gate and validation', () => {
     expect(
       canManageUsers({
         authenticated: true,
-        user: { id: OTHER_USER_ID, email: 'e@x.com', name: 'Emp', role: 'employee' }
+        user: { id: OTHER_USER_ID, email: 'e@x.com', name: 'Emp', role: 'user' }
       })
     ).toBe(false)
     expect(
@@ -67,7 +67,7 @@ describe('usersService role gate and validation', () => {
     const fetchFn = vi.fn()
     const getAccessToken = vi.fn()
 
-    for (const role of ['employee', 'manager'] as const) {
+    for (const role of ['user', 'manager'] as const) {
       _setUsersServiceDepsForTest({
         getAuthStatus: () => ({
           authenticated: true,
@@ -91,7 +91,7 @@ describe('usersService role gate and validation', () => {
       validateCreateUserInput({
         email: 'bad-email',
         name: 'Jane',
-        role: 'employee',
+        role: 'user',
         temporary_password: 'longenoughpassword'
       }).valid
     ).toBe(false)
@@ -100,7 +100,7 @@ describe('usersService role gate and validation', () => {
     const shortRes = validateCreateUserInput({
       email: 'jane@company.com',
       name: 'Jane',
-      role: 'employee',
+      role: 'user',
       temporary_password: shortPw
     })
     expect(shortRes.valid).toBe(false)
@@ -160,7 +160,7 @@ describe('usersService role gate and validation', () => {
       id: OTHER_USER_ID,
       email: 'new@company.com',
       name: 'New User',
-      role: 'employee',
+      role: 'user',
       is_active: true,
       must_change_password: true,
       failed_login_count: 0,
@@ -199,7 +199,7 @@ describe('usersService role gate and validation', () => {
     const res = await createUser({
       email: 'new@company.com',
       name: 'New User',
-      role: 'employee',
+      role: 'user',
       temporary_password: tempPassword
     })
 
@@ -241,7 +241,7 @@ describe('teamUtils filtering, password hint, and debounce', () => {
       id: '1',
       email: 'zoe@co.com',
       name: 'Zoe',
-      role: 'employee',
+      role: 'user',
       is_active: true,
       must_change_password: false,
       failed_login_count: 0,

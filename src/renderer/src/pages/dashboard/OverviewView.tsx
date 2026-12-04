@@ -317,7 +317,7 @@ export function OverviewView({
   return (
     <div className="space-y-4">
       <DashboardTopBar
-        title="Admin Dashboard & Employee Activity"
+        title="Admin Dashboard & Team Activity"
         subtitle={`Monitor real-time tracking status, clicks, keystrokes, and work time (${userTimeZone}).`}
         loading={loading}
         lastUpdatedAt={lastUpdatedAt}

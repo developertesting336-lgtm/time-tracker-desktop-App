@@ -125,7 +125,7 @@ describe('Phase 3 desktop blocked handling, re-login, syncWorker & superAdminSer
             id: 'u-1',
             email: 'emp@test.local',
             name: 'Emp',
-            role: 'employee',
+            role: 'user',
             must_change_password: false
           }
         })
@@ -244,7 +244,7 @@ describe('Phase 3 desktop blocked handling, re-login, syncWorker & superAdminSer
   })
 
   it('superAdminService refuses non-super_admin roles and validates UUIDs / limit', async () => {
-    for (const role of ['admin', 'manager', 'employee'] as const) {
+    for (const role of ['admin', 'manager', 'user'] as const) {
       _setSuperAdminServiceDepsForTest({
         getAuthStatus: () => ({
           authenticated: true,

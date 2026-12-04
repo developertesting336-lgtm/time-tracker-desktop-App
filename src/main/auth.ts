@@ -49,7 +49,12 @@ const AUTH_USER_KEY = 'auth_user'
 const CURRENT_USER_ID_KEY = 'current_user_id'
 const DEVICE_ID_KEY = 'device_id'
 
-export type UserRole = 'super_admin' | 'admin' | 'manager' | 'employee'
+export type UserRole = 'super_admin' | 'admin' | 'manager' | 'user'
+
+// TODO(remove-after-release): remove legacy 'employee' -> 'user' cached-session normalization
+function normalizeUserRole(role: string): UserRole {
+  return role === 'employee' ? 'user' : (role as UserRole)
+}
 
 export interface AuthUser {
   id: string
@@ -258,7 +263,7 @@ function getCachedProfile(): CachedUserProfile | null {
       id: parsed.id,
       email: parsed.email,
       name: parsed.name,
-      role: parsed.role,
+      role: normalizeUserRole(parsed.role),
       mustChangePassword: Boolean(parsed.mustChangePassword)
     }
   } catch {
@@ -415,7 +420,7 @@ export async function login(
     id: data.user.id,
     email: data.user.email,
     name: data.user.name,
-    role: data.user.role,
+    role: normalizeUserRole(data.user.role),
     mustChangePassword: Boolean(data.user.must_change_password)
   })
 
@@ -542,7 +547,7 @@ async function performRefresh(): Promise<string> {
       id: data.user.id,
       email: data.user.email,
       name: data.user.name,
-      role: data.user.role,
+      role: normalizeUserRole(data.user.role),
       mustChangePassword: Boolean(data.user.must_change_password)
     })
   }

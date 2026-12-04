@@ -21,20 +21,20 @@ export function CreateUserModal({
   const [fullName, setFullName] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [role, setRole] = useState<UserRole>('employee')
+  const [role, setRole] = useState<UserRole>('user')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const usernameInputRef = useRef<HTMLInputElement>(null)
   const dirty =
-    username.trim() !== '' || fullName.trim() !== '' || password !== '' || role !== 'employee'
+    username.trim() !== '' || fullName.trim() !== '' || password !== '' || role !== 'user'
 
   const resetAndClose = (): void => {
     setUsername('')
     setFullName('')
     setPassword('')
     setShowPassword(false)
-    setRole('employee')
+    setRole('user')
     setError(null)
     onClose()
   }
@@ -58,7 +58,7 @@ export function CreateUserModal({
       setError('Password must be at least 12 characters.')
       return
     }
-    if (password.length === 0 && role !== 'employee') {
+    if (password.length === 0 && role !== 'user') {
       setError('Admins and managers must have a personal password (min 12 chars).')
       return
     }
@@ -163,7 +163,7 @@ export function CreateUserModal({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={
-                  role === 'employee'
+                  role === 'user'
                     ? 'Leave blank to use default password'
                     : 'Create a strong password (min 12 chars)'
                 }
@@ -189,7 +189,7 @@ export function CreateUserModal({
               onChange={(e) => setRole(e.target.value as UserRole)}
               className="w-full px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)]"
             >
-              <option value="employee">Employee (Standard Time Tracker)</option>
+              <option value="user">User (Standard Time Tracker)</option>
               <option value="manager">Manager</option>
               <option value="admin">Admin</option>
             </select>

@@ -266,7 +266,7 @@ export async function fetchSuperAdminUsers(
 
 export async function updateSuperAdminUser(
   userId: string,
-  updates: { name?: string; role?: 'admin' | 'manager' | 'employee'; is_active?: boolean; admin_id?: string | null }
+  updates: { name?: string; role?: 'admin' | 'manager' | 'user'; is_active?: boolean; admin_id?: string | null }
 ): Promise<SuperAdminResult<{ user: SuperAdminUserItem }>> {
   const safeId = encodeURIComponent(assertValidUuid(userId, 'userId'))
   if (updates.admin_id !== undefined && updates.admin_id !== null) {

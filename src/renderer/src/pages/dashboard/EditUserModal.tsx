@@ -87,8 +87,8 @@ function EditUserForm({
       setError('New password must be at least 12 characters.')
       return
     }
-    if (useDefaultPassword && role !== 'employee') {
-      setError('Only employee accounts can use the default password.')
+    if (useDefaultPassword && role !== 'user') {
+      setError('Only user accounts can use the default password.')
       return
     }
     if (isSelf && role !== user.role) {
@@ -208,7 +208,7 @@ function EditUserForm({
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
-          {role === 'employee' && (
+          {role === 'user' && (
             <label className="mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -234,7 +234,7 @@ function EditUserForm({
             onChange={(e) => setRole(e.target.value as UserRole)}
             className="w-full px-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            <option value="employee">User (Standard Time Tracker)</option>
+            <option value="user">User (Standard Time Tracker)</option>
             <option value="manager">Manager</option>
             <option value="admin">Admin</option>
           </select>
