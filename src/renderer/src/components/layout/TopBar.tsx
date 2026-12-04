@@ -138,14 +138,14 @@ export function TopBar({
             </div>
             <div className="hidden sm:block leading-tight min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-[var(--text-primary)] truncate max-w-[130px]">
+                <span className="text-xs font-semibold text-[var(--text-primary)] truncate max-w-[9rem]">
                   {authStatus.user.name}
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/30">
+                <span className="text-[0.625rem] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-[var(--radius-full)] bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/30">
                   {authStatus.user.role === 'super_admin' ? 'SUPERADMIN' : authStatus.user.role}
                 </span>
               </div>
-              <div className="text-[11px] text-[var(--text-muted)] truncate max-w-[160px]">
+              <div className="text-[0.6875rem] text-[var(--text-muted)] truncate max-w-[11rem]">
                 {getUserHandle(authStatus.user.email, authStatus.user.name)}
               </div>
             </div>

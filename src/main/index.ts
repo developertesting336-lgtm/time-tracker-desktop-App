@@ -80,7 +80,8 @@ import {
   registerAccountBlockedHook,
   registerLoginSuccessHook,
   setServerUrl,
-  restoreSessionOnLaunch
+  restoreSessionOnLaunch,
+  waitForInitialSessionRestore
 } from './auth'
 import {
   initSyncWorker,
@@ -103,12 +104,15 @@ import {
   createUser,
   updateUser,
   resetUserPassword,
+  getDefaultPasswordStatus,
+  setDefaultPassword,
   CreateUserInput,
   UpdateUserInput
 } from './usersService'
 import {
   assignUsersToAdmin,
   blockSuperAdminUser,
+  changeMyPassword,
   createAdmin,
   deactivateAdmin,
   fetchAdmins,
@@ -120,6 +124,7 @@ import {
   unblockSuperAdminUser,
   updateAdmin,
   updateAdminPermissions,
+  updateMyProfile,
   updateSuperAdminUser
 } from './superAdminService'
 
@@ -249,6 +254,7 @@ if (!gotSingleInstanceLock) {
   // User Auth & Sync IPC Handlers
   // -----------------------------------------------------------
   handleIpc('auth:getStatus', async () => {
+    await waitForInitialSessionRestore()
     return getAuthStatus()
   })
 
@@ -342,9 +348,29 @@ if (!gotSingleInstanceLock) {
   handleIpc('users:update', async (_event, userId: string, updates: UpdateUserInput) => {
     return updateUser(userId, updates)
   })
-  handleIpc('users:resetPassword', async (_event, userId: string, temporaryPassword: string) => {
-    return resetUserPassword(userId, temporaryPassword)
+  handleIpc(
+    'users:resetPassword',
+    async (
+      _event,
+      userId: string,
+      temporaryPassword?: string,
+      useDefaultPassword?: boolean
+    ) => {
+      return resetUserPassword(userId, temporaryPassword, useDefaultPassword)
+    }
+  )
+  handleIpc('users:getDefaultPasswordStatus', async () => {
+    return getDefaultPasswordStatus()
   })
+  handleIpc(
+    'users:setDefaultPassword',
+    async (
+      _event,
+      input: { currentPassword: string; newPassword: string; signOutUsers?: boolean }
+    ) => {
+      return setDefaultPassword(input)
+    }
+  )
 
   // Input Tracking (opt-in, privacy-safe counts only)
   handleIpc('input:getTodayTotals', async () => {
@@ -454,6 +480,20 @@ if (!gotSingleInstanceLock) {
   handleIpc('superAdmin:listAuditLogs', async (_event, query: any) => {
     return fetchSuperAdminAuditLogs(query ?? {})
   })
+
+  handleIpc(
+    'superAdmin:updateMyProfile',
+    async (_event, input: { name?: string; email?: string; currentPassword?: string }) => {
+      return updateMyProfile(input ?? {})
+    }
+  )
+
+  handleIpc(
+    'superAdmin:changeMyPassword',
+    async (_event, input: { currentPassword: string; newPassword: string }) => {
+      return changeMyPassword(input)
+    }
+  )
 
   // Hook blocked & re-login lifecycle across timer, sync, and screenshot services
   registerAccountBlockedHook(() => {

@@ -556,9 +556,19 @@ const api = {
       ipcRenderer.invoke('users:update', userId, updates),
     resetPassword: (
       userId: string,
-      temporaryPassword: string
+      temporaryPassword?: string,
+      useDefaultPassword?: boolean
     ): Promise<UsersResult<{ success: true }>> =>
-      ipcRenderer.invoke('users:resetPassword', userId, temporaryPassword)
+      ipcRenderer.invoke('users:resetPassword', userId, temporaryPassword, useDefaultPassword),
+    getDefaultPasswordStatus: (): Promise<
+      UsersResult<{ isSet: boolean; updatedAt: string | null }>
+    > => ipcRenderer.invoke('users:getDefaultPasswordStatus'),
+    setDefaultPassword: (input: {
+      currentPassword: string
+      newPassword: string
+      signOutUsers?: boolean
+    }): Promise<UsersResult<{ isSet: boolean; updatedAt: string | null }>> =>
+      ipcRenderer.invoke('users:setDefaultPassword', input)
   },
 
   // Screenshot Monitoring
@@ -670,7 +680,18 @@ const api = {
       limit?: number
       offset?: number
     }): Promise<SuperAdminResult<{ total: number; items: AuditLogItem[] }>> =>
-      ipcRenderer.invoke('superAdmin:listAuditLogs', query)
+      ipcRenderer.invoke('superAdmin:listAuditLogs', query),
+    updateMyProfile: (input: {
+      name?: string
+      email?: string
+      currentPassword?: string
+    }): Promise<SuperAdminResult<{ user: SuperAdminUserItem }>> =>
+      ipcRenderer.invoke('superAdmin:updateMyProfile', input),
+    changeMyPassword: (input: {
+      currentPassword: string
+      newPassword: string
+    }): Promise<SuperAdminResult<{ success: boolean; reauth_required?: boolean }>> =>
+      ipcRenderer.invoke('superAdmin:changeMyPassword', input)
   },
 
   diagnostics: {

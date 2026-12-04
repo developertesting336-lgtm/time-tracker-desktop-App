@@ -57,6 +57,7 @@ function EditUserForm({
 }): React.JSX.Element {
   const [fullName, setFullName] = useState(user.name)
   const [newPassword, setNewPassword] = useState('')
+  const [useDefaultPassword, setUseDefaultPassword] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [role, setRole] = useState<UserRole>(user.role)
   const [submitting, setSubmitting] = useState(false)
@@ -67,6 +68,7 @@ function EditUserForm({
 
   const handleClose = (): void => {
     setNewPassword('')
+    setUseDefaultPassword(false)
     setShowPassword(false)
     setError(null)
     onClose()
@@ -81,8 +83,12 @@ function EditUserForm({
       setError('Full name is required.')
       return
     }
-    if (newPassword !== '' && newPassword.length < 12) {
+    if (!useDefaultPassword && newPassword !== '' && newPassword.length < 12) {
       setError('New password must be at least 12 characters.')
+      return
+    }
+    if (useDefaultPassword && role !== 'employee') {
+      setError('Only employee accounts can use the default password.')
       return
     }
     if (isSelf && role !== user.role) {
@@ -94,13 +100,14 @@ function EditUserForm({
     if (trimmedName !== user.name) updates.name = trimmedName
     if (role !== user.role) updates.role = role
 
-    if (Object.keys(updates).length === 0 && newPassword === '') {
+    if (Object.keys(updates).length === 0 && newPassword === '' && !useDefaultPassword) {
       handleClose()
       return
     }
 
     setSubmitting(true)
     const passwordToReset = newPassword
+    const shouldUseDefault = useDefaultPassword
     try {
       if (Object.keys(updates).length > 0) {
         const updateRes = await window.api.users.update(user.id, updates)
@@ -111,7 +118,14 @@ function EditUserForm({
         }
       }
 
-      if (passwordToReset !== '') {
+      if (shouldUseDefault) {
+        setNewPassword('')
+        const pwRes = await window.api.users.resetPassword(user.id, undefined, true)
+        if (!pwRes.ok) {
+          setError(pwRes.error.message)
+          return
+        }
+      } else if (passwordToReset !== '') {
         setNewPassword('')
         const pwRes = await window.api.users.resetPassword(user.id, passwordToReset)
         if (!pwRes.ok) {
@@ -172,15 +186,18 @@ function EditUserForm({
 
         <div>
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-            NEW PASSWORD (LEAVE BLANK TO KEEP CURRENT)
+            Password (leave blank to use the default password)
           </label>
           <div className="relative">
             <input
               type={showPassword ? 'text' : 'password'}
               value={newPassword}
+              disabled={useDefaultPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="••••••••••••"
-              className="w-full pl-3 pr-9 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              placeholder={
+                useDefaultPassword ? 'Will reset to shared default password' : 'Leave blank to keep current'
+              }
+              className="w-full pl-3 pr-9 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-50"
             />
             <button
               type="button"
@@ -191,6 +208,19 @@ function EditUserForm({
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
+          {role === 'employee' && (
+            <label className="mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={useDefaultPassword}
+                onChange={(e) => {
+                  setUseDefaultPassword(e.target.checked)
+                  if (e.target.checked) setNewPassword('')
+                }}
+              />
+              Use default password
+            </label>
+          )}
         </div>
 
         <div>

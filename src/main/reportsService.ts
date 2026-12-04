@@ -4,6 +4,7 @@ import {
   getAccessToken,
   forceRefreshAccessToken,
   markSessionExpired,
+  fetchWithAuthAndRefresh,
   AuthStatus
 } from './auth'
 import { logError, logWarn } from './logger'
@@ -279,43 +280,28 @@ async function fetchReport<T>(
 
   const url = `${status.serverUrl}/api/reports/${endpoint}?${qs.toString()}`
 
-  let token: string
-  try {
-    token = await deps.getAccessToken()
-  } catch {
-    return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-  }
-
-  const doFetch = async (bearerToken: string): Promise<Response> => {
-    return deps.fetchFn(url, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${bearerToken}`
-      }
-    })
-  }
-
   let res: Response
   try {
-    res = await doFetch(token)
+    res = await fetchWithAuthAndRefresh(
+      url,
+      { method: 'GET' },
+      {
+        getAccessToken: deps.getAccessToken,
+        forceRefreshAccessToken: deps.forceRefreshAccessToken,
+        getAuthStatus: deps.getAuthStatus,
+        markSessionExpired: deps.markSessionExpired,
+        fetchFn: deps.fetchFn
+      }
+    )
   } catch (err) {
+    if (err instanceof Error && err.message === 'Session expired') {
+      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
+    }
+    if (err instanceof Error && err.message === 'Account is blocked') {
+      return { ok: false, error: { status: 403, message: 'Your account is blocked. Contact your administrator.' } }
+    }
     logError('reportsService', `${REPORT_ACTION_LABELS[endpoint]} failed: GET /api/reports/${endpoint} -> network error`, err)
     return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
-  }
-
-  if (res.status === 401) {
-    try {
-      token = await deps.forceRefreshAccessToken()
-      res = await doFetch(token)
-    } catch {
-      deps.markSessionExpired()
-      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-    }
-
-    if (res.status === 401) {
-      deps.markSessionExpired()
-      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-    }
   }
 
   if (!res.ok) {
@@ -415,40 +401,29 @@ export async function fetchUserDetails(
     return { ok: true, data: { supported: false, sessions: [], segments: [] } }
   }
 
-  let token: string
-  try {
-    token = await deps.getAccessToken()
-  } catch {
-    return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-  }
-
   const url = `${status.serverUrl}/api/entries?limit=200`
-  const doFetch = async (bearerToken: string): Promise<Response> =>
-    deps.fetchFn(url, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${bearerToken}` }
-    })
-
   let res: Response
   try {
-    res = await doFetch(token)
+    res = await fetchWithAuthAndRefresh(
+      url,
+      { method: 'GET' },
+      {
+        getAccessToken: deps.getAccessToken,
+        forceRefreshAccessToken: deps.forceRefreshAccessToken,
+        getAuthStatus: deps.getAuthStatus,
+        markSessionExpired: deps.markSessionExpired,
+        fetchFn: deps.fetchFn
+      }
+    )
   } catch (err) {
+    if (err instanceof Error && err.message === 'Session expired') {
+      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
+    }
+    if (err instanceof Error && err.message === 'Account is blocked') {
+      return { ok: false, error: { status: 403, message: 'Your account is blocked. Contact your administrator.' } }
+    }
     logError('reportsService', 'Load user activity details failed: GET /api/entries -> network error', err)
     return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
-  }
-
-  if (res.status === 401) {
-    try {
-      token = await deps.forceRefreshAccessToken()
-      res = await doFetch(token)
-    } catch {
-      deps.markSessionExpired()
-      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-    }
-    if (res.status === 401) {
-      deps.markSessionExpired()
-      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-    }
   }
 
   if (!res.ok) {

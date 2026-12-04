@@ -85,7 +85,7 @@ export function AccountPage({
   }
 
   return (
-    <div className="max-w-[640px] mx-auto py-4 space-y-6">
+    <div className="max-w-[42rem] mx-auto py-4 space-y-6">
       <Card className="border-[#1e2333] bg-[#131620] shadow-xl p-8 space-y-6">
         <div className="flex items-center justify-between border-b border-[#1e2333] pb-4">
           <div>

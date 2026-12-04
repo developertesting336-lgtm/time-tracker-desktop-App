@@ -54,8 +54,12 @@ export function CreateUserModal({
       setError('Full name is required.')
       return
     }
-    if (password.length < 12) {
+    if (password.length > 0 && password.length < 12) {
       setError('Password must be at least 12 characters.')
+      return
+    }
+    if (password.length === 0 && role !== 'employee') {
+      setError('Admins and managers must have a personal password (min 12 chars).')
       return
     }
 
@@ -151,16 +155,18 @@ export function CreateUserModal({
 
           <div>
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] mb-1">
-              PASSWORD <span className="text-[var(--color-danger)]">*</span>
+              Password (leave blank to use the default password)
             </label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
-                required
-                minLength={12}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Create a strong password (min 12 chars)"
+                placeholder={
+                  role === 'employee'
+                    ? 'Leave blank to use default password'
+                    : 'Create a strong password (min 12 chars)'
+                }
                 className="w-full pl-3 pr-9 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
               />
               <button

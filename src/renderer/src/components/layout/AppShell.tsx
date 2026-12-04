@@ -51,7 +51,7 @@ export function AppShell({
 
       {/* Non-blocking Session Expired Banner while timer is open */}
       {authStatus?.sessionExpired && (
-        <div className="px-6 lg:px-8 mt-4 max-w-[1400px] w-full mx-auto">
+        <div className="px-6 lg:px-8 2xl:px-12 mt-4 w-full">
           <div className="px-4 py-3 rounded-xl border border-amber-500/30 bg-amber-950/35 text-amber-200 flex items-center justify-between text-sm shadow-md">
             <div className="flex items-center gap-2.5">
               <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
@@ -72,7 +72,7 @@ export function AppShell({
 
       {/* Crash Recovery Notice Banner */}
       {recoveryNotice && (
-        <div className="px-6 lg:px-8 mt-4 max-w-[1400px] w-full mx-auto">
+        <div className="px-6 lg:px-8 2xl:px-12 mt-4 w-full">
           <div className="px-4 py-3 rounded-xl border border-sky-500/30 bg-sky-950/40 text-sky-200 flex items-center justify-between text-sm shadow-md">
             <div className="flex items-center gap-2.5">
               <Info className="w-5 h-5 text-sky-400 shrink-0" />
@@ -90,9 +90,9 @@ export function AppShell({
         </div>
       )}
 
-      {/* Main Content Area: Spacious, centered, max 1400px */}
-      <main className="flex-1 overflow-y-auto px-6 lg:px-8 py-6">
-        <div className="max-w-[1400px] mx-auto w-full">{children}</div>
+      {/* Main Content Area: Fluid width with responsive padding */}
+      <main className="flex-1 overflow-y-auto px-6 lg:px-8 2xl:px-12 py-6">
+        <div className="w-full">{children}</div>
       </main>
     </div>
   )

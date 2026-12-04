@@ -270,7 +270,7 @@ export interface CreateUserInput {
   email: string
   name: string
   role: UserRole
-  temporary_password: string
+  temporary_password?: string
 }
 
 export interface UpdateUserInput {
@@ -469,8 +469,17 @@ export interface Api {
     update: (userId: string, updates: UpdateUserInput) => Promise<UsersResult<TeamUser>>
     resetPassword: (
       userId: string,
-      temporaryPassword: string
+      temporaryPassword?: string,
+      useDefaultPassword?: boolean
     ) => Promise<UsersResult<{ success: true }>>
+    getDefaultPasswordStatus: () => Promise<
+      UsersResult<{ isSet: boolean; updatedAt: string | null }>
+    >
+    setDefaultPassword: (input: {
+      currentPassword: string
+      newPassword: string
+      signOutUsers?: boolean
+    }) => Promise<UsersResult<{ isSet: boolean; updatedAt: string | null }>>
   }
 
   screenshots: {
@@ -558,6 +567,15 @@ export interface Api {
       limit?: number
       offset?: number
     }) => Promise<SuperAdminResult<{ total: number; items: AuditLogItem[] }>>
+    updateMyProfile: (input: {
+      name?: string
+      email?: string
+      currentPassword?: string
+    }) => Promise<SuperAdminResult<{ user: SuperAdminUserItem }>>
+    changeMyPassword: (input: {
+      currentPassword: string
+      newPassword: string
+    }) => Promise<SuperAdminResult<{ success: boolean; reauth_required?: boolean }>>
   }
 
   diagnostics: {

@@ -33,7 +33,9 @@ import {
   AuditLogsModal,
   ConfirmBlockModal,
   ConfirmDeactivateAdminModal,
-  EditUserOrAdminModal
+  DefaultPasswordModal,
+  EditUserOrAdminModal,
+  SuperAdminProfileModal
 } from './SuperAdminModals'
 
 const AUTO_REFRESH_MS = 30_000
@@ -79,7 +81,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
 
   const [initialLoading, setInitialLoading] = useState<boolean>(true)
   const [refreshing, setRefreshing] = useState<boolean>(false)
-  const [usersLoading, setUsersLoading] = useState<boolean>(false)
+  const [isFetchingUsers, setIsFetchingUsers] = useState<boolean>(false)
 
   const [adminFilter, setAdminFilter] = useState<string>('')
   const [searchInput, setSearchInput] = useState<string>('')
@@ -89,6 +91,9 @@ export function SuperAdminDashboard(): React.JSX.Element {
   const [showAddAdmin, setShowAddAdmin] = useState<boolean>(false)
   const [showAddEmployee, setShowAddEmployee] = useState<boolean>(false)
   const [showAuditLogs, setShowAuditLogs] = useState<boolean>(false)
+  const [showMyProfile, setShowMyProfile] = useState<boolean>(false)
+  const [showDefaultPassword, setShowDefaultPassword] = useState<boolean>(false)
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null)
   const [editTarget, setEditTarget] = useState<SuperAdminUserItem | null>(null)
   const [blockTarget, setBlockTarget] = useState<{
     user: SuperAdminUserItem
@@ -105,11 +110,18 @@ export function SuperAdminDashboard(): React.JSX.Element {
   const [detailsTarget, setDetailsTarget] = useState<UserDetailsTarget | null>(null)
 
   const isMountedRef = useRef(true)
-  const inFlightRef = useRef(false)
+  const summaryInFlightRef = useRef(false)
+  const hasLoadedUsersRef = useRef(false)
+  const usersRequestIdRef = useRef(0)
   const tz = useMemo(() => getClientTimeZone(), [])
 
   useEffect(() => {
     isMountedRef.current = true
+    void window.api?.auth?.getStatus?.().then((status) => {
+      if (isMountedRef.current && status?.user?.id) {
+        setCurrentUserId(status.user.id)
+      }
+    })
     return () => {
       isMountedRef.current = false
     }
@@ -135,18 +147,48 @@ export function SuperAdminDashboard(): React.JSX.Element {
     [adminFilter, debouncedSearch, page, tz]
   )
 
-  const fetchOverview = useCallback(
+  const fetchUsers = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!window.api?.superAdmin) return
-      if (inFlightRef.current) return
-      inFlightRef.current = true
+      const reqId = ++usersRequestIdRef.current
+      if (!opts?.silent && hasLoadedUsersRef.current) {
+        setIsFetchingUsers(true)
+      }
+      try {
+        const res = await window.api.superAdmin.listUsers(buildUsersQuery())
+        if (!isMountedRef.current || reqId !== usersRequestIdRef.current) return
+        if (res.ok) {
+          setUsers(res.data.items)
+          setUsersTotal(res.data.total)
+          hasLoadedUsersRef.current = true
+        } else if (!opts?.silent) {
+          showToast(res.error.message || 'Failed to load managed employees', 'error')
+        }
+      } catch (err) {
+        if (isMountedRef.current && reqId === usersRequestIdRef.current && !opts?.silent) {
+          showToast(err instanceof Error ? err.message : 'Failed to load employees', 'error')
+        }
+      } finally {
+        if (isMountedRef.current && reqId === usersRequestIdRef.current) {
+          setIsFetchingUsers(false)
+          setInitialLoading(false)
+        }
+      }
+    },
+    [buildUsersQuery, showToast]
+  )
+
+  const fetchSummaryAndAdmins = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!window.api?.superAdmin) return
+      if (summaryInFlightRef.current) return
+      summaryInFlightRef.current = true
       if (!opts?.silent) setRefreshing(true)
 
       try {
-        const [dashRes, adminsRes, usersRes] = await Promise.all([
+        const [dashRes, adminsRes] = await Promise.all([
           window.api.superAdmin.dashboard(),
-          window.api.superAdmin.listAdmins(),
-          window.api.superAdmin.listUsers(buildUsersQuery())
+          window.api.superAdmin.listAdmins()
         ])
 
         if (!isMountedRef.current) return
@@ -162,13 +204,6 @@ export function SuperAdminDashboard(): React.JSX.Element {
         } else if (!opts?.silent) {
           showToast(adminsRes.error.message || 'Failed to load administrators', 'error')
         }
-
-        if (usersRes.ok) {
-          setUsers(usersRes.data.items)
-          setUsersTotal(usersRes.data.total)
-        } else if (!opts?.silent) {
-          showToast(usersRes.error.message || 'Failed to load managed employees', 'error')
-        }
       } catch (err) {
         if (isMountedRef.current && !opts?.silent) {
           showToast(
@@ -177,40 +212,29 @@ export function SuperAdminDashboard(): React.JSX.Element {
           )
         }
       } finally {
-        inFlightRef.current = false
+        summaryInFlightRef.current = false
         if (isMountedRef.current) {
-          setInitialLoading(false)
           setRefreshing(false)
         }
       }
     },
-    [buildUsersQuery, showToast]
+    [showToast]
   )
 
-  const fetchUsersOnly = useCallback(async () => {
-    if (!window.api?.superAdmin) return
-    setUsersLoading(true)
-    try {
-      const res = await window.api.superAdmin.listUsers(buildUsersQuery())
-      if (!isMountedRef.current) return
-      if (res.ok) {
-        setUsers(res.data.items)
-        setUsersTotal(res.data.total)
-      } else {
-        showToast(res.error.message || 'Failed to load employees', 'error')
-      }
-    } catch (err) {
-      if (isMountedRef.current) {
-        showToast(err instanceof Error ? err.message : 'Failed to load employees', 'error')
-      }
-    } finally {
-      if (isMountedRef.current) setUsersLoading(false)
-    }
-  }, [buildUsersQuery, showToast])
+  const fetchOverview = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      await Promise.all([fetchSummaryAndAdmins(opts), fetchUsers(opts)])
+    },
+    [fetchSummaryAndAdmins, fetchUsers]
+  )
 
   useEffect(() => {
-    fetchOverview()
-  }, [fetchOverview])
+    void fetchSummaryAndAdmins()
+  }, [fetchSummaryAndAdmins])
+
+  useEffect(() => {
+    void fetchUsers()
+  }, [fetchUsers])
 
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval> | null = null
@@ -335,17 +359,17 @@ export function SuperAdminDashboard(): React.JSX.Element {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="flex items-start gap-3.5">
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
           <div className="w-11 h-11 rounded-[var(--radius-lg)] bg-[#635bff]/15 border border-[#635bff]/40 flex items-center justify-center shrink-0">
             <Shield className="w-5 h-5 text-[#a5a0ff]" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">
                 Superadmin Control Center
               </h1>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-[var(--radius-full)] bg-[#635bff]/20 text-[#b8b3ff] border border-[#635bff]/40">
+              <span className="text-[0.625rem] font-bold uppercase tracking-wider px-2 py-0.5 rounded-[var(--radius-full)] bg-[#635bff]/20 text-[#b8b3ff] border border-[#635bff]/40">
                 MASTER ROOT
               </span>
             </div>
@@ -356,10 +380,20 @@ export function SuperAdminDashboard(): React.JSX.Element {
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 shrink-0 whitespace-nowrap overflow-x-auto">
           <Button
             variant="secondary"
             size="sm"
+            className="whitespace-nowrap"
+            onClick={() => setShowDefaultPassword(true)}
+          >
+            <Shield className="w-3.5 h-3.5 text-[#a5a0ff]" />
+            Default Password
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="whitespace-nowrap"
             onClick={() => setShowAuditLogs(true)}
           >
             <FileText className="w-3.5 h-3.5" />
@@ -368,6 +402,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
           <Button
             variant="secondary"
             size="sm"
+            className="whitespace-nowrap"
             disabled={refreshing || initialLoading}
             onClick={() => fetchOverview()}
           >
@@ -377,7 +412,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
           <Button
             variant="secondary"
             size="sm"
-            className="border-[#635bff]/45 text-[#c7c3ff] hover:border-[#635bff]"
+            className="border-[#635bff]/45 text-[#c7c3ff] hover:border-[#635bff] whitespace-nowrap"
             onClick={() => setShowAddAdmin(true)}
           >
             <Shield className="w-3.5 h-3.5" />
@@ -386,7 +421,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
           <Button
             variant="primary"
             size="sm"
-            className="bg-[#635bff] hover:bg-[#5249f5]"
+            className="bg-[#635bff] hover:bg-[#5249f5] whitespace-nowrap"
             onClick={() => setShowAddEmployee(true)}
           >
             <UserPlus className="w-3.5 h-3.5" />
@@ -396,7 +431,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
       </div>
 
       {/* Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-4">
         {initialLoading && !stats ? (
           Array.from({ length: 4 }).map((_, idx) => (
             <div
@@ -411,7 +446,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
           <>
             <div className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 flex items-start justify-between">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                   Administrators
                 </p>
                 <div className="flex items-baseline gap-2 mt-2">
@@ -430,7 +465,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
 
             <div className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 flex items-start justify-between">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                   Total Employees
                 </p>
                 <div className="flex items-baseline gap-2 mt-2">
@@ -449,7 +484,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
 
             <div className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 flex items-start justify-between">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                   Active Live Now
                 </p>
                 <div className="flex items-baseline gap-2 mt-2">
@@ -466,7 +501,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
 
             <div className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-4 flex items-start justify-between">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                   Suspended / Blocked
                 </p>
                 <div className="flex items-baseline gap-2 mt-2">
@@ -492,7 +527,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               Administrators Directory
             </h2>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+            <span className="text-[0.6875rem] font-medium px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
               {admins.length} Total
             </span>
           </div>
@@ -503,7 +538,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
         </div>
 
         {initialLoading && admins.length === 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-4">
             {Array.from({ length: 3 }).map((_, idx) => (
               <div
                 key={idx}
@@ -518,7 +553,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-4">
             {admins.map((admin) => {
               const isBlocked = admin.status === 'blocked'
               const isSuperAdmin = admin.role === 'super_admin'
@@ -537,7 +572,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                           <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
                             {admin.name}
                           </span>
-                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#635bff]/20 text-[#b8b3ff] border border-[#635bff]/30">
+                          <span className="text-[0.625rem] font-bold uppercase px-1.5 py-0.5 rounded bg-[#635bff]/20 text-[#b8b3ff] border border-[#635bff]/30">
                             ADMIN
                           </span>
                         </div>
@@ -548,7 +583,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                     </div>
 
                     <span
-                      className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-[var(--radius-full)] border shrink-0 ${
+                      className={`text-[0.625rem] font-bold uppercase tracking-wider px-2 py-0.5 rounded-[var(--radius-full)] border shrink-0 ${
                         isBlocked
                           ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
                           : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
@@ -655,7 +690,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
               All Managed Employees
             </h2>
-            <span className="text-[11px] font-medium px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+            <span className="text-[0.6875rem] font-medium px-2 py-0.5 rounded-[var(--radius-full)] bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
               {users.length} of {usersTotal}
             </span>
           </div>
@@ -708,10 +743,18 @@ export function SuperAdminDashboard(): React.JSX.Element {
           </div>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto relative">
+          {isFetchingUsers && !initialLoading && (
+            <div
+              aria-label="Loading employees page"
+              className="h-0.5 w-full bg-[#635bff]/20 overflow-hidden"
+            >
+              <div className="h-full w-1/3 bg-[#635bff] animate-pulse" />
+            </div>
+          )}
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-[var(--border-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              <tr className="border-b border-[var(--border-subtle)] text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 <th className="py-3 px-4">Employee</th>
                 <th className="py-3 px-4">Assigned Admin</th>
                 <th className="py-3 px-4">Account Status</th>
@@ -721,8 +764,12 @@ export function SuperAdminDashboard(): React.JSX.Element {
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-              {initialLoading || usersLoading ? (
+            <tbody
+              className={`divide-y divide-[var(--border-subtle)] text-xs transition-opacity duration-150 ${
+                isFetchingUsers && !initialLoading ? 'opacity-50 pointer-events-none' : ''
+              }`}
+            >
+              {initialLoading ? (
                 Array.from({ length: 4 }).map((_, idx) => (
                   <tr key={idx} className="animate-pulse">
                     <td className="py-3.5 px-4" colSpan={7}>
@@ -769,12 +816,12 @@ export function SuperAdminDashboard(): React.JSX.Element {
                                 {user.name}
                               </span>
                               {user.role !== 'employee' && (
-                                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
+                                <span className="text-[0.5625rem] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--bg-hover)] text-[var(--text-secondary)] border border-[var(--border-subtle)]">
                                   {user.role}
                                 </span>
                               )}
                             </div>
-                            <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                            <p className="text-[0.6875rem] text-[var(--text-secondary)] truncate">
                               {formatHandle(user.email)}
                             </p>
                           </div>
@@ -783,7 +830,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
 
                       <td className="py-3 px-4">
                         {assignedHandle ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-[var(--radius-full)] text-[11px] font-medium bg-[#635bff]/20 text-[#c7c3ff] border border-[#635bff]/35">
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-[var(--radius-full)] text-[0.6875rem] font-medium bg-[#635bff]/20 text-[#c7c3ff] border border-[#635bff]/35">
                             {assignedHandle}
                           </span>
                         ) : (
@@ -794,7 +841,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-[var(--radius-full)] text-[10px] font-bold uppercase tracking-wider border ${
+                            className={`inline-flex items-center px-2 py-0.5 rounded-[var(--radius-full)] text-[0.625rem] font-bold uppercase tracking-wider border ${
                               isBlocked
                                 ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
                                 : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
@@ -803,7 +850,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
                             {isBlocked ? 'BLOCKED' : 'ACTIVE'}
                           </span>
                           {isBlocked && user.cascade_blocked_by && (
-                            <span className="text-[10px] text-[var(--text-secondary)]">
+                            <span className="text-[0.625rem] text-[var(--text-secondary)]">
                               (Cascade)
                             </span>
                           )}
@@ -865,39 +912,42 @@ export function SuperAdminDashboard(): React.JSX.Element {
                             Details
                           </button>
 
+                          {(!isSuperAdmin || user.id === currentUserId) && (
+                            <button
+                              type="button"
+                              title={isSuperAdmin ? 'Edit my profile' : 'Edit user'}
+                              onClick={() =>
+                                isSuperAdmin ? setShowMyProfile(true) : setEditTarget(user)
+                              }
+                              className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+
                           {!isSuperAdmin && (
-                            <>
-                              <button
-                                type="button"
-                                title="Edit user"
-                                onClick={() => setEditTarget(user)}
-                                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                title={isBlocked ? 'Unblock user' : 'Block user'}
-                                disabled={blockLoading}
-                                onClick={() =>
-                                  setBlockTarget({
-                                    user,
-                                    mode: isBlocked ? 'unblock' : 'block'
-                                  })
-                                }
-                                className={`p-1.5 rounded-[var(--radius-sm)] cursor-pointer ${
-                                  isBlocked
-                                    ? 'text-emerald-400 hover:bg-emerald-500/15'
-                                    : 'text-rose-400 hover:bg-rose-500/15'
-                                }`}
-                              >
-                                {isBlocked ? (
-                                  <UserCheck className="w-3.5 h-3.5" />
-                                ) : (
-                                  <UserX className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              title={isBlocked ? 'Unblock user' : 'Block user'}
+                              disabled={blockLoading}
+                              onClick={() =>
+                                setBlockTarget({
+                                  user,
+                                  mode: isBlocked ? 'unblock' : 'block'
+                                })
+                              }
+                              className={`p-1.5 rounded-[var(--radius-sm)] cursor-pointer ${
+                                isBlocked
+                                  ? 'text-emerald-400 hover:bg-emerald-500/15'
+                                  : 'text-rose-400 hover:bg-rose-500/15'
+                              }`}
+                            >
+                              {isBlocked ? (
+                                <UserCheck className="w-3.5 h-3.5" />
+                              ) : (
+                                <UserX className="w-3.5 h-3.5" />
+                              )}
+                            </button>
                           )}
                         </div>
                       </td>
@@ -911,7 +961,10 @@ export function SuperAdminDashboard(): React.JSX.Element {
 
         {/* Pagination & Count Footer */}
         <div className="border-t border-[var(--border-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+          <span className="text-xs text-[var(--text-secondary)] tabular-nums flex items-center gap-2">
+            {isFetchingUsers && !initialLoading && (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#a5a0ff]" />
+            )}
             {usersTotal === 0 ? (
               'Showing 0 of 0'
             ) : (
@@ -930,7 +983,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={safePage <= 1 || usersLoading}
+                disabled={safePage <= 1 || isFetchingUsers}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
                 Previous
@@ -945,10 +998,10 @@ export function SuperAdminDashboard(): React.JSX.Element {
                   <button
                     key={item}
                     type="button"
-                    disabled={usersLoading}
+                    disabled={isFetchingUsers}
                     onClick={() => setPage(item)}
                     aria-current={item === safePage ? 'page' : undefined}
-                    className={`min-w-[32px] h-8 px-2 rounded-[var(--radius-sm)] text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
+                    className={`min-w-[2rem] h-8 px-2 rounded-[var(--radius-sm)] text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
                       item === safePage
                         ? 'bg-[var(--accent-primary)] text-white'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)]'
@@ -962,7 +1015,7 @@ export function SuperAdminDashboard(): React.JSX.Element {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={safePage >= totalPages || usersLoading}
+                disabled={safePage >= totalPages || isFetchingUsers}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >
                 Next
@@ -1035,11 +1088,27 @@ export function SuperAdminDashboard(): React.JSX.Element {
 
       <AuditLogsModal open={showAuditLogs} onClose={() => setShowAuditLogs(false)} />
 
+      <DefaultPasswordModal
+        open={showDefaultPassword}
+        onClose={() => setShowDefaultPassword(false)}
+      />
+
+      <SuperAdminProfileModal
+        open={showMyProfile}
+        onClose={() => setShowMyProfile(false)}
+        onProfileSaved={(updated) => {
+          setUsers((prev) =>
+            prev.map((u) =>
+              u.id === updated.id ? { ...u, name: updated.name, email: updated.email } : u
+            )
+          )
+        }}
+      />
+
       <ScreenshotModal
         user={employeeScreenshotTarget}
         onClose={() => {
           setEmployeeScreenshotTarget(null)
-          fetchUsersOnly()
         }}
       />
 

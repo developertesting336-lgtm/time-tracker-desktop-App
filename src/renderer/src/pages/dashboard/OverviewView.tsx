@@ -341,7 +341,7 @@ export function OverviewView({
 
       {!error && loading && !summary ? (
         <div className="space-y-4" aria-busy="true" aria-label="Loading dashboard">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[var(--grid-gap)]">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-[var(--grid-gap)]">
             {[0, 1, 2, 3].map((idx) => (
               <Card key={idx}>
                 <CardContent className="p-5 space-y-3 animate-pulse">
@@ -382,7 +382,7 @@ export function OverviewView({
       ) : !error && summary ? (
         <div className="space-y-4">
           {/* Four KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-[var(--grid-gap)]">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-[var(--grid-gap)]">
             <Card className="hover:border-[var(--border-strong)]">
               <CardContent className="p-5">
                 <div className="flex items-center justify-between">
@@ -498,11 +498,10 @@ export function OverviewView({
                             setToDate(r.to)
                           }
                         }}
-                        className={`px-2.5 py-1 rounded-[6px] text-xs font-medium cursor-pointer transition-colors ${
-                          preset === p.id
-                            ? 'bg-[var(--accent-primary)] text-white'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
+                        className={`px-2.5 py-1 rounded-[6px] text-xs font-medium cursor-pointer transition-colors ${preset === p.id
+                          ? 'bg-[var(--accent-primary)] text-white'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                          }`}
                       >
                         {p.label}
                       </button>
@@ -702,7 +701,7 @@ export function OverviewView({
                                     type="button"
                                     title="Screenshots"
                                     aria-label={`Screenshots for ${row.name}`}
-onClick={() =>
+                                    onClick={() =>
                                       setScreenshotUser({
                                         name: row.name,
                                         handle: getHandle(row.email, row.name),
@@ -787,66 +786,65 @@ onClick={() =>
                     </table>
                   </div>
 
-                {/* Pagination & Count Footer */}
-                <div className="border-t border-[var(--border-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-                    Showing{' '}
-                    <strong className="text-[var(--text-primary)]">
-                      {(safePage - 1) * PAGE_SIZE + 1}–
-                      {Math.min(safePage * PAGE_SIZE, filteredRows.length)}
-                    </strong>{' '}
-                    of {filteredRows.length}{' '}
-                    {debouncedSearch.trim() ? 'matching members' : 'team members'}
-                  </span>
+                  {/* Pagination & Count Footer */}
+                  <div className="border-t border-[var(--border-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+                      Showing{' '}
+                      <strong className="text-[var(--text-primary)]">
+                        {(safePage - 1) * PAGE_SIZE + 1}–
+                        {Math.min(safePage * PAGE_SIZE, filteredRows.length)}
+                      </strong>{' '}
+                      of {filteredRows.length}{' '}
+                      {debouncedSearch.trim() ? 'matching members' : 'team members'}
+                    </span>
 
-                  {filteredRows.length > PAGE_SIZE && (
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={safePage <= 1}
-                        onClick={() => setPage((p) => Math.max(1, p - 1))}
-                      >
-                        Previous
-                      </Button>
+                    {filteredRows.length > PAGE_SIZE && (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={safePage <= 1}
+                          onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        >
+                          Previous
+                        </Button>
 
-                      {pageNumbers.map((item, idx) =>
-                        item === 'ellipsis' ? (
-                          <span
-                            key={`ellipsis-${idx}`}
-                            className="px-1.5 text-xs text-[var(--text-muted)]"
-                          >
-                            …
-                          </span>
-                        ) : (
-                          <button
-                            key={item}
-                            type="button"
-                            onClick={() => setPage(item)}
-                            aria-current={item === safePage ? 'page' : undefined}
-                            className={`min-w-[32px] h-8 px-2 rounded-[var(--radius-sm)] text-xs font-semibold tabular-nums cursor-pointer transition-colors ${
-                              item === safePage
+                        {pageNumbers.map((item, idx) =>
+                          item === 'ellipsis' ? (
+                            <span
+                              key={`ellipsis-${idx}`}
+                              className="px-1.5 text-xs text-[var(--text-muted)]"
+                            >
+                              …
+                            </span>
+                          ) : (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() => setPage(item)}
+                              aria-current={item === safePage ? 'page' : undefined}
+                              className={`min-w-[32px] h-8 px-2 rounded-[var(--radius-sm)] text-xs font-semibold tabular-nums cursor-pointer transition-colors ${item === safePage
                                 ? 'bg-[var(--accent-primary)] text-white'
                                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)]'
-                            }`}
-                          >
-                            {item}
-                          </button>
-                        )
-                      )}
+                                }`}
+                            >
+                              {item}
+                            </button>
+                          )
+                        )}
 
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={safePage >= totalPages}
-                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                      >
-                        Next
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={safePage >= totalPages}
+                          onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>

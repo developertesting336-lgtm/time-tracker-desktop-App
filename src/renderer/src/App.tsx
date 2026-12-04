@@ -24,7 +24,6 @@ import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
-import { MustChangePasswordPage } from './pages/MustChangePasswordPage'
 import { AccountBlockedPage } from './pages/AccountBlockedPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
 import { ProjectsView } from './pages/dashboard/ProjectsView'
@@ -661,17 +660,6 @@ function App(): React.JSX.Element {
         sessionExpiredNotice={authStatus.sessionExpired}
         onLoginSuccess={handleLoginSuccess}
         onCancelReauth={showReauthLogin && timerActive ? () => setShowReauthLogin(false) : undefined}
-      />
-    )
-  }
-
-  if (authStatus.authenticated && authStatus.mustChangePassword) {
-    return (
-      <MustChangePasswordPage
-        authStatus={authStatus}
-        timerStatus={timerState.status}
-        onPasswordChanged={refreshAuthStatus}
-        onLoggedOut={refreshAuthStatus}
       />
     )
   }

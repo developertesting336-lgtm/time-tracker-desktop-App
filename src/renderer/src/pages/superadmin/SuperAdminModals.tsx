@@ -253,8 +253,12 @@ export function AddEmployeeModal({
       setError('Enter a valid email address.')
       return
     }
-    if (password.length < 12) {
-      setError('Temporary password must be at least 12 characters.')
+    if (password.length > 0 && password.length < 12) {
+      setError('Password must be at least 12 characters.')
+      return
+    }
+    if (password.length === 0 && role !== 'employee') {
+      setError('Managers must have a personal password (min 12 chars).')
       return
     }
 
@@ -348,7 +352,7 @@ export function AddEmployeeModal({
           </div>
           <div>
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-              Temporary Password (min 12 chars)
+              Password (leave blank to use the default password)
             </label>
             <div className="relative">
               <input
@@ -357,7 +361,11 @@ export function AddEmployeeModal({
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={submitting}
                 className="w-full h-11 px-3.5 pr-10 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-input)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--border-focus)]"
-                placeholder="Enter temporary password"
+                placeholder={
+                  role === 'employee'
+                    ? 'Leave blank to use default password'
+                    : 'Enter personal password (min 12 chars)'
+                }
               />
               <button
                 type="button"
@@ -547,6 +555,26 @@ export function EditUserOrAdminModal({
     }
   }
 
+  const handleUseDefaultPassword = async (): Promise<void> => {
+    setResettingPassword(true)
+    setError(null)
+    try {
+      const res = await window.api.users.resetPassword(target.id, undefined, true)
+      if (!res.ok) {
+        setError(res.error.message)
+        return
+      }
+      setNewPassword('')
+      setConfirmingReset(false)
+      showToast(`${target.name} switched to the shared default password.`, 'success')
+      onSaved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset to default password.')
+    } finally {
+      setResettingPassword(false)
+    }
+  }
+
   return (
     <Modal open={true} onClose={handleClose} ariaLabel={`Edit User: ${handle}`} maxWidthClass="max-w-md">
       <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
@@ -646,9 +674,22 @@ export function EditUserOrAdminModal({
 
         {/* Separate Reset Password Action */}
         <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
-          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            RESET PASSWORD (MIN 12 CHARS)
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Password (leave blank to use the default password)
+            </label>
+            {role === 'employee' && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={submitting || resettingPassword}
+                onClick={() => void handleUseDefaultPassword()}
+              >
+                Use default password
+              </Button>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Input
@@ -1267,6 +1308,556 @@ export function AuditLogsModal({
           </div>
         )}
       </div>
+    </Modal>
+  )
+}
+
+export function SuperAdminProfileModal({
+  open,
+  onClose,
+  onProfileSaved
+}: {
+  open: boolean
+  onClose: () => void
+  onProfileSaved?: (user: SuperAdminUserItem) => void
+}): React.JSX.Element | null {
+  const { showToast } = useToast()
+  const [initialName, setInitialName] = useState('')
+  const [initialEmail, setInitialEmail] = useState('')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [profileCurrentPassword, setProfileCurrentPassword] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [profileError, setProfileError] = useState<string | null>(null)
+  const [profileSuccess, setProfileSuccess] = useState<string | null>(null)
+
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showPasswords, setShowPasswords] = useState(false)
+  const [savingPassword, setSavingPassword] = useState(false)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setProfileError(null)
+    setProfileSuccess(null)
+    setPasswordError(null)
+    setPasswordSuccess(null)
+    setProfileCurrentPassword('')
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setShowPasswords(false)
+
+    void window.api?.auth?.getStatus?.().then((status) => {
+      if (cancelled || !status?.user) return
+      setInitialName(status.user.name)
+      setInitialEmail(status.user.email)
+      setName(status.user.name)
+      setEmail(status.user.email)
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  if (!open) return null
+
+  const normalizedEmail = email.trim().toLowerCase()
+  const emailChanged = normalizedEmail !== initialEmail.trim().toLowerCase()
+
+  const handleClose = (): void => {
+    setProfileCurrentPassword('')
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setProfileError(null)
+    setProfileSuccess(null)
+    setPasswordError(null)
+    setPasswordSuccess(null)
+    onClose()
+  }
+
+  const handleSaveProfile = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    setProfileError(null)
+    setProfileSuccess(null)
+
+    const trimmedName = name.trim()
+    if (!trimmedName) {
+      setProfileError('Full name is required.')
+      return
+    }
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      setProfileError('Enter a valid email address.')
+      return
+    }
+    if (emailChanged && !profileCurrentPassword) {
+      setProfileError('Current password is required to change your email.')
+      return
+    }
+    if (trimmedName === initialName && !emailChanged) {
+      setProfileSuccess('No changes to save.')
+      return
+    }
+
+    const pwToSend = emailChanged ? profileCurrentPassword : undefined
+    setProfileCurrentPassword('')
+    setSavingProfile(true)
+    try {
+      const res = await window.api.superAdmin.updateMyProfile({
+        name: trimmedName,
+        email: normalizedEmail,
+        ...(pwToSend ? { currentPassword: pwToSend } : {})
+      })
+      if (!res.ok) {
+        setProfileError(res.error.message)
+        return
+      }
+      setInitialName(res.data.user.name)
+      setInitialEmail(res.data.user.email)
+      setName(res.data.user.name)
+      setEmail(res.data.user.email)
+      setProfileSuccess('Profile updated.')
+      showToast('Profile updated.', 'success')
+      onProfileSaved?.(res.data.user)
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to update profile.')
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const handleChangePassword = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    setPasswordError(null)
+    setPasswordSuccess(null)
+
+    if (!currentPassword) {
+      setPasswordError('Current password is required.')
+      return
+    }
+    if (newPassword.length < 12) {
+      setPasswordError('New password must be at least 12 characters.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('New passwords do not match.')
+      return
+    }
+
+    const curr = currentPassword
+    const next = newPassword
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setSavingPassword(true)
+    try {
+      const res = await window.api.superAdmin.changeMyPassword({
+        currentPassword: curr,
+        newPassword: next
+      })
+      if (!res.ok) {
+        setPasswordError(res.error.message)
+        return
+      }
+      setPasswordSuccess('Password updated. Other sessions have been signed out.')
+      showToast('Password updated.', 'success')
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'Failed to change password.')
+    } finally {
+      setSavingPassword(false)
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={handleClose} ariaLabel="My Profile" maxWidthClass="max-w-md">
+      <div className="p-6 space-y-5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#635bff]/15 text-[#a5a0ff] flex items-center justify-center">
+              <Shield className="w-4 h-4" />
+            </div>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">My Profile</h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close"
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
+          {profileError && (
+            <div className="px-3 py-2 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-xs text-[var(--color-danger)]">
+              {profileError}
+            </div>
+          )}
+          {profileSuccess && (
+            <div className="px-3 py-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300">
+              {profileSuccess}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              Full Name
+            </label>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              disabled={savingProfile || savingPassword}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              Email Address
+            </label>
+            <Input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              disabled={savingProfile || savingPassword}
+            />
+          </div>
+
+          {emailChanged && (
+            <div>
+              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                Current Password (required to change email)
+              </label>
+              <Input
+                type="password"
+                value={profileCurrentPassword}
+                onChange={(e) => setProfileCurrentPassword(e.target.value)}
+                placeholder="Enter current password"
+                disabled={savingProfile || savingPassword}
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              isLoading={savingProfile}
+              disabled={savingProfile || savingPassword}
+            >
+              Save Profile
+            </Button>
+          </div>
+        </form>
+
+        <form
+          onSubmit={(e) => void handleChangePassword(e)}
+          className="pt-4 border-t border-[var(--border-subtle)] space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Change Password
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowPasswords((v) => !v)}
+              className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+            >
+              {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showPasswords ? 'Hide' : 'Show'}
+            </button>
+          </div>
+
+          {passwordError && (
+            <div className="px-3 py-2 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-xs text-[var(--color-danger)]">
+              {passwordError}
+            </div>
+          )}
+          {passwordSuccess && (
+            <div className="px-3 py-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300">
+              {passwordSuccess}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              Current Password
+            </label>
+            <Input
+              type={showPasswords ? 'text' : 'password'}
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              disabled={savingProfile || savingPassword}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              New Password (min 12 chars)
+            </label>
+            <Input
+              type={showPasswords ? 'text' : 'password'}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              disabled={savingProfile || savingPassword}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              Confirm New Password
+            </label>
+            <Input
+              type={showPasswords ? 'text' : 'password'}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              disabled={savingProfile || savingPassword}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleClose}
+              disabled={savingProfile || savingPassword}
+            >
+              Close
+            </Button>
+            <Button
+              type="submit"
+              variant="secondary"
+              size="sm"
+              isLoading={savingPassword}
+              disabled={savingProfile || savingPassword}
+            >
+              Update Password
+            </Button>
+          </div>
+        </form>
+      </div>
+    </Modal>
+  )
+}
+
+export function DefaultPasswordModal({
+  open,
+  onClose
+}: {
+  open: boolean
+  onClose: () => void
+}): React.JSX.Element | null {
+  const { showToast } = useToast()
+  const [isSet, setIsSet] = useState(false)
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null)
+  const [loadingStatus, setLoadingStatus] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [signOutUsers, setSignOutUsers] = useState(false)
+  const [showPasswords, setShowPasswords] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setError(null)
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setSignOutUsers(false)
+    setShowPasswords(false)
+    setLoadingStatus(true)
+
+    void window.api.users
+      .getDefaultPasswordStatus()
+      .then((res) => {
+        if (cancelled) return
+        if (res.ok) {
+          setIsSet(res.data.isSet)
+          setUpdatedAt(res.data.updatedAt)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingStatus(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  if (!open) return null
+
+  const handleClose = (): void => {
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setSignOutUsers(false)
+    setShowPasswords(false)
+    setError(null)
+    onClose()
+  }
+
+  const handleSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    setError(null)
+
+    if (!currentPassword) {
+      setError('Your current password is required.')
+      return
+    }
+    if (newPassword.length < 12) {
+      setError('Default password must be at least 12 characters.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setError('New passwords do not match.')
+      return
+    }
+
+    const curr = currentPassword
+    const next = newPassword
+    const shouldSignOut = signOutUsers
+    setCurrentPassword('')
+    setNewPassword('')
+    setConfirmPassword('')
+    setSaving(true)
+
+    try {
+      const res = await window.api.users.setDefaultPassword({
+        currentPassword: curr,
+        newPassword: next,
+        signOutUsers: shouldSignOut
+      })
+      if (!res.ok) {
+        setError(res.error.message)
+        return
+      }
+      setIsSet(res.data.isSet)
+      setUpdatedAt(res.data.updatedAt)
+      showToast('Default password updated.', 'success')
+      handleClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update default password.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal open={open} onClose={handleClose} ariaLabel="Default Password" maxWidthClass="max-w-md">
+      <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-[#635bff]/15 text-[#a5a0ff] flex items-center justify-center">
+              <Shield className="w-4 h-4" />
+            </div>
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">
+              Default Password
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close"
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <p className="text-xs text-[var(--text-secondary)]">
+          {loadingStatus
+            ? 'Checking status...'
+            : isSet && updatedAt
+              ? `Last changed: ${new Date(updatedAt).toLocaleString()}`
+              : 'Not configured yet. Employees created with a blank password will use this shared password.'}
+        </p>
+
+        {error && (
+          <div className="px-3 py-2 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-xs text-[var(--color-danger)]">
+            {error}
+          </div>
+        )}
+
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              Your Current Password
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowPasswords((v) => !v)}
+              className="text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+            >
+              {showPasswords ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              {showPasswords ? 'Hide' : 'Show'}
+            </button>
+          </div>
+          <Input
+            type={showPasswords ? 'text' : 'password'}
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Enter your current password"
+            disabled={saving}
+          />
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              New Default Password (min 12 chars)
+            </label>
+            <Input
+              type={showPasswords ? 'text' : 'password'}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Enter new shared default password"
+              disabled={saving}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+              Confirm Default Password
+            </label>
+            <Input
+              type={showPasswords ? 'text' : 'password'}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter new default password"
+              disabled={saving}
+            />
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer select-none pt-1">
+            <input
+              type="checkbox"
+              checked={signOutUsers}
+              onChange={(e) => setSignOutUsers(e.target.checked)}
+              disabled={saving}
+            />
+            Sign out users on default password
+          </label>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="ghost" onClick={handleClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" isLoading={saving} disabled={saving}>
+            Save Default Password
+          </Button>
+        </div>
+      </form>
     </Modal>
   )
 }

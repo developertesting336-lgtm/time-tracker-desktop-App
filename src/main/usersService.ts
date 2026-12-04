@@ -4,6 +4,7 @@ import {
   getAccessToken,
   forceRefreshAccessToken,
   markSessionExpired,
+  fetchWithAuthAndRefresh,
   AuthStatus
 } from './auth'
 import { logError, logWarn } from './logger'
@@ -27,7 +28,7 @@ export interface CreateUserInput {
   email: string
   name: string
   role: UserRole
-  temporary_password: string
+  temporary_password?: string
 }
 
 export interface UpdateUserInput {
@@ -103,10 +104,16 @@ export function validateCreateUserInput(
       error: { status: 400, message: 'Role must be admin, manager, or employee.' }
     }
   }
-  if (tempPassword.length < 12) {
+  if (tempPassword.length > 0 && tempPassword.length < 12) {
     return {
       valid: false,
-      error: { status: 400, message: 'Temporary password must be at least 12 characters.' }
+      error: { status: 400, message: 'Password must be at least 12 characters.' }
+    }
+  }
+  if (tempPassword.length === 0 && role !== 'employee') {
+    return {
+      valid: false,
+      error: { status: 400, message: 'Admins and managers must have a personal password.' }
     }
   }
 
@@ -200,7 +207,7 @@ function buildUsersHttpErrorMessage(
 
 async function fetchUsersApi<T>(
   path: string,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT',
   action: string,
   body?: unknown
 ): Promise<UsersResult<T>> {
@@ -215,49 +222,38 @@ async function fetchUsersApi<T>(
     }
   }
 
-  let token: string
-  try {
-    token = await deps.getAccessToken()
-  } catch {
-    return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-  }
-
   const url = `${status.serverUrl}${path}`
-  const doFetch = async (bearerToken: string): Promise<Response> => {
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${bearerToken}`
-    }
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json'
-    }
-    return deps.fetchFn(url, {
-      method,
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {})
-    })
+  const headers: Record<string, string> = {}
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
   }
 
   let res: Response
   try {
-    res = await doFetch(token)
+    res = await fetchWithAuthAndRefresh(
+      url,
+      {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+      },
+      {
+        getAccessToken: deps.getAccessToken,
+        forceRefreshAccessToken: deps.forceRefreshAccessToken,
+        getAuthStatus: deps.getAuthStatus,
+        markSessionExpired: deps.markSessionExpired,
+        fetchFn: deps.fetchFn
+      }
+    )
   } catch (err) {
+    if (err instanceof Error && err.message === 'Session expired') {
+      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
+    }
+    if (err instanceof Error && err.message === 'Account is blocked') {
+      return { ok: false, error: { status: 403, message: 'Your account is blocked. Contact your administrator.' } }
+    }
     logError('usersService', `${action} failed: ${method} ${path} -> network error`, err)
     return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
-  }
-
-  if (res.status === 401) {
-    try {
-      token = await deps.forceRefreshAccessToken()
-      res = await doFetch(token)
-    } catch {
-      deps.markSessionExpired()
-      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-    }
-
-    if (res.status === 401) {
-      deps.markSessionExpired()
-      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-    }
   }
 
   if (!res.ok) {
@@ -332,24 +328,65 @@ export async function updateUser(
 
 export async function resetUserPassword(
   userId: string,
-  temporaryPassword: string
+  temporaryPassword?: string,
+  useDefaultPassword?: boolean
 ): Promise<UsersResult<{ success: true }>> {
   if (typeof userId !== 'string' || !UUID_REGEX.test(userId.trim())) {
     return { ok: false, error: { status: 400, message: 'Invalid user ID.' } }
   }
-  if (typeof temporaryPassword !== 'string' || temporaryPassword.length < 12) {
+  if (!useDefaultPassword && (typeof temporaryPassword !== 'string' || temporaryPassword.length < 12)) {
     return {
       ok: false,
       error: { status: 400, message: 'New password must be at least 12 characters.' }
     }
   }
 
+  const body = useDefaultPassword
+    ? { use_default_password: true }
+    : { temporary_password: temporaryPassword }
+
   const res = await fetchUsersApi<{ success: boolean }>(
     `/api/users/${userId.trim()}/reset-password`,
     'POST',
     'Reset user password',
-    { temporary_password: temporaryPassword }
+    body
   )
   if (!res.ok) return res
   return { ok: true, data: { success: true } }
+}
+
+export async function getDefaultPasswordStatus(): Promise<
+  UsersResult<{ isSet: boolean; updatedAt: string | null }>
+> {
+  return fetchUsersApi<{ isSet: boolean; updatedAt: string | null }>(
+    '/api/admin/default-password/status',
+    'GET',
+    'Load default password status'
+  )
+}
+
+export async function setDefaultPassword(input: {
+  currentPassword: string
+  newPassword: string
+  signOutUsers?: boolean
+}): Promise<UsersResult<{ isSet: boolean; updatedAt: string | null }>> {
+  if (!input?.currentPassword) {
+    return { ok: false, error: { status: 400, message: 'Current password is required.' } }
+  }
+  if (!input?.newPassword || input.newPassword.length < 12) {
+    return {
+      ok: false,
+      error: { status: 400, message: 'Default password must be at least 12 characters.' }
+    }
+  }
+  return fetchUsersApi<{ isSet: boolean; updatedAt: string | null }>(
+    '/api/admin/default-password',
+    'PUT',
+    'Update default password',
+    {
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword,
+      signOutUsers: Boolean(input.signOutUsers)
+    }
+  )
 }

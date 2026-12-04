@@ -165,8 +165,10 @@ async function fetchWithAuth(urlPath: string, init: RequestInit): Promise<Respon
         stopPollingTimer()
         throw err
       }
-      deps.markSessionExpired()
-      throw new Error('Session expired')
+      if (!deps.getAuthStatus().authenticated) {
+        throw new Error('Session expired')
+      }
+      throw err
     }
     res = await deps.fetchFn(`${baseUrl}${urlPath}`, {
       ...init,

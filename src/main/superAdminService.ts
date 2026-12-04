@@ -5,12 +5,13 @@
 import { net } from 'electron'
 import {
   AuthStatus,
+  fetchWithAuthAndRefresh,
   forceRefreshAccessToken,
   getAccessToken,
   getAuthStatus,
-  isAccountBlockedResponse,
   markAccountBlocked,
   markSessionExpired,
+  updateCachedProfile,
   UserRole
 } from './auth'
 import { logError, logWarn } from './logger'
@@ -186,71 +187,39 @@ async function requestSuperAdminApi<T>(
     }
   }
 
-  let token: string
-  try {
-    token = await deps.getAccessToken()
-  } catch (err) {
-    if (err instanceof Error && err.message === 'Account is blocked') {
-      return { ok: false, error: { status: 403, message: 'Your account is blocked. Contact your administrator.' } }
-    }
-    return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-  }
-
   const baseUrl = status.serverUrl.replace(/\/+$/, '')
   const url = `${baseUrl}${path}`
-  const doFetch = (bearer: string): Promise<Response> =>
-    deps.fetchFn(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${bearer}`,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {})
-    })
 
   let res: Response
   try {
-    res = await doFetch(token)
-  } catch (err) {
-    logError('superAdminService', `${action} failed: ${method} ${path} -> network error`, err)
-    return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
-  }
-
-  if (await isAccountBlockedResponse(res)) {
-    deps.markAccountBlocked()
-    return {
-      ok: false,
-      error: { status: 403, message: 'Your account is blocked. Contact your administrator.' }
-    }
-  }
-
-  if (res.status === 401) {
-    try {
-      token = await deps.forceRefreshAccessToken()
-      res = await doFetch(token)
-    } catch (err) {
-      if (err instanceof Error && err.message === 'Account is blocked') {
-        return {
-          ok: false,
-          error: { status: 403, message: 'Your account is blocked. Contact your administrator.' }
-        }
+    res = await fetchWithAuthAndRefresh(
+      url,
+      {
+        method,
+        headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+      },
+      {
+        getAccessToken: deps.getAccessToken,
+        forceRefreshAccessToken: deps.forceRefreshAccessToken,
+        getAuthStatus: deps.getAuthStatus,
+        markSessionExpired: deps.markSessionExpired,
+        markAccountBlocked: deps.markAccountBlocked,
+        fetchFn: deps.fetchFn
       }
-      deps.markSessionExpired()
-      return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
-    }
-
-    if (await isAccountBlockedResponse(res)) {
-      deps.markAccountBlocked()
+    )
+  } catch (err) {
+    if (err instanceof Error && err.message === 'Account is blocked') {
       return {
         ok: false,
         error: { status: 403, message: 'Your account is blocked. Contact your administrator.' }
       }
     }
-
-    if (res.status === 401) {
-      deps.markSessionExpired()
+    if (err instanceof Error && err.message === 'Session expired') {
       return { ok: false, error: { status: 401, message: 'Session expired. Please sign in again.' } }
     }
+    logError('superAdminService', `${action} failed: ${method} ${path} -> network error`, err)
+    return { ok: false, error: { status: 0, message: 'Cannot reach server.' } }
   }
 
   if (!res.ok) {
@@ -446,4 +415,57 @@ export async function fetchSuperAdminAuditLogs(query: {
     'GET',
     `/api/super-admin/audit-logs?${qs.toString()}`
   )
+}
+
+export async function updateMyProfile(input: {
+  name?: string
+  email?: string
+  currentPassword?: string
+}): Promise<SuperAdminResult<{ user: SuperAdminUserItem }>> {
+  const payload: { name?: string; email?: string; currentPassword?: string } = {}
+  if (typeof input.name === 'string') payload.name = input.name.trim()
+  if (typeof input.email === 'string') payload.email = input.email.trim().toLowerCase()
+  if (typeof input.currentPassword === 'string' && input.currentPassword.length > 0) {
+    payload.currentPassword = input.currentPassword
+  }
+
+  const res = await requestSuperAdminApi<{ user: SuperAdminUserItem }>(
+    'Update own profile',
+    'PATCH',
+    '/api/super-admin/me',
+    payload
+  )
+  if (res.ok && res.data?.user) {
+    updateCachedProfile({ name: res.data.user.name, email: res.data.user.email })
+  }
+  return res
+}
+
+export async function changeMyPassword(input: {
+  currentPassword: string
+  newPassword: string
+}): Promise<SuperAdminResult<{ success: boolean; reauth_required?: boolean }>> {
+  if (!input || typeof input.currentPassword !== 'string' || input.currentPassword.length === 0) {
+    return { ok: false, error: { status: 400, message: 'Current password is required.' } }
+  }
+  if (typeof input.newPassword !== 'string' || input.newPassword.length < 12) {
+    return {
+      ok: false,
+      error: { status: 400, message: 'New password must be at least 12 characters.' }
+    }
+  }
+
+  const res = await requestSuperAdminApi<{ success: boolean; reauth_required?: boolean }>(
+    'Change own password',
+    'POST',
+    '/api/super-admin/me/password',
+    {
+      currentPassword: input.currentPassword,
+      newPassword: input.newPassword
+    }
+  )
+  if (res.ok && res.data?.reauth_required) {
+    markSessionExpired()
+  }
+  return res
 }
