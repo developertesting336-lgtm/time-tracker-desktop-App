@@ -2,6 +2,7 @@
 // Centralized window management for single instance and close-to-tray lifecycle.
 
 import { app, BrowserWindow, shell, nativeTheme } from 'electron'
+import { existsSync } from 'fs'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { resumePollingImmediate, broadcastActivityState } from './activityPoller'
@@ -64,6 +65,17 @@ export function getMainWindow(): BrowserWindow | null {
  * Creates the primary browser window.
  * @param showInitially Whether the window should be shown upon ready-to-show.
  */
+function resolveWindowIconPath(): string | undefined {
+  const candidates = [
+    join(process.resourcesPath, 'app.asar.unpacked', 'resources', 'icon.png'),
+    join(process.resourcesPath, 'resources', 'icon.png'),
+    join(process.resourcesPath, 'icon.png'),
+    join(app.getAppPath(), 'resources', 'icon.png'),
+    join(__dirname, '../../resources/icon.png')
+  ]
+  return candidates.find((p) => existsSync(p))
+}
+
 export function createMainWindow(showInitially: boolean = true): BrowserWindow {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (showInitially) {
@@ -75,6 +87,8 @@ export function createMainWindow(showInitially: boolean = true): BrowserWindow {
   nativeTheme.themeSource = 'dark'
   const dims = getWindowDimensionsForRole()
 
+  const windowIcon = resolveWindowIconPath()
+
   mainWindow = new BrowserWindow({
     title: 'Time Tracker',
     width: dims.width,
@@ -84,7 +98,7 @@ export function createMainWindow(showInitially: boolean = true): BrowserWindow {
     backgroundColor: '#090a0f',
     show: false,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon: join(__dirname, '../../resources/icon.png') } : {}),
+    ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,

@@ -63,16 +63,9 @@ function resolveTrayIcon(): NativeImage {
   try {
     const candidates: string[] = []
 
-    if (process.platform === 'win32') {
+    if (process.platform === 'darwin') {
       candidates.push(
-        path.join(process.resourcesPath, 'resources', 'icon.ico'),
-        path.join(process.resourcesPath, 'icon.ico'),
-        path.join(app.getAppPath(), 'resources', 'icon.ico'),
-        path.join(__dirname, '../../resources/icon.ico'),
-        path.join(__dirname, '../../build/icon.ico')
-      )
-    } else if (process.platform === 'darwin') {
-      candidates.push(
+        path.join(process.resourcesPath, 'app.asar.unpacked', 'resources', 'iconTemplate.png'),
         path.join(process.resourcesPath, 'resources', 'iconTemplate.png'),
         path.join(process.resourcesPath, 'iconTemplate.png'),
         path.join(app.getAppPath(), 'resources', 'iconTemplate.png'),
@@ -80,6 +73,7 @@ function resolveTrayIcon(): NativeImage {
       )
     } else {
       candidates.push(
+        path.join(process.resourcesPath, 'app.asar.unpacked', 'resources', 'icon.png'),
         path.join(process.resourcesPath, 'resources', 'icon.png'),
         path.join(process.resourcesPath, 'icon.png'),
         path.join(app.getAppPath(), 'resources', 'icon.png'),
