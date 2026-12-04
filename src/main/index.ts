@@ -101,11 +101,13 @@ import {
 } from './reportsService'
 import {
   listUsers,
+  listAdminUsers,
   createUser,
   updateUser,
   resetUserPassword,
   getDefaultPasswordStatus,
   setDefaultPassword,
+  AdminUsersListQuery,
   CreateUserInput,
   UpdateUserInput
 } from './usersService'
@@ -339,6 +341,9 @@ if (!gotSingleInstanceLock) {
   })
 
   // Admin User Management IPC Handlers
+  handleIpc('admins:listUsers', async (_event, query?: AdminUsersListQuery) => {
+    return listAdminUsers(query)
+  })
   handleIpc('users:list', async () => {
     return listUsers()
   })

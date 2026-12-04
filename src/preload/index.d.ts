@@ -253,6 +253,45 @@ export interface UserDetailsResponse {
   segments: UserActivitySegmentItem[]
 }
 
+export interface AdminUsersListQuery {
+  search?: string
+  role?: 'admin' | 'manager' | 'user'
+  status?: 'active' | 'blocked'
+  page?: number
+  pageSize?: number
+  sort?: string
+  from?: string
+  to?: string
+  tz?: string
+}
+
+export interface AdminUserListItem {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'user'
+  is_active: boolean
+  status: 'active' | 'blocked'
+  uses_default_password: boolean
+  tracking_status: 'running' | 'paused' | 'stopped'
+  today_duration_ms: number
+  total_duration_ms: number
+  today_clicks: number
+  total_clicks: number
+  today_keys: number
+  total_keys: number
+  today_mouse_seconds: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AdminUsersListResponse {
+  items: AdminUserListItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
 export interface TeamUser {
   id: string
   email: string
@@ -462,6 +501,9 @@ export interface Api {
       params: ReportsQueryParams
     ) => Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>>
     userDetails: (userId: string) => Promise<ReportResult<UserDetailsResponse>>
+  }
+  admins: {
+    listUsers: (query?: AdminUsersListQuery) => Promise<UsersResult<AdminUsersListResponse>>
   }
   users: {
     list: () => Promise<UsersResult<TeamUser[]>>

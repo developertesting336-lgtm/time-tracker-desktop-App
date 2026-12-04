@@ -16,10 +16,10 @@ import {
   Pause
 } from 'lucide-react'
 import {
+  AdminUserListItem,
   AuthStatus,
   ReportByUserItem,
   ReportSummaryResponse,
-  TeamUser,
   UserRole
 } from '../../../../preload'
 import { formatDurationHhMm } from '../../../../shared/timeUtils'
@@ -74,9 +74,11 @@ export function OverviewView({
   authStatus,
   onAddNewUser
 }: OverviewViewProps): React.JSX.Element {
-  const isAdmin = authStatus.user?.role === 'admin'
+  const isAdmin = authStatus.user?.role === 'admin' || authStatus.user?.role === 'super_admin'
   const canAutoRefresh =
-    authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager'
+    authStatus.user?.role === 'admin' ||
+    authStatus.user?.role === 'super_admin' ||
+    authStatus.user?.role === 'manager'
   const currentUserId = authStatus.user?.id ?? ''
   const userTimeZone = useMemo(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
@@ -89,6 +91,9 @@ export function OverviewView({
   const [toDate, setToDate] = useState(initialRange.to)
   const [searchQuery, setSearchQuery] = useState('')
   const debouncedSearch = useDebouncedValue(searchQuery, 300)
+  const [roleFilter, setRoleFilter] = useState<'' | 'admin' | 'manager' | 'user'>('')
+  const [statusFilter, setStatusFilter] = useState<'' | 'active' | 'blocked'>('')
+  const [sortBy, setSortBy] = useState<string>('created_at_desc')
   const [page, setPage] = useState(1)
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [editingUser, setEditingUser] = useState<EditableUserTarget | null>(null)
@@ -97,17 +102,23 @@ export function OverviewView({
   const [detailsUser, setDetailsUser] = useState<UserDetailsTarget | null>(null)
 
   const [summary, setSummary] = useState<ReportSummaryResponse | null>(null)
+  const [totalMembers, setTotalMembers] = useState<number | null>(null)
+  const [adminItems, setAdminItems] = useState<AdminUserListItem[]>([])
+  const [usersTotal, setUsersTotal] = useState(0)
   const [byUserRange, setByUserRange] = useState<ReportByUserItem[]>([])
   const [byUserToday, setByUserToday] = useState<ReportByUserItem[]>([])
-  const [teamUsers, setTeamUsers] = useState<TeamUser[] | null>(null)
   const [initialLoading, setInitialLoading] = useState(true)
-  const [isFetching, setIsFetching] = useState(false)
+  const [isFetchingSummary, setIsFetchingSummary] = useState(false)
+  const [isFetchingUsers, setIsFetchingUsers] = useState(false)
   const isMountedRef = useRef(true)
-  const hasLoadedRef = useRef(false)
-  const requestIdRef = useRef(0)
+  const hasLoadedSummaryRef = useRef(false)
+  const hasLoadedUsersRef = useRef(false)
+  const summaryRequestIdRef = useRef(0)
+  const usersRequestIdRef = useRef(0)
   const inFlightCountRef = useRef(0)
   const lastLoadAtRef = useRef(0)
   const [error, setError] = useState<string | null>(null)
+  const [usersError, setUsersError] = useState<string | null>(null)
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
 
   useEffect(() => {
@@ -117,40 +128,27 @@ export function OverviewView({
     }
   }, [])
 
-  const loadOverview = useCallback(
+  const loadSummary = useCallback(
     async (options?: { silent?: boolean; showFetching?: boolean }): Promise<void> => {
       const silent = options?.silent ?? false
       const showFetching = options?.showFetching ?? !silent
-      const reqId = ++requestIdRef.current
+      const reqId = ++summaryRequestIdRef.current
       inFlightCountRef.current += 1
-      if (showFetching && hasLoadedRef.current) {
-        setIsFetching(true)
+      if (showFetching && hasLoadedSummaryRef.current) {
+        setIsFetchingSummary(true)
       }
       if (!silent) {
         setError(null)
       }
       try {
-        const todayRange = getLocalDateRangeForPreset('today')
-        const [summaryRes, rangeUsersRes, todayUsersRes, usersRes] = await Promise.all([
+        const [summaryRes, countRes] = await Promise.all([
           window.api.reports.summary({ from: fromDate, to: toDate, tz: userTimeZone }),
-          window.api.reports.byUser({
-            from: fromDate,
-            to: toDate,
-            tz: userTimeZone,
-            limit: 200,
-            offset: 0
-          }),
-          window.api.reports.byUser({
-            from: todayRange.from,
-            to: todayRange.to,
-            tz: userTimeZone,
-            limit: 200,
-            offset: 0
-          }),
-          isAdmin ? window.api.users.list() : Promise.resolve(null)
+          isAdmin
+            ? window.api.admins.listUsers({ page: 1, pageSize: 1, tz: userTimeZone })
+            : Promise.resolve(null)
         ])
 
-        if (!isMountedRef.current || reqId !== requestIdRef.current) return
+        if (!isMountedRef.current || reqId !== summaryRequestIdRef.current) return
 
         if (!summaryRes.ok) {
           if (!silent) {
@@ -160,29 +158,135 @@ export function OverviewView({
         }
         setError(null)
         setSummary(summaryRes.data)
-        setByUserRange(rangeUsersRes.ok ? rangeUsersRes.data.items : [])
-        setByUserToday(todayUsersRes.ok ? todayUsersRes.data.items : [])
-
-        if (isAdmin && usersRes) {
-          setTeamUsers(usersRes.ok ? usersRes.data : null)
+        if (isAdmin && countRes && countRes.ok) {
+          setTotalMembers(countRes.data.total)
         }
-
-        hasLoadedRef.current = true
+        hasLoadedSummaryRef.current = true
         setLastUpdatedAt(new Date())
       } catch (err) {
-        if (isMountedRef.current && reqId === requestIdRef.current && !silent) {
+        if (isMountedRef.current && reqId === summaryRequestIdRef.current && !silent) {
           setError(err instanceof Error ? err.message : 'Failed to load overview.')
         }
       } finally {
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1)
         lastLoadAtRef.current = Date.now()
-        if (isMountedRef.current && reqId === requestIdRef.current) {
-          setIsFetching(false)
-          setInitialLoading(false)
+        if (isMountedRef.current && reqId === summaryRequestIdRef.current) {
+          setIsFetchingSummary(false)
+          if (!isAdmin || hasLoadedUsersRef.current) {
+            setInitialLoading(false)
+          }
         }
       }
     },
     [fromDate, toDate, userTimeZone, isAdmin]
+  )
+
+  const loadUsersPage = useCallback(
+    async (options?: { silent?: boolean; showFetching?: boolean }): Promise<void> => {
+      const silent = options?.silent ?? false
+      const showFetching = options?.showFetching ?? !silent
+      const reqId = ++usersRequestIdRef.current
+      inFlightCountRef.current += 1
+      if (showFetching && hasLoadedUsersRef.current) {
+        setIsFetchingUsers(true)
+      }
+      if (!silent) {
+        setUsersError(null)
+      }
+      try {
+        if (isAdmin) {
+          const res = await window.api.admins.listUsers({
+            search: debouncedSearch.trim() || undefined,
+            role: roleFilter || undefined,
+            status: statusFilter || undefined,
+            page,
+            pageSize: 10,
+            sort: sortBy,
+            from: fromDate,
+            to: toDate,
+            tz: userTimeZone
+          })
+
+          if (!isMountedRef.current || reqId !== usersRequestIdRef.current) return
+
+          if (!res.ok) {
+            if (!silent) {
+              setUsersError(res.error.message)
+            }
+            return
+          }
+          setUsersError(null)
+          setAdminItems(res.data.items)
+          setUsersTotal(res.data.total)
+          if (res.data.page !== page) {
+            setPage(res.data.page)
+          }
+          hasLoadedUsersRef.current = true
+          setLastUpdatedAt(new Date())
+        } else {
+          const todayRange = getLocalDateRangeForPreset('today')
+          const [rangeUsersRes, todayUsersRes] = await Promise.all([
+            window.api.reports.byUser({
+              from: fromDate,
+              to: toDate,
+              tz: userTimeZone,
+              limit: 200,
+              offset: 0
+            }),
+            window.api.reports.byUser({
+              from: todayRange.from,
+              to: todayRange.to,
+              tz: userTimeZone,
+              limit: 200,
+              offset: 0
+            })
+          ])
+
+          if (!isMountedRef.current || reqId !== usersRequestIdRef.current) return
+
+          if (!rangeUsersRes.ok) {
+            if (!silent) {
+              setUsersError(rangeUsersRes.error.message)
+            }
+            return
+          }
+          setUsersError(null)
+          setByUserRange(rangeUsersRes.data.items)
+          setByUserToday(todayUsersRes.ok ? todayUsersRes.data.items : [])
+          hasLoadedUsersRef.current = true
+          setLastUpdatedAt(new Date())
+        }
+      } catch (err) {
+        if (isMountedRef.current && reqId === usersRequestIdRef.current && !silent) {
+          setUsersError(err instanceof Error ? err.message : 'Failed to load team list.')
+        }
+      } finally {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1)
+        lastLoadAtRef.current = Date.now()
+        if (isMountedRef.current && reqId === usersRequestIdRef.current) {
+          setIsFetchingUsers(false)
+          setInitialLoading(false)
+        }
+      }
+    },
+    [
+      isAdmin,
+      debouncedSearch,
+      roleFilter,
+      statusFilter,
+      page,
+      sortBy,
+      fromDate,
+      toDate,
+      userTimeZone
+    ]
+  )
+
+  const loadOverview = useCallback(
+    async (options?: { silent?: boolean; showFetching?: boolean }): Promise<void> => {
+      await Promise.all([loadSummary(options), loadUsersPage(options)])
+    },
+    [loadSummary, loadUsersPage]
   )
 
   useEffect(() => {
@@ -214,26 +318,51 @@ export function OverviewView({
     let cancelled = false
     Promise.resolve().then(() => {
       if (!cancelled) {
-        void loadOverview()
+        void loadSummary()
       }
     })
     return () => {
       cancelled = true
     }
-  }, [loadOverview])
+  }, [loadSummary])
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadUsersPage()
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [loadUsersPage])
 
   const openEntries = useMemo(() => summary?.open_entries.entries ?? [], [summary])
   const workingNowCount = openEntries.filter((e) => e.status === 'running').length
 
-  const totalMembers = teamUsers ? teamUsers.length : null
   const totalActivityCount = summary
     ? summary.totals.input_totals.click_count + summary.totals.input_totals.key_count
     : 0
 
   const rows = useMemo<TeamActivityRow[]>(() => {
-    const rangeMap = new Map<string, ReportByUserItem>()
-    for (const item of byUserRange) {
-      if (item.user_id) rangeMap.set(item.user_id, item)
+    if (isAdmin) {
+      return adminItems.map((u) => ({
+        key: u.id,
+        userId: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role,
+        isActive: u.is_active,
+        trackingStatus: u.tracking_status,
+        todayDurationMs: u.today_duration_ms,
+        totalDurationMs: u.total_duration_ms,
+        todayClicks: u.today_clicks,
+        totalClicks: u.total_clicks,
+        todayKeys: u.today_keys,
+        totalKeys: u.total_keys,
+        todayMouseSeconds: u.today_mouse_seconds
+      }))
     }
 
     const todayMap = new Map<string, ReportByUserItem>()
@@ -248,29 +377,6 @@ export function OverviewView({
       if (entry.status === 'running' || existing !== 'running') {
         openStatusMap.set(entry.user_id, entry.status === 'running' ? 'running' : 'paused')
       }
-    }
-
-    if (isAdmin && teamUsers) {
-      return teamUsers.map((u) => {
-        const rangeStats = rangeMap.get(u.id)
-        const todayStats = todayMap.get(u.id)
-        return {
-          key: u.id,
-          userId: u.id,
-          name: u.name,
-          email: u.email,
-          role: u.role,
-          isActive: u.is_active,
-          trackingStatus: openStatusMap.get(u.id) ?? 'stopped',
-          todayDurationMs: todayStats?.total_duration_ms ?? 0,
-          totalDurationMs: rangeStats?.total_duration_ms ?? 0,
-          todayClicks: todayStats?.input_totals.click_count ?? 0,
-          totalClicks: rangeStats?.input_totals.click_count ?? 0,
-          todayKeys: todayStats?.input_totals.key_count ?? 0,
-          totalKeys: rangeStats?.input_totals.key_count ?? 0,
-          todayMouseSeconds: todayStats?.input_totals.mouse_active_seconds ?? 0
-        }
-      })
     }
 
     return byUserRange.map((item, idx) => {
@@ -292,9 +398,10 @@ export function OverviewView({
         todayMouseSeconds: todayStats?.input_totals.mouse_active_seconds ?? 0
       }
     })
-  }, [isAdmin, teamUsers, byUserRange, byUserToday, openEntries])
+  }, [isAdmin, adminItems, byUserRange, byUserToday, openEntries])
 
   const filteredRows = useMemo(() => {
+    if (isAdmin) return rows
     const q = debouncedSearch.trim().toLowerCase()
     if (!q) return rows
     return rows.filter(
@@ -303,10 +410,11 @@ export function OverviewView({
         (r.email && r.email.toLowerCase().includes(q)) ||
         r.role.toLowerCase().includes(q)
     )
-  }, [rows, debouncedSearch])
+  }, [isAdmin, rows, debouncedSearch])
 
   const PAGE_SIZE = 10
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE))
+  const effectiveTotal = isAdmin ? usersTotal : filteredRows.length
+  const totalPages = Math.max(1, Math.ceil(effectiveTotal / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
   useEffect(() => {
     if (page > totalPages) {
@@ -314,9 +422,10 @@ export function OverviewView({
     }
   }, [page, totalPages])
   const pagedRows = useMemo(() => {
+    if (isAdmin) return rows
     const start = (safePage - 1) * PAGE_SIZE
     return filteredRows.slice(start, start + PAGE_SIZE)
-  }, [filteredRows, safePage])
+  }, [isAdmin, rows, filteredRows, safePage])
 
   const pageNumbers = useMemo<Array<number | 'ellipsis'>>(() => {
     if (totalPages <= 7) {
@@ -342,7 +451,7 @@ export function OverviewView({
       <DashboardTopBar
         title="Admin Dashboard & Team Activity"
         subtitle={`Monitor real-time tracking status, clicks, keystrokes, and work time (${userTimeZone}).`}
-        loading={initialLoading || isFetching}
+        loading={initialLoading || isFetchingSummary || isFetchingUsers}
         lastUpdatedAt={lastUpdatedAt}
         onRefresh={() => void loadOverview()}
         onAddNewUser={
@@ -405,7 +514,11 @@ export function OverviewView({
       ) : summary ? (
         <div className="space-y-4">
           {/* Four KPI Cards */}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-[var(--grid-gap)]">
+          <div
+            className={`grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-[var(--grid-gap)] transition-opacity duration-150 ${
+              isFetchingSummary && !initialLoading ? 'opacity-60' : ''
+            }`}
+          >
             <Card className="hover:border-[var(--border-strong)]">
               <CardContent className="p-5">
                 <div className="flex items-center justify-between">
@@ -486,18 +599,72 @@ export function OverviewView({
           <Card className="overflow-hidden">
             <CardContent className="p-0">
               <div className="p-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)]">
-                <div className="relative w-full sm:w-72">
-                  <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value)
-                      setPage(1)
-                    }}
-                    placeholder="Search by name, username or role..."
-                    className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                  />
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[16rem]">
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value)
+                        setPage(1)
+                      }}
+                      placeholder="Search by name or email..."
+                      className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                    />
+                  </div>
+
+                  {isAdmin && (
+                    <>
+                      <select
+                        aria-label="Filter by role"
+                        value={roleFilter}
+                        onChange={(e) => {
+                          setRoleFilter(e.target.value as '' | 'admin' | 'manager' | 'user')
+                          setPage(1)
+                        }}
+                        className="px-2.5 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="">All Roles</option>
+                        <option value="user">User</option>
+                        <option value="manager">Manager</option>
+                        <option value="admin">Admin</option>
+                      </select>
+
+                      <select
+                        aria-label="Filter by status"
+                        value={statusFilter}
+                        onChange={(e) => {
+                          setStatusFilter(e.target.value as '' | 'active' | 'blocked')
+                          setPage(1)
+                        }}
+                        className="px-2.5 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="">All Statuses</option>
+                        <option value="active">Active</option>
+                        <option value="blocked">Blocked</option>
+                      </select>
+
+                      <select
+                        aria-label="Sort users"
+                        value={sortBy}
+                        onChange={(e) => {
+                          setSortBy(e.target.value)
+                          setPage(1)
+                        }}
+                        className="px-2.5 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)]"
+                      >
+                        <option value="created_at_desc">Newest First</option>
+                        <option value="created_at_asc">Oldest First</option>
+                        <option value="today_time_desc">Today&apos;s Time (High–Low)</option>
+                        <option value="total_time_desc">Total Time (High–Low)</option>
+                        <option value="name_asc">Name (A–Z)</option>
+                        <option value="name_desc">Name (Z–A)</option>
+                        <option value="role_asc">Role</option>
+                        <option value="status_asc">Status</option>
+                      </select>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -562,7 +729,7 @@ export function OverviewView({
                 </div>
               </div>
 
-              {isFetching && !initialLoading && (
+              {isFetchingUsers && !initialLoading && (
                 <div
                   aria-label="Refreshing team activity"
                   className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
@@ -571,29 +738,49 @@ export function OverviewView({
                 </div>
               )}
 
-              {filteredRows.length === 0 ? (
+              {usersError && (
+                <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
+                    <span>{usersError}</span>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={() => void loadUsersPage()}>
+                    Retry
+                  </Button>
+                </div>
+              )}
+
+              {!initialLoading && !isFetchingUsers && pagedRows.length === 0 ? (
                 <div className="py-12 px-4 text-center space-y-2">
                   <p className="text-sm font-medium text-[var(--text-primary)]">
-                    {rows.length === 0
+                    {effectiveTotal === 0 &&
+                    !debouncedSearch.trim() &&
+                    !roleFilter &&
+                    !statusFilter
                       ? 'No team activity recorded yet for this UTC range.'
-                      : 'No team members match your search.'}
+                      : 'No team members match your filters.'}
                   </p>
                   <p className="text-xs text-[var(--text-muted)]">
-                    {rows.length === 0
+                    {effectiveTotal === 0 &&
+                    !debouncedSearch.trim() &&
+                    !roleFilter &&
+                    !statusFilter
                       ? 'Try expanding the date range or adding a team member.'
-                      : 'Adjust or clear your search query to see all members.'}
+                      : 'Adjust or clear your search or filters to see all members.'}
                   </p>
-                  {searchQuery.trim() !== '' && (
+                  {(searchQuery.trim() !== '' || roleFilter !== '' || statusFilter !== '') && (
                     <div className="pt-1">
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => {
                           setSearchQuery('')
+                          setRoleFilter('')
+                          setStatusFilter('')
                           setPage(1)
                         }}
                       >
-                        Clear search
+                        Clear filters
                       </Button>
                     </div>
                   )}
@@ -618,7 +805,7 @@ export function OverviewView({
                       </thead>
                       <tbody
                         className={`divide-y divide-[var(--border-subtle)] transition-opacity duration-150 ${
-                          isFetching && !initialLoading ? 'opacity-50 pointer-events-none' : ''
+                          isFetchingUsers && !initialLoading ? 'opacity-50 pointer-events-none' : ''
                         }`}
                       >
                         {pagedRows.map((row) => {
@@ -830,14 +1017,16 @@ export function OverviewView({
                     <span className="text-xs text-[var(--text-secondary)] tabular-nums">
                       Showing{' '}
                       <strong className="text-[var(--text-primary)]">
-                        {(safePage - 1) * PAGE_SIZE + 1}–
-                        {Math.min(safePage * PAGE_SIZE, filteredRows.length)}
+                        {effectiveTotal === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1}–
+                        {Math.min(safePage * PAGE_SIZE, effectiveTotal)}
                       </strong>{' '}
-                      of {filteredRows.length}{' '}
-                      {debouncedSearch.trim() ? 'matching members' : 'team members'}
+                      of {effectiveTotal}{' '}
+                      {debouncedSearch.trim() || roleFilter || statusFilter
+                        ? 'matching members'
+                        : 'team members'}
                     </span>
 
-                    {filteredRows.length > PAGE_SIZE && (
+                    {effectiveTotal > PAGE_SIZE && (
                       <div className="flex items-center gap-1.5">
                         <Button
                           variant="outline"

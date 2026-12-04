@@ -355,6 +355,67 @@ export async function resetUserPassword(
   return { ok: true, data: { success: true } }
 }
 
+export interface AdminUsersListQuery {
+  search?: string
+  role?: 'admin' | 'manager' | 'user'
+  status?: 'active' | 'blocked'
+  page?: number
+  pageSize?: number
+  sort?: string
+  from?: string
+  to?: string
+  tz?: string
+}
+
+export interface AdminUserListItem {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'manager' | 'user'
+  is_active: boolean
+  status: 'active' | 'blocked'
+  uses_default_password: boolean
+  tracking_status: 'running' | 'paused' | 'stopped'
+  today_duration_ms: number
+  total_duration_ms: number
+  today_clicks: number
+  total_clicks: number
+  today_keys: number
+  total_keys: number
+  today_mouse_seconds: number
+  created_at: string
+  updated_at: string
+}
+
+export interface AdminUsersListResponse {
+  items: AdminUserListItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export async function listAdminUsers(
+  query: AdminUsersListQuery = {}
+): Promise<UsersResult<AdminUsersListResponse>> {
+  const qs = new URLSearchParams()
+  if (query.search && query.search.trim()) qs.set('search', query.search.trim())
+  if (query.role) qs.set('role', query.role)
+  if (query.status) qs.set('status', query.status)
+  if (query.page !== undefined) qs.set('page', String(query.page))
+  if (query.pageSize !== undefined) qs.set('pageSize', String(query.pageSize))
+  if (query.sort) qs.set('sort', query.sort)
+  if (query.from) qs.set('from', query.from)
+  if (query.to) qs.set('to', query.to)
+  if (query.tz) qs.set('tz', query.tz)
+
+  const suffix = qs.toString() ? `?${qs.toString()}` : ''
+  return fetchUsersApi<AdminUsersListResponse>(
+    `/api/admins/users${suffix}`,
+    'GET',
+    'Load team users'
+  )
+}
+
 export async function getDefaultPasswordStatus(): Promise<
   UsersResult<{ isSet: boolean; updatedAt: string | null }>
 > {
