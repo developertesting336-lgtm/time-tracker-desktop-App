@@ -1,4 +1,4 @@
-import { BrowserWindow, desktopCapturer, dialog, net, screen } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, net, Notification, screen } from 'electron'
 import { writeFile } from 'fs/promises'
 import { randomUUID } from 'crypto'
 import {
@@ -64,6 +64,10 @@ export interface ScreenshotServiceDeps {
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   captureTimeoutMs?: number
+  randomFn?: () => number
+  isPackaged?: () => boolean
+  getEnv?: (key: string) => string | undefined
+  notifyAutoCapture?: () => void
 }
 
 const COMMAND_POLL_INTERVAL_MS = 3000
@@ -72,6 +76,50 @@ const CAPTURE_WAIT_TIMEOUT_MS = 45_000
 const CAPTURE_STATUS_POLL_MS = 1000
 const TARGET_CAPTURE_WIDTH = 1280
 const MAX_UPLOAD_BYTES = 500_000
+
+export const AUTO_CAPTURE_PROD_MIN_MS = 5 * 60_000
+export const AUTO_CAPTURE_PROD_MAX_MS = 10 * 60_000
+export const AUTO_CAPTURE_TEST_MIN_MS = 1 * 60_000
+export const AUTO_CAPTURE_TEST_MAX_MS = 5 * 60_000
+
+export function pickRandomAutoScreenshotDelayMs(
+  isTestMode: boolean,
+  randomFn: () => number = Math.random
+): number {
+  const min = isTestMode ? AUTO_CAPTURE_TEST_MIN_MS : AUTO_CAPTURE_PROD_MIN_MS
+  const max = isTestMode ? AUTO_CAPTURE_TEST_MAX_MS : AUTO_CAPTURE_PROD_MAX_MS
+  const raw = randomFn()
+  const clamped = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0
+  return Math.round(min + clamped * (max - min))
+}
+
+export function isAutoScreenshotTestMode(
+  isPackaged: boolean = Boolean((app as { isPackaged?: boolean } | undefined)?.isPackaged),
+  envValue: string | undefined = process.env.AUTO_SCREENSHOT_TEST_MODE
+): boolean {
+  if (isPackaged) return false
+  return envValue === 'true'
+}
+
+const AUTO_CAPTURE_EXCLUDED_ROLES = new Set<string>()
+
+export function shouldAutoCaptureRole(role?: string | null): boolean {
+  return !role || !AUTO_CAPTURE_EXCLUDED_ROLES.has(role)
+}
+
+function showSilentCaptureNotification(): void {
+  try {
+    if (typeof Notification?.isSupported === 'function' && Notification.isSupported()) {
+      new Notification({
+        title: 'Time Tracker',
+        body: 'Screenshot captured',
+        silent: true
+      }).show()
+    }
+  } catch {
+    // Never let notification errors affect capture or scheduler
+  }
+}
 
 function createDefaultDeps(): Required<ScreenshotServiceDeps> {
   return {
@@ -89,7 +137,11 @@ function createDefaultDeps(): Required<ScreenshotServiceDeps> {
     captureDisplay: captureActiveDisplayJpeg,
     now: () => Date.now(),
     sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
-    captureTimeoutMs: CAPTURE_WAIT_TIMEOUT_MS
+    captureTimeoutMs: CAPTURE_WAIT_TIMEOUT_MS,
+    randomFn: () => Math.random(),
+    isPackaged: () => Boolean((app as { isPackaged?: boolean } | undefined)?.isPackaged),
+    getEnv: (key: string) => process.env[key],
+    notifyAutoCapture: showSilentCaptureNotification
   }
 }
 
@@ -102,6 +154,9 @@ let pollTimer: NodeJS.Timeout | null = null
 let pollInFlight = false
 let captureInFlight = false
 let monitorGeneration = 0
+let autoCaptureTimer: NodeJS.Timeout | null = null
+let autoCaptureGeneration = 0
+let autoCaptureActive = false
 let lastSettingsRefreshAt = 0
 let unsubscribeTimer: (() => void) | null = null
 const handledCommandIds = new Set<string>()
@@ -154,6 +209,7 @@ async function fetchWithAuth(urlPath: string, init: RequestInit): Promise<Respon
   if (await checkBlocked(res)) {
     deps.markAccountBlocked()
     stopPollingTimer()
+    stopAutoCaptureScheduler()
     throw new Error('Account is blocked')
   }
 
@@ -163,6 +219,7 @@ async function fetchWithAuth(urlPath: string, init: RequestInit): Promise<Respon
     } catch (err) {
       if (err instanceof Error && err.message === 'Account is blocked') {
         stopPollingTimer()
+        stopAutoCaptureScheduler()
         throw err
       }
       if (!deps.getAuthStatus().authenticated) {
@@ -180,6 +237,7 @@ async function fetchWithAuth(urlPath: string, init: RequestInit): Promise<Respon
     if (await checkBlocked(res)) {
       deps.markAccountBlocked()
       stopPollingTimer()
+      stopAutoCaptureScheduler()
       throw new Error('Account is blocked')
     }
     if (res.status === 401) {
@@ -218,6 +276,7 @@ export function clearScreenshotState(): void {
   limitReachedForUserId = null
   handledCommandIds.clear()
   stopPollingTimer()
+  stopAutoCaptureScheduler()
   cachedUserId = null
   cachedSettings = { ...DEFAULT_SETTINGS_STATE }
   emitSettingsChanged()
@@ -530,6 +589,178 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
   }
 }
 
+function stopAutoCaptureScheduler(): void {
+  autoCaptureGeneration += 1
+  autoCaptureActive = false
+  if (autoCaptureTimer) {
+    clearTimeout(autoCaptureTimer)
+    autoCaptureTimer = null
+  }
+}
+
+async function uploadAutoScreenshotWithRotate(
+  userId: string,
+  screenshotId: string,
+  params: URLSearchParams,
+  imageBuffer: Buffer
+): Promise<boolean> {
+  const postOnce = async (): Promise<Response> =>
+    fetchWithAuth(`/api/screenshots/${screenshotId}?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: new Uint8Array(imageBuffer)
+    })
+
+  let res = await postOnce()
+  if (res.status === 201 || res.status === 200) {
+    return true
+  }
+
+  if (res.status === 409) {
+    const errBody = (await res.json().catch(() => ({}))) as { code?: string }
+    if (errBody.code === 'LIMIT_REACHED') {
+      const delRes = await fetchWithAuth(
+        `/api/screenshots?user_id=${encodeURIComponent(userId)}&oldest=1`,
+        { method: 'DELETE' }
+      )
+      if (!delRes.ok) {
+        logWarn(
+          'screenshotService',
+          `Auto-screenshot rotate failed: DELETE oldest -> HTTP ${delRes.status}`
+        )
+        return false
+      }
+      res = await postOnce()
+      if (res.status === 201 || res.status === 200) {
+        return true
+      }
+    }
+  }
+
+  logWarn('screenshotService', `Auto-screenshot upload failed: HTTP ${res.status}`)
+  return false
+}
+
+async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void> {
+  if (expectedGeneration !== autoCaptureGeneration) return
+
+  const auth = deps.getAuthStatus()
+  const userId = auth.user?.id ?? null
+  const timer = deps.getTimerState()
+  if (
+    !auth.authenticated ||
+    !userId ||
+    timer.status !== 'running' ||
+    !timer.entryId ||
+    !shouldAutoCaptureRole(auth.user?.role)
+  ) {
+    stopAutoCaptureScheduler()
+    return
+  }
+
+  if (captureInFlight) {
+    logInfo('screenshotService', 'Auto-screenshot skipped (capture already in flight); rescheduling')
+    scheduleNextAutoCapture(expectedGeneration)
+    return
+  }
+
+  captureInFlight = true
+  try {
+    const capture = await deps.captureDisplay()
+    if (!capture) {
+      logWarn('screenshotService', 'Auto-screenshot capture returned empty display')
+      return
+    }
+
+    const postTimer = deps.getTimerState()
+    if (
+      expectedGeneration !== autoCaptureGeneration ||
+      deps.getAuthStatus().user?.id !== userId ||
+      postTimer.status !== 'running' ||
+      !postTimer.entryId
+    ) {
+      return
+    }
+
+    try {
+      await deps.runSync()
+    } catch (syncErr) {
+      logWarn('screenshotService', 'Sync before auto-screenshot upload failed', syncErr)
+    }
+
+    if (expectedGeneration !== autoCaptureGeneration || deps.getTimerState().status !== 'running') {
+      return
+    }
+
+    const screenshotId = randomUUID()
+    const params = new URLSearchParams({
+      entry_id: postTimer.entryId,
+      captured_at: capture.capturedAt,
+      width: String(capture.width),
+      height: String(capture.height)
+    })
+
+    const uploaded = await uploadAutoScreenshotWithRotate(
+      userId,
+      screenshotId,
+      params,
+      capture.buffer
+    )
+    if (uploaded) {
+      deps.notifyAutoCapture()
+      if (cachedUserId === userId) {
+        cachedSettings = {
+          ...cachedSettings,
+          stored_count: Math.min(cachedSettings.max_per_user, cachedSettings.stored_count + 1)
+        }
+        emitSettingsChanged()
+      }
+    }
+  } catch (err) {
+    logWarn(
+      'screenshotService',
+      `Auto-screenshot failed: ${err instanceof Error ? err.message : String(err)}`
+    )
+  } finally {
+    captureInFlight = false
+    if (
+      expectedGeneration === autoCaptureGeneration &&
+      deps.getAuthStatus().authenticated &&
+      deps.getTimerState().status === 'running' &&
+      deps.getTimerState().entryId
+    ) {
+      scheduleNextAutoCapture(expectedGeneration)
+    }
+  }
+}
+
+function scheduleNextAutoCapture(expectedGeneration: number): void {
+  if (expectedGeneration !== autoCaptureGeneration) return
+  if (autoCaptureTimer) {
+    clearTimeout(autoCaptureTimer)
+    autoCaptureTimer = null
+  }
+
+  const testMode = isAutoScreenshotTestMode(
+    deps.isPackaged(),
+    deps.getEnv('AUTO_SCREENSHOT_TEST_MODE')
+  )
+  const delayMs = pickRandomAutoScreenshotDelayMs(testMode, deps.randomFn)
+  const delaySec = Math.round(delayMs / 1000)
+  logInfo(
+    'screenshotService',
+    `Next auto-screenshot in ${delaySec}s (mode=${testMode ? 'test' : 'prod'})`
+  )
+
+  autoCaptureTimer = setTimeout(() => {
+    autoCaptureTimer = null
+    void executeAutoCaptureOnce(expectedGeneration)
+  }, delayMs)
+  if (typeof autoCaptureTimer.unref === 'function') {
+    autoCaptureTimer.unref()
+  }
+}
+
 function syncPollingWithTimer(state: TimerState): void {
   const auth = deps.getAuthStatus()
   if (
@@ -550,6 +781,21 @@ function syncPollingWithTimer(state: TimerState): void {
   } else {
     stopPollingTimer()
   }
+
+  if (
+    state.status === 'running' &&
+    state.entryId &&
+    auth.authenticated &&
+    auth.user?.id &&
+    shouldAutoCaptureRole(auth.user?.role)
+  ) {
+    if (!autoCaptureActive) {
+      autoCaptureActive = true
+      scheduleNextAutoCapture(autoCaptureGeneration)
+    }
+  } else {
+    stopAutoCaptureScheduler()
+  }
 }
 
 export function initScreenshotMonitor(): void {
@@ -563,6 +809,7 @@ export function initScreenshotMonitor(): void {
 export function stopScreenshotMonitor(): void {
   monitorGeneration += 1
   stopPollingTimer()
+  stopAutoCaptureScheduler()
   if (unsubscribeTimer) {
     unsubscribeTimer()
     unsubscribeTimer = null
