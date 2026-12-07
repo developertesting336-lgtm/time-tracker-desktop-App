@@ -4,6 +4,7 @@ import { UserDetailsResponse, UserSessionItem } from '../../../../preload'
 import { formatDuration, getSessionDurationDisplay } from '../../../../shared/timeUtils'
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
+import { AppIcon } from '../../components/ui/AppIcon'
 
 export interface UserDetailsTarget {
   id: string | null
@@ -259,7 +260,10 @@ function UserDetailsContent({
                       {selectedSegments.map((seg) => (
                         <tr key={seg.id} className="hover:bg-[var(--bg-row-hover)]">
                           <td className="px-4 py-2.5 font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                            {seg.app_name || 'Unknown'}
+                            <div className="flex items-center gap-2">
+                              <AppIcon appName={seg.app_name} size="sm" />
+                              <span>{seg.app_name || 'Unknown'}</span>
+                            </div>
                           </td>
                           <td
                             className="px-4 py-2.5 text-[var(--text-secondary)] max-w-[320px] truncate"

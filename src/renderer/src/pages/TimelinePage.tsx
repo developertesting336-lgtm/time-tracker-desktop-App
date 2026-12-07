@@ -3,7 +3,8 @@ import { TimelineActivityItem, computeDurationsAndFilterShortActivities } from '
 import { formatDuration } from '../lib/utils'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
-import { Clock, AppWindow, Monitor } from 'lucide-react'
+import { AppIcon } from '../components/ui/AppIcon'
+import { Clock, AppWindow } from 'lucide-react'
 
 interface TimelinePageProps {
   activities: TimelineActivityItem[]
@@ -67,9 +68,7 @@ export function TimelinePage({ activities }: TimelinePageProps): React.JSX.Eleme
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       {/* Left: Icon, App Name (16px), Window Title (14px) */}
                       <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="p-2 rounded-xl bg-[#1e2330] border border-[#2e354a] shrink-0 text-[#94a3b8]">
-                          {isSystem ? <Monitor className="w-4 h-4" /> : <AppWindow className="w-4 h-4 text-indigo-400" />}
-                        </div>
+                        <AppIcon appName={item.appName} isSystem={isSystem} size="md" />
 
                         <div className="min-w-0">
                           <div className="flex items-center gap-2.5">
