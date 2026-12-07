@@ -356,14 +356,18 @@ export interface UserSessionItem {
   started_at: string
   ended_at: string | null
   duration_ms: number
+  accumulated_ms: number
+  updated_at: string | null
   status: string
   click_count: number
   key_count: number
   mouse_active_seconds: number
+  segments?: UserActivitySegmentItem[]
 }
 
 export interface UserActivitySegmentItem {
   id: string
+  entry_id?: string
   app_name: string
   window_title: string
   started_at: string
@@ -450,6 +454,8 @@ export async function fetchUserDetails(
     started_at: string
     ended_at?: string | null
     duration_ms?: number | null
+    accumulated_ms?: number | null
+    updated_at?: string | null
     status?: string
     input_totals?: {
       click_count?: number
@@ -458,6 +464,7 @@ export async function fetchUserDetails(
     }
     activity_segments?: Array<{
       id: string
+      entry_id?: string
       app_name: string
       window_title: string
       started_at: string
@@ -471,27 +478,35 @@ export async function fetchUserDetails(
     .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
     .slice(0, 20)
 
+  const mapEntrySegments = (entry: RawEntry): UserActivitySegmentItem[] =>
+    (Array.isArray(entry.activity_segments) ? entry.activity_segments : [])
+      .map((s) => ({
+        id: s.id,
+        entry_id: s.entry_id ?? entry.id,
+        app_name: s.app_name,
+        window_title: s.window_title,
+        started_at: s.started_at,
+        ended_at: s.ended_at,
+        duration_ms: Math.max(0, new Date(s.ended_at).getTime() - new Date(s.started_at).getTime())
+      }))
+      .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
+
   const sessions: UserSessionItem[] = userEntries.map((e) => ({
     id: e.id,
     started_at: e.started_at,
     ended_at: e.ended_at ?? null,
     duration_ms: Number(e.duration_ms ?? 0),
+    accumulated_ms: Number(e.accumulated_ms ?? 0),
+    updated_at: e.updated_at ?? null,
     status: e.status ?? 'stopped',
     click_count: Number(e.input_totals?.click_count ?? 0),
     key_count: Number(e.input_totals?.key_count ?? 0),
-    mouse_active_seconds: Number(e.input_totals?.mouse_active_seconds ?? 0)
+    mouse_active_seconds: Number(e.input_totals?.mouse_active_seconds ?? 0),
+    segments: mapEntrySegments(e)
   }))
 
   const segments: UserActivitySegmentItem[] = userEntries
-    .flatMap((e) => (Array.isArray(e.activity_segments) ? e.activity_segments : []))
-    .map((s) => ({
-      id: s.id,
-      app_name: s.app_name,
-      window_title: s.window_title,
-      started_at: s.started_at,
-      ended_at: s.ended_at,
-      duration_ms: Math.max(0, new Date(s.ended_at).getTime() - new Date(s.started_at).getTime())
-    }))
+    .flatMap((e) => mapEntrySegments(e))
     .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime())
     .slice(0, 50)
 

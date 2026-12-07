@@ -3,7 +3,9 @@ import {
   calculateElapsedSeconds,
   computeLiveElapsedSeconds,
   formatTime,
-  formatDuration
+  formatDuration,
+  getSessionDurationDisplay,
+  STALE_RUNNING_THRESHOLD_MS
 } from '../src/shared/timeUtils'
 
 describe('calculateElapsedSeconds (Bug 1)', () => {
@@ -111,5 +113,129 @@ describe('computeLiveElapsedSeconds', () => {
         2_015_000
       )
     ).toBe(135)
+  })
+})
+
+describe('getSessionDurationDisplay', () => {
+  const now = new Date('2026-12-07T10:00:00.000Z').getTime()
+
+  it('formats stopped sessions using duration_ms including hours and seconds', () => {
+    expect(
+      getSessionDurationDisplay(
+        {
+          status: 'stopped',
+          started_at: '2026-12-07T08:00:00.000Z',
+          duration_ms: 4_340_000,
+          accumulated_ms: 0
+        },
+        now
+      )
+    ).toEqual({ text: '1h 12m 20s', isLiveTicking: false })
+
+    expect(
+      getSessionDurationDisplay(
+        {
+          status: 'stopped',
+          started_at: '2026-12-07T09:00:00.000Z',
+          duration_ms: 294_000,
+          accumulated_ms: 0
+        },
+        now
+      )
+    ).toEqual({ text: '4m 54s', isLiveTicking: false })
+
+    expect(
+      getSessionDurationDisplay(
+        {
+          status: 'stopped',
+          started_at: '2026-12-07T09:00:00.000Z',
+          duration_ms: 0,
+          accumulated_ms: 0
+        },
+        now
+      )
+    ).toEqual({ text: '0s', isLiveTicking: false })
+  })
+
+  it('freezes paused sessions at accumulated_ms', () => {
+    expect(
+      getSessionDurationDisplay(
+        {
+          status: 'paused',
+          started_at: '2026-12-07T07:00:00.000Z',
+          duration_ms: 0,
+          accumulated_ms: 294_000,
+          updated_at: '2026-12-07T08:00:00.000Z'
+        },
+        now
+      )
+    ).toEqual({ text: '4m 54s', isLiveTicking: false })
+  })
+
+  it('computes live elapsed time for unpaused running sessions (accumulated_ms === 0)', () => {
+    const startIso = new Date(now - 4_340_000).toISOString()
+    expect(
+      getSessionDurationDisplay(
+        {
+          status: 'running',
+          started_at: startIso,
+          duration_ms: 0,
+          accumulated_ms: 0,
+          updated_at: new Date(now - 10_000).toISOString()
+        },
+        now
+      )
+    ).toEqual({ text: '1h 12m 20s', isLiveTicking: true })
+  })
+
+  it('shows approximate "~" duration for resumed running sessions with accumulated_ms > 0', () => {
+    const res = getSessionDurationDisplay(
+      {
+        status: 'running',
+        started_at: '2026-12-07T08:00:00.000Z',
+        duration_ms: 0,
+        accumulated_ms: 600_000,
+        updated_at: new Date(now - 30_000).toISOString()
+      },
+      now
+    )
+    expect(res.text).toBe('~10m')
+    expect(res.tooltip).toBe('Approximate: includes time before the last pause only')
+    expect(res.isLiveTicking).toBe(false)
+  })
+
+  it('flags stale running sessions (>24h old and updated_at missing or >24h old)', () => {
+    const staleStart = new Date(now - STALE_RUNNING_THRESHOLD_MS - 60_000).toISOString()
+    const staleUpdate = new Date(now - STALE_RUNNING_THRESHOLD_MS - 30_000).toISOString()
+
+    // With accumulated_ms > 0 -> shows saved duration + tooltip
+    const withAcc = getSessionDurationDisplay(
+      {
+        status: 'running',
+        started_at: staleStart,
+        duration_ms: 0,
+        accumulated_ms: 1_805_000,
+        updated_at: staleUpdate
+      },
+      now
+    )
+    expect(withAcc.text).toBe('30m 5s')
+    expect(withAcc.tooltip).toBe('Session was not closed; showing last saved duration')
+    expect(withAcc.isLiveTicking).toBe(false)
+
+    // Without accumulated_ms -> shows "Not closed" + tooltip
+    const withoutAcc = getSessionDurationDisplay(
+      {
+        status: 'running',
+        started_at: staleStart,
+        duration_ms: 0,
+        accumulated_ms: 0,
+        updated_at: null
+      },
+      now
+    )
+    expect(withoutAcc.text).toBe('Not closed')
+    expect(withoutAcc.tooltip).toBe('Session started over 24h ago and was never closed')
+    expect(withoutAcc.isLiveTicking).toBe(false)
   })
 })

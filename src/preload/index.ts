@@ -234,14 +234,18 @@ export interface UserSessionItem {
   started_at: string
   ended_at: string | null
   duration_ms: number
+  accumulated_ms: number
+  updated_at: string | null
   status: string
   click_count: number
   key_count: number
   mouse_active_seconds: number
+  segments?: UserActivitySegmentItem[]
 }
 
 export interface UserActivitySegmentItem {
   id: string
+  entry_id?: string
   app_name: string
   window_title: string
   started_at: string

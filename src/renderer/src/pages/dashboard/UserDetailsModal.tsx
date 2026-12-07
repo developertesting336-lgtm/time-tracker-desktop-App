@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react'
-import { Clock, BarChart2, X, AlertCircle } from 'lucide-react'
-import { UserDetailsResponse } from '../../../../preload'
+import React, { useEffect, useRef, useState } from 'react'
+import { Clock, BarChart2, X, AlertCircle, ArrowLeft, ChevronRight } from 'lucide-react'
+import { UserActivitySegmentItem, UserDetailsResponse, UserSessionItem } from '../../../../preload'
+import { formatDuration, getSessionDurationDisplay } from '../../../../shared/timeUtils'
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
 
@@ -23,15 +24,71 @@ function getInitials(name: string): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
 
-function formatCompactDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0s'
-  const totalSeconds = Math.floor(ms / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  if (hours > 0) return `${hours}h ${minutes}m`
-  if (minutes > 0) return `${minutes}m ${seconds}s`
-  return `${seconds}s`
+const tickSubscribers = new Set<(nowMs: number) => void>()
+let sharedTickInterval: ReturnType<typeof setInterval> | null = null
+
+function subscribeOneSecondTick(listener: (nowMs: number) => void): () => void {
+  tickSubscribers.add(listener)
+  if (sharedTickInterval === null) {
+    sharedTickInterval = setInterval(() => {
+      const now = Date.now()
+      for (const cb of tickSubscribers) {
+        cb(now)
+      }
+    }, 1000)
+  }
+  return () => {
+    tickSubscribers.delete(listener)
+    if (tickSubscribers.size === 0 && sharedTickInterval !== null) {
+      clearInterval(sharedTickInterval)
+      sharedTickInterval = null
+    }
+  }
+}
+
+function SessionStatusBadge({ status }: { status: string }): React.JSX.Element {
+  return (
+    <span
+      className={`px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-medium border ${
+        status === 'running'
+          ? 'bg-[var(--color-success-bg)] text-[var(--color-success)] border-[var(--color-success)]/30'
+          : status === 'paused'
+            ? 'bg-[var(--color-warning-bg)] text-[var(--color-warning)] border-[var(--color-warning)]/30'
+            : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
+      }`}
+    >
+      {status}
+    </span>
+  )
+}
+
+function RunningDurationCell({ session }: { session: UserSessionItem }): React.JSX.Element {
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const initialDisplay = getSessionDurationDisplay(session, nowMs)
+  const shouldTick = initialDisplay.isLiveTicking
+
+  useEffect(() => {
+    if (!shouldTick) return
+    return subscribeOneSecondTick(setNowMs)
+  }, [shouldTick])
+
+  const display = shouldTick ? getSessionDurationDisplay(session, nowMs) : initialDisplay
+
+  return (
+    <span title={display.tooltip} className={display.tooltip ? 'underline decoration-dotted underline-offset-2' : undefined}>
+      {display.text}
+    </span>
+  )
+}
+
+function getSessionSegments(
+  session: UserSessionItem,
+  allSegments: UserActivitySegmentItem[]
+): UserActivitySegmentItem[] {
+  if (Array.isArray(session.segments)) {
+    return session.segments
+  }
+  return allSegments.filter((seg) => seg.entry_id === session.id)
 }
 
 export function UserDetailsModal({
@@ -60,6 +117,9 @@ function UserDetailsContent({
   const [data, setData] = useState<UserDetailsResponse | null>(null)
   const [loading, setLoading] = useState(Boolean(user.id))
   const [error, setError] = useState<string | null>(null)
+  const [selectedSession, setSelectedSession] = useState<UserSessionItem | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const savedScrollTopRef = useRef(0)
 
   useEffect(() => {
     if (!user.id) return
@@ -87,8 +147,26 @@ function UserDetailsContent({
     }
   }, [user.id])
 
+  const openSessionDetail = (session: UserSessionItem): void => {
+    savedScrollTopRef.current = scrollContainerRef.current?.scrollTop ?? 0
+    setSelectedSession(session)
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0
+    }
+  }
+
+  const closeSessionDetail = (): void => {
+    setSelectedSession(null)
+    requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = savedScrollTopRef.current
+      }
+    })
+  }
+
   const sessions = data?.sessions ?? []
   const segments = data?.segments ?? []
+  const selectedSegments = selectedSession ? getSessionSegments(selectedSession, segments) : []
 
   return (
     <div className="flex flex-col max-h-[85vh]">
@@ -128,7 +206,7 @@ function UserDetailsContent({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-6">
+      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-5 space-y-6">
         {error && (
           <div className="px-4 py-3 rounded-[var(--radius-md)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex items-center gap-2.5 text-sm">
             <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
@@ -151,6 +229,69 @@ function UserDetailsContent({
               ))}
             </div>
           </div>
+        ) : selectedSession ? (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Button type="button" variant="outline" size="sm" onClick={closeSessionDetail}>
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back
+                </Button>
+                <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">
+                  {new Date(selectedSession.started_at).toLocaleString()}
+                </span>
+                <SessionStatusBadge status={selectedSession.status} />
+                <span className="text-xs font-semibold tabular-nums text-[var(--color-success)]">
+                  <RunningDurationCell session={selectedSession} />
+                </span>
+              </div>
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                {selectedSegments.length} {selectedSegments.length === 1 ? 'SEGMENT' : 'SEGMENTS'}
+              </span>
+            </div>
+
+            <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] overflow-hidden">
+              {selectedSegments.length === 0 ? (
+                <p className="text-xs text-[var(--text-muted)] py-6 text-center">
+                  No applications recorded during this session.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="text-[11px] text-[var(--text-secondary)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+                      <tr>
+                        <th className="px-4 py-2.5">Application</th>
+                        <th className="px-4 py-2.5">Window Title</th>
+                        <th className="px-4 py-2.5">Duration</th>
+                        <th className="px-4 py-2.5">Timestamp</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-subtle)]">
+                      {selectedSegments.map((seg) => (
+                        <tr key={seg.id} className="hover:bg-[var(--bg-row-hover)]">
+                          <td className="px-4 py-2.5 font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                            {seg.app_name || 'Unknown'}
+                          </td>
+                          <td
+                            className="px-4 py-2.5 text-[var(--text-secondary)] max-w-[320px] truncate"
+                            title={seg.window_title}
+                          >
+                            {seg.window_title || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--color-success)] whitespace-nowrap">
+                            {formatDuration(Math.floor(Math.max(0, seg.duration_ms) / 1000))}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[var(--text-muted)] whitespace-nowrap">
+                            {new Date(seg.started_at).toLocaleTimeString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </section>
         ) : (
           <>
             {/* Section 1: Recent Work Sessions */}
@@ -178,43 +319,47 @@ function UserDetailsContent({
                           <th className="px-4 py-2.5">Clicks</th>
                           <th className="px-4 py-2.5">Keystrokes</th>
                           <th className="px-4 py-2.5">Mouse Moves</th>
+                          <th className="px-2 py-2.5 w-6" aria-hidden="true" />
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[var(--border-subtle)]">
-                        {sessions.map((s) => {
-                          const isOpen = s.status === 'running' || s.status === 'paused'
-                          return (
-                            <tr key={s.id} className="hover:bg-[var(--bg-row-hover)]">
-                              <td className="px-4 py-2.5 font-mono text-[var(--text-primary)] whitespace-nowrap">
-                                {new Date(s.started_at).toLocaleString()}
-                              </td>
-                              <td className="px-4 py-2.5 whitespace-nowrap">
-                                <span
-                                  className={`px-2 py-0.5 rounded-[var(--radius-sm)] text-[11px] font-medium border ${s.status === 'running'
-                                    ? 'bg-[var(--color-success-bg)] text-[var(--color-success)] border-[var(--color-success)]/30'
-                                    : s.status === 'paused'
-                                      ? 'bg-[var(--color-warning-bg)] text-[var(--color-warning)] border-[var(--color-warning)]/30'
-                                      : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] border-[var(--border-subtle)]'
-                                    }`}
-                                >
-                                  {s.status}
-                                </span>
-                              </td>
-                              <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
-                                {isOpen ? 'In progress' : formatCompactDuration(s.duration_ms)}
-                              </td>
-                              <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--accent-text)] whitespace-nowrap">
-                                {s.click_count.toLocaleString()}
-                              </td>
-                              <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--color-info)] whitespace-nowrap">
-                                {s.key_count.toLocaleString()}
-                              </td>
-                              <td className="px-4 py-2.5 tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
-                                {s.mouse_active_seconds.toLocaleString()}s
-                              </td>
-                            </tr>
-                          )
-                        })}
+                        {sessions.map((s) => (
+                          <tr
+                            key={s.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openSessionDetail(s)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault()
+                                openSessionDetail(s)
+                              }
+                            }}
+                            className="hover:bg-[var(--bg-row-hover)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:bg-[var(--bg-row-hover)]"
+                          >
+                            <td className="px-4 py-2.5 font-mono text-[var(--text-primary)] whitespace-nowrap">
+                              {new Date(s.started_at).toLocaleString()}
+                            </td>
+                            <td className="px-4 py-2.5 whitespace-nowrap">
+                              <SessionStatusBadge status={s.status} />
+                            </td>
+                            <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--text-primary)] whitespace-nowrap">
+                              <RunningDurationCell session={s} />
+                            </td>
+                            <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--accent-text)] whitespace-nowrap">
+                              {s.click_count.toLocaleString()}
+                            </td>
+                            <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--color-info)] whitespace-nowrap">
+                              {s.key_count.toLocaleString()}
+                            </td>
+                            <td className="px-4 py-2.5 tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
+                              {s.mouse_active_seconds.toLocaleString()}s
+                            </td>
+                            <td className="px-2 py-2.5 text-[var(--text-muted)]">
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </td>
+                          </tr>
+                        ))}
                       </tbody>
                     </table>
                   </div>
@@ -258,7 +403,7 @@ function UserDetailsContent({
                               {seg.window_title || '—'}
                             </td>
                             <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--color-success)] whitespace-nowrap">
-                              {formatCompactDuration(seg.duration_ms)}
+                              {formatDuration(Math.floor(Math.max(0, seg.duration_ms) / 1000))}
                             </td>
                             <td className="px-4 py-2.5 font-mono text-[var(--text-muted)] whitespace-nowrap">
                               {new Date(seg.started_at).toLocaleTimeString()}

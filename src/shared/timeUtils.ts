@@ -107,3 +107,84 @@ export function formatEpochTime(ms: number): string {
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
+
+export const STALE_RUNNING_THRESHOLD_MS = 24 * 60 * 60 * 1000
+
+export interface SessionDurationInput {
+  status: string
+  started_at: string
+  duration_ms: number
+  accumulated_ms?: number | null
+  updated_at?: string | null
+}
+
+export interface SessionDurationDisplay {
+  text: string
+  tooltip?: string
+  isLiveTicking: boolean
+}
+
+/**
+ * Computes the display text, optional tooltip, and live-ticking flag for a session row or header.
+ * - stopped: stored duration_ms
+ * - paused: frozen accumulated_ms
+ * - running (stale: >24h since start and updated_at missing or >24h old): saved accumulated_ms if > 0, else "Not closed"
+ * - running (accumulated_ms > 0): approximate "~" + accumulated_ms (routine heartbeats bump updated_at)
+ * - running (accumulated_ms === 0): live (nowMs - started_at)
+ */
+export function getSessionDurationDisplay(
+  session: SessionDurationInput,
+  nowMs: number = Date.now()
+): SessionDurationDisplay {
+  const accumulatedMs = Math.max(0, Number(session.accumulated_ms ?? 0) || 0)
+  const durationMs = Math.max(0, Number(session.duration_ms ?? 0) || 0)
+
+  if (session.status === 'running') {
+    const startedMs = Date.parse(session.started_at)
+    const updatedMs = session.updated_at ? Date.parse(session.updated_at) : Number.NaN
+    const startedAgeMs = Number.isFinite(startedMs) ? nowMs - startedMs : Number.POSITIVE_INFINITY
+    const updatedMissingOrOld =
+      !Number.isFinite(updatedMs) || nowMs - updatedMs > STALE_RUNNING_THRESHOLD_MS
+
+    if (startedAgeMs > STALE_RUNNING_THRESHOLD_MS && updatedMissingOrOld) {
+      if (accumulatedMs > 0) {
+        return {
+          text: formatDuration(Math.floor(accumulatedMs / 1000)),
+          tooltip: 'Session was not closed; showing last saved duration',
+          isLiveTicking: false
+        }
+      }
+      return {
+        text: 'Not closed',
+        tooltip: 'Session started over 24h ago and was never closed',
+        isLiveTicking: false
+      }
+    }
+
+    if (accumulatedMs > 0) {
+      return {
+        text: `~${formatDuration(Math.floor(accumulatedMs / 1000))}`,
+        tooltip: 'Approximate: includes time before the last pause only',
+        isLiveTicking: false
+      }
+    }
+
+    const elapsedMs = Number.isFinite(startedMs) ? Math.max(0, nowMs - startedMs) : 0
+    return {
+      text: formatDuration(Math.floor(elapsedMs / 1000)),
+      isLiveTicking: true
+    }
+  }
+
+  if (session.status === 'paused') {
+    return {
+      text: formatDuration(Math.floor(accumulatedMs / 1000)),
+      isLiveTicking: false
+    }
+  }
+
+  return {
+    text: formatDuration(Math.floor(durationMs / 1000)),
+    isLiveTicking: false
+  }
+}
