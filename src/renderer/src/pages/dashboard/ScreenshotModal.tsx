@@ -11,6 +11,10 @@ import {
   Maximize2
 } from 'lucide-react'
 import { Modal } from '../../components/ui/Modal'
+import {
+  createScreenshotAutoRefreshController,
+  hasScreenshotListChanged
+} from './screenshotAutoRefresh'
 
 export interface ScreenshotModalTarget {
   id: string
@@ -75,46 +79,91 @@ export function ScreenshotModal({
   const retriedUrlIdsRef = useRef<Set<string>>(new Set())
   const thumbnailRefs = useRef<Map<string, HTMLDivElement>>(new Map())
   const userId = user?.id ?? null
+  const activeUserIdRef = useRef<string | null>(userId)
+  const requestSeqRef = useRef(0)
+  const screenshotsRef = useRef<ScreenshotThumbnailItem[]>(screenshots)
+  const totalCountRef = useRef<number>(totalCount)
+  const isMutatingRef = useRef(false)
+
+  useEffect(() => {
+    activeUserIdRef.current = userId
+  }, [userId])
+
+  useEffect(() => {
+    screenshotsRef.current = screenshots
+  }, [screenshots])
+
+  useEffect(() => {
+    totalCountRef.current = totalCount
+  }, [totalCount])
+
+  useEffect(() => {
+    isMutatingRef.current = Boolean(deletingId) || deletingAll
+  }, [deletingId, deletingAll])
 
   const fetchScreenshots = useCallback(
-    async (preferredSelectedId?: string | null): Promise<void> => {
-      if (!userId) return
-      setLoading(true)
-      retriedUrlIdsRef.current.clear()
+    async (
+      preferredSelectedId?: string | null,
+      options?: { silent?: boolean }
+    ): Promise<boolean> => {
+      const targetUserId = userId
+      if (!targetUserId) return true
+      const silent = Boolean(options?.silent)
+      if (silent && isMutatingRef.current) return true
+
+      const reqSeq = ++requestSeqRef.current
+      const isStale = (): boolean =>
+        !isMountedRef.current ||
+        activeUserIdRef.current !== targetUserId ||
+        requestSeqRef.current !== reqSeq
+
+      if (!silent) {
+        setLoading(true)
+        retriedUrlIdsRef.current.clear()
+      }
+
       try {
         const res = await window.api.screenshots.getScreenshots({
-          user_id: userId,
+          user_id: targetUserId,
           limit: 20
         })
-        if (!isMountedRef.current) return
+        if (isStale()) return true
 
         const rawList = res.items ?? res.screenshots ?? []
+        const rawIds = rawList.map((shot: { id: string }) => shot.id)
+        const nextTotal = typeof res.total === 'number' ? res.total : rawList.length
+        const prevList = screenshotsRef.current
+        const prevIds = prevList.map((s) => s.id)
+        const changed = hasScreenshotListChanged(prevIds, totalCountRef.current, rawIds, nextTotal)
+
         const existingUrls = new Map<string, string>()
-        setScreenshots((prev) => {
-          for (const s of prev) {
-            if (s.url) existingUrls.set(s.id, s.url)
-          }
-          return rawList.map((shot: { id: string; captured_at: string }) => ({
-            id: shot.id,
-            capturedAt: shot.captured_at,
-            url: existingUrls.get(shot.id) ?? ''
-          }))
-        })
-        setTotalCount(typeof res.total === 'number' ? res.total : rawList.length)
-        if (typeof res.max_per_user === 'number' && res.max_per_user > 0) {
-          setMaxPerUser(res.max_per_user)
+        for (const s of prevList) {
+          if (s.url) existingUrls.set(s.id, s.url)
         }
 
-        const rawIds = rawList.map((shot: { id: string }) => shot.id)
-        setSelectedId((prevSelected) => {
-          if (preferredSelectedId && rawIds.includes(preferredSelectedId)) {
-            return preferredSelectedId
+        if (!silent || changed) {
+          setScreenshots(
+            rawList.map((shot: { id: string; captured_at: string }) => ({
+              id: shot.id,
+              capturedAt: shot.captured_at,
+              url: existingUrls.get(shot.id) ?? ''
+            }))
+          )
+          setTotalCount(nextTotal)
+          if (typeof res.max_per_user === 'number' && res.max_per_user > 0) {
+            setMaxPerUser(res.max_per_user)
           }
-          if (prevSelected && rawIds.includes(prevSelected)) {
-            return prevSelected
-          }
-          return rawIds[0] ?? null
-        })
+
+          setSelectedId((prevSelected) => {
+            if (preferredSelectedId && rawIds.includes(preferredSelectedId)) {
+              return preferredSelectedId
+            }
+            if (prevSelected && rawIds.includes(prevSelected)) {
+              return prevSelected
+            }
+            return rawIds[0] ?? null
+          })
+        }
 
         // Fetch signed URLs only for screenshots that don't already have one
         const missingUrlIds = rawIds.filter((id: string) => !existingUrls.has(id))
@@ -123,7 +172,7 @@ export function ScreenshotModal({
           missingUrlIds.map(async (id: string) => {
             try {
               const urlRes = await window.api.screenshots.getScreenshotUrl(id)
-              if (!isMountedRef.current) return
+              if (isStale()) return
               setScreenshots((prev) =>
                 prev.map((s) => (s.id === id ? { ...s, url: urlRes.url } : s))
               )
@@ -132,12 +181,14 @@ export function ScreenshotModal({
             }
           })
         )
+        return true
       } catch (err) {
-        if (isMountedRef.current) {
+        if (!silent && !isStale()) {
           setError(err instanceof Error ? err.message : 'Failed to load screenshots.')
         }
+        return false
       } finally {
-        if (isMountedRef.current) {
+        if (!silent && !isStale()) {
           setLoading(false)
         }
       }
@@ -260,7 +311,7 @@ export function ScreenshotModal({
     }
   }
 
-  // Fetch once when modal opens for a user (no continuous polling loop)
+  // Fetch when modal opens for a user and auto-refresh silently every 15s + on focus/visibility
   useEffect(() => {
     if (!userId) return
     setError(null)
@@ -269,6 +320,27 @@ export function ScreenshotModal({
     setFullscreenOpen(false)
     setSelectedId(null)
     void fetchScreenshots()
+
+    const controller = createScreenshotAutoRefreshController({
+      onRefresh: () => fetchScreenshots(null, { silent: true }),
+      isHidden: () => typeof document !== 'undefined' && document.hidden
+    })
+    controller.start()
+
+    const handleFocusOrVisible = (): void => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      controller.triggerNow()
+    }
+
+    window.addEventListener('focus', handleFocusOrVisible)
+    document.addEventListener('visibilitychange', handleFocusOrVisible)
+
+    return () => {
+      requestSeqRef.current += 1
+      controller.stop()
+      window.removeEventListener('focus', handleFocusOrVisible)
+      document.removeEventListener('visibilitychange', handleFocusOrVisible)
+    }
   }, [userId, fetchScreenshots])
 
   useEffect(() => {
