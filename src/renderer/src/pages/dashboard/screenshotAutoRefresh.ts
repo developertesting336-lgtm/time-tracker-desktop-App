@@ -18,6 +18,57 @@ export function hasScreenshotListChanged(
   return false
 }
 
+export interface FollowLatestSelectionInput {
+  prevIds: readonly string[]
+  nextIds: readonly string[]
+  prevSelectedId: string | null
+  followingLatest: boolean
+  fullscreenOpen: boolean
+  isMutating: boolean
+  isSilent: boolean
+  preferredSelectedId?: string | null
+}
+
+export function resolveNextSelectedScreenshotId(input: FollowLatestSelectionInput): string | null {
+  const {
+    prevIds,
+    nextIds,
+    prevSelectedId,
+    followingLatest,
+    fullscreenOpen,
+    isMutating,
+    isSilent,
+    preferredSelectedId
+  } = input
+
+  if (nextIds.length === 0) return null
+
+  if (preferredSelectedId && nextIds.includes(preferredSelectedId)) {
+    return preferredSelectedId
+  }
+
+  const prevNewestId = prevIds[0] ?? null
+  const nextNewestId = nextIds[0] ?? null
+  const hasNewNewest = nextNewestId !== null && nextNewestId !== prevNewestId
+
+  if (isSilent && hasNewNewest && followingLatest && !fullscreenOpen && !isMutating) {
+    return nextNewestId
+  }
+
+  if (prevSelectedId && nextIds.includes(prevSelectedId)) {
+    return prevSelectedId
+  }
+
+  return nextIds[0] ?? null
+}
+
+export function shouldFollowAfterManualSelect(
+  selectedId: string,
+  newestId: string | null
+): boolean {
+  return newestId !== null && selectedId === newestId
+}
+
 export interface ScreenshotAutoRefreshOptions {
   onRefresh: () => Promise<boolean>
   isHidden?: () => boolean

@@ -13,7 +13,9 @@ import {
 import { Modal } from '../../components/ui/Modal'
 import {
   createScreenshotAutoRefreshController,
-  hasScreenshotListChanged
+  hasScreenshotListChanged,
+  resolveNextSelectedScreenshotId,
+  shouldFollowAfterManualSelect
 } from './screenshotAutoRefresh'
 
 export interface ScreenshotModalTarget {
@@ -84,6 +86,9 @@ export function ScreenshotModal({
   const screenshotsRef = useRef<ScreenshotThumbnailItem[]>(screenshots)
   const totalCountRef = useRef<number>(totalCount)
   const isMutatingRef = useRef(false)
+  const followingLatestRef = useRef(true)
+  const fullscreenOpenRef = useRef(false)
+  const selectedIdRef = useRef<string | null>(selectedId)
 
   useEffect(() => {
     activeUserIdRef.current = userId
@@ -98,8 +103,16 @@ export function ScreenshotModal({
   }, [totalCount])
 
   useEffect(() => {
-    isMutatingRef.current = Boolean(deletingId) || deletingAll
-  }, [deletingId, deletingAll])
+    isMutatingRef.current = Boolean(deletingId) || deletingAll || Boolean(downloadingId)
+  }, [deletingId, deletingAll, downloadingId])
+
+  useEffect(() => {
+    fullscreenOpenRef.current = fullscreenOpen
+  }, [fullscreenOpen])
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId
+  }, [selectedId])
 
   const fetchScreenshots = useCallback(
     async (
@@ -141,6 +154,31 @@ export function ScreenshotModal({
           if (s.url) existingUrls.set(s.id, s.url)
         }
 
+        const nextSelectedId = resolveNextSelectedScreenshotId({
+          prevIds,
+          nextIds: rawIds,
+          prevSelectedId: selectedIdRef.current,
+          followingLatest: followingLatestRef.current,
+          fullscreenOpen: fullscreenOpenRef.current,
+          isMutating: isMutatingRef.current,
+          isSilent: silent,
+          preferredSelectedId
+        })
+
+        // On silent background follow, preload the new selected screenshot's signed URL
+        // before switching selection so the main preview does not flash empty.
+        if (silent && changed && nextSelectedId && !existingUrls.has(nextSelectedId)) {
+          try {
+            const urlRes = await window.api.screenshots.getScreenshotUrl(nextSelectedId)
+            if (isStale()) return true
+            if (urlRes.url) {
+              existingUrls.set(nextSelectedId, urlRes.url)
+            }
+          } catch {
+            // ignore URL fetch error; fallback to normal URL fetch below
+          }
+        }
+
         if (!silent || changed) {
           setScreenshots(
             rawList.map((shot: { id: string; captured_at: string }) => ({
@@ -154,15 +192,18 @@ export function ScreenshotModal({
             setMaxPerUser(res.max_per_user)
           }
 
-          setSelectedId((prevSelected) => {
-            if (preferredSelectedId && rawIds.includes(preferredSelectedId)) {
-              return preferredSelectedId
-            }
-            if (prevSelected && rawIds.includes(prevSelected)) {
-              return prevSelected
-            }
-            return rawIds[0] ?? null
-          })
+          setSelectedId((prevSelected) =>
+            resolveNextSelectedScreenshotId({
+              prevIds,
+              nextIds: rawIds,
+              prevSelectedId: prevSelected,
+              followingLatest: followingLatestRef.current,
+              fullscreenOpen: fullscreenOpenRef.current,
+              isMutating: isMutatingRef.current,
+              isSilent: silent,
+              preferredSelectedId
+            })
+          )
         }
 
         // Fetch signed URLs only for screenshots that don't already have one
@@ -268,6 +309,7 @@ export function ScreenshotModal({
       setConfirmDeleteOneId(null)
       if (selectedId === targetId) {
         setFullscreenOpen(false)
+        followingLatestRef.current = true
       }
 
       setScreenshots((prev) => {
@@ -314,6 +356,7 @@ export function ScreenshotModal({
   // Fetch when modal opens for a user and auto-refresh silently every 15s + on focus/visibility
   useEffect(() => {
     if (!userId) return
+    followingLatestRef.current = true
     setError(null)
     setConfirmDeleteOpen(false)
     setConfirmDeleteOneId(null)
@@ -378,6 +421,12 @@ export function ScreenshotModal({
   if (!user) return null
 
   const atLimit = totalCount >= maxPerUser
+  const handleSelectThumbnail = (shotId: string): void => {
+    const newestId = screenshots[0]?.id ?? null
+    followingLatestRef.current = shouldFollowAfterManualSelect(shotId, newestId)
+    setSelectedId(shotId)
+  }
+
   const selectedShot = screenshots.find((s) => s.id === selectedId) ?? screenshots[0] ?? null
   const confirmDeleteOneIndex = confirmDeleteOneId
     ? screenshots.findIndex((s) => s.id === confirmDeleteOneId)
@@ -653,11 +702,11 @@ export function ScreenshotModal({
                         }}
                         role="button"
                         tabIndex={0}
-                        onClick={() => setSelectedId(shot.id)}
+                        onClick={() => handleSelectThumbnail(shot.id)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
-                            setSelectedId(shot.id)
+                            handleSelectThumbnail(shot.id)
                           }
                         }}
                         className={`relative group flex-shrink-0 w-40 h-24 rounded-[var(--radius-sm)] bg-[var(--bg-app)] overflow-hidden cursor-pointer transition-all ${

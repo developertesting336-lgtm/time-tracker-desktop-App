@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   createScreenshotAutoRefreshController,
   hasScreenshotListChanged,
+  resolveNextSelectedScreenshotId,
+  shouldFollowAfterManualSelect,
   SCREENSHOT_AUTO_REFRESH_INTERVAL_MS,
   SCREENSHOT_AUTO_REFRESH_MAX_BACKOFF_MS
 } from '../src/renderer/src/pages/dashboard/screenshotAutoRefresh'
@@ -107,5 +109,88 @@ describe('screenshotAutoRefresh', () => {
     expect(controller.getCurrentIntervalMs()).toBe(15_000)
 
     controller.stop()
+  })
+})
+
+describe('follow-latest selection logic', () => {
+  it('selects new newest id when following is on and fullscreen/mutating are false', () => {
+    expect(
+      resolveNextSelectedScreenshotId({
+        prevIds: ['s2', 's1'],
+        nextIds: ['s3', 's2', 's1'],
+        prevSelectedId: 's2',
+        followingLatest: true,
+        fullscreenOpen: false,
+        isMutating: false,
+        isSilent: true
+      })
+    ).toBe('s3')
+  })
+
+  it('keeps previous selection when following is off, fullscreen is open, mutating, or list has no new newest id', () => {
+    expect(
+      resolveNextSelectedScreenshotId({
+        prevIds: ['s2', 's1'],
+        nextIds: ['s3', 's2', 's1'],
+        prevSelectedId: 's1',
+        followingLatest: false,
+        fullscreenOpen: false,
+        isMutating: false,
+        isSilent: true
+      })
+    ).toBe('s1')
+
+    expect(
+      resolveNextSelectedScreenshotId({
+        prevIds: ['s2', 's1'],
+        nextIds: ['s3', 's2', 's1'],
+        prevSelectedId: 's2',
+        followingLatest: true,
+        fullscreenOpen: true,
+        isMutating: false,
+        isSilent: true
+      })
+    ).toBe('s2')
+
+    expect(
+      resolveNextSelectedScreenshotId({
+        prevIds: ['s2', 's1'],
+        nextIds: ['s3', 's2', 's1'],
+        prevSelectedId: 's2',
+        followingLatest: true,
+        fullscreenOpen: false,
+        isMutating: true,
+        isSilent: true
+      })
+    ).toBe('s2')
+
+    expect(
+      resolveNextSelectedScreenshotId({
+        prevIds: ['s2', 's1'],
+        nextIds: ['s2', 's1'],
+        prevSelectedId: 's1',
+        followingLatest: true,
+        fullscreenOpen: false,
+        isMutating: false,
+        isSilent: true
+      })
+    ).toBe('s1')
+  })
+
+  it('updates following flag on manual pick and falls back to newest when deleted', () => {
+    expect(shouldFollowAfterManualSelect('s1', 's3')).toBe(false)
+    expect(shouldFollowAfterManualSelect('s3', 's3')).toBe(true)
+
+    expect(
+      resolveNextSelectedScreenshotId({
+        prevIds: ['s3', 's2', 's1'],
+        nextIds: ['s3', 's2'],
+        prevSelectedId: 's1',
+        followingLatest: false,
+        fullscreenOpen: false,
+        isMutating: false,
+        isSilent: true
+      })
+    ).toBe('s3')
   })
 })
