@@ -74,10 +74,10 @@ describe('auto-screenshot scheduler & delay picker', () => {
     vi.restoreAllMocks()
   })
 
-  it('picks uniform random delays within production (5-10m) and test (1-5m) bounds', () => {
+  it('picks uniform random delays within production (10-20m) and test (1-5m) bounds', () => {
     expect(pickRandomAutoScreenshotDelayMs(false, () => 0)).toBe(AUTO_CAPTURE_PROD_MIN_MS)
     expect(pickRandomAutoScreenshotDelayMs(false, () => 1)).toBe(AUTO_CAPTURE_PROD_MAX_MS)
-    expect(pickRandomAutoScreenshotDelayMs(false, () => 0.5)).toBe(7.5 * 60_000)
+    expect(pickRandomAutoScreenshotDelayMs(false, () => 0.5)).toBe(15 * 60_000)
 
     expect(pickRandomAutoScreenshotDelayMs(true, () => 0)).toBe(AUTO_CAPTURE_TEST_MIN_MS)
     expect(pickRandomAutoScreenshotDelayMs(true, () => 1)).toBe(AUTO_CAPTURE_TEST_MAX_MS)
@@ -124,7 +124,7 @@ describe('auto-screenshot scheduler & delay picker', () => {
       fetchFn,
       captureDisplay,
       runSync: vi.fn(async () => {}),
-      randomFn: () => 0, // 5 min in prod mode
+      randomFn: () => 0, // 10 min in prod mode
       isPackaged: () => false,
       getEnv: () => undefined,
       notifyAutoCapture
