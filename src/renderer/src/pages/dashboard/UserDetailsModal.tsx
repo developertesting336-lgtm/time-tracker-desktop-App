@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Clock, BarChart2, X, AlertCircle, ArrowLeft, ChevronRight } from 'lucide-react'
-import { UserActivitySegmentItem, UserDetailsResponse, UserSessionItem } from '../../../../preload'
+import { Clock, X, AlertCircle, ArrowLeft, ChevronRight } from 'lucide-react'
+import { UserDetailsResponse, UserSessionItem } from '../../../../preload'
 import { formatDuration, getSessionDurationDisplay } from '../../../../shared/timeUtils'
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
@@ -81,16 +81,6 @@ function RunningDurationCell({ session }: { session: UserSessionItem }): React.J
   )
 }
 
-function getSessionSegments(
-  session: UserSessionItem,
-  allSegments: UserActivitySegmentItem[]
-): UserActivitySegmentItem[] {
-  if (Array.isArray(session.segments)) {
-    return session.segments
-  }
-  return allSegments.filter((seg) => seg.entry_id === session.id)
-}
-
 export function UserDetailsModal({
   user,
   onClose
@@ -165,8 +155,7 @@ function UserDetailsContent({
   }
 
   const sessions = data?.sessions ?? []
-  const segments = data?.segments ?? []
-  const selectedSegments = selectedSession ? getSessionSegments(selectedSession, segments) : []
+  const selectedSegments = selectedSession?.segments ?? []
 
   return (
     <div className="flex flex-col max-h-[85vh]">
@@ -293,8 +282,6 @@ function UserDetailsContent({
             </div>
           </section>
         ) : (
-          <>
-            {/* Section 1: Recent Work Sessions */}
             <section className="space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 <Clock className="w-3.5 h-3.5 text-[var(--color-info)]" />
@@ -366,57 +353,6 @@ function UserDetailsContent({
                 )}
               </div>
             </section>
-
-            {/* Section 2: Application Focus Breakdown */}
-            <section className="space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                <BarChart2 className="w-3.5 h-3.5 text-[var(--color-success)]" />
-                <span>APPLICATION FOCUS BREAKDOWN ({segments.length} SEGMENTS)</span>
-              </div>
-
-              <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-app)] overflow-hidden">
-                {segments.length === 0 ? (
-                  <p className="text-xs text-[var(--text-muted)] py-6 text-center">
-                    App activity isn&apos;t available for this user yet.
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs text-left">
-                      <thead className="text-[11px] text-[var(--text-secondary)] border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-                        <tr>
-                          <th className="px-4 py-2.5">Application</th>
-                          <th className="px-4 py-2.5">Window Title</th>
-                          <th className="px-4 py-2.5">Duration</th>
-                          <th className="px-4 py-2.5">Timestamp</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-subtle)]">
-                        {segments.map((seg) => (
-                          <tr key={seg.id} className="hover:bg-[var(--bg-row-hover)]">
-                            <td className="px-4 py-2.5 font-semibold text-[var(--text-primary)] whitespace-nowrap">
-                              {seg.app_name || 'Unknown'}
-                            </td>
-                            <td
-                              className="px-4 py-2.5 text-[var(--text-secondary)] max-w-[320px] truncate"
-                              title={seg.window_title}
-                            >
-                              {seg.window_title || '—'}
-                            </td>
-                            <td className="px-4 py-2.5 font-semibold tabular-nums text-[var(--color-success)] whitespace-nowrap">
-                              {formatDuration(Math.floor(Math.max(0, seg.duration_ms) / 1000))}
-                            </td>
-                            <td className="px-4 py-2.5 font-mono text-[var(--text-muted)] whitespace-nowrap">
-                              {new Date(seg.started_at).toLocaleTimeString()}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </section>
-          </>
         )}
       </div>
 
