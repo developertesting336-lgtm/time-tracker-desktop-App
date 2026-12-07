@@ -25,6 +25,23 @@ describe('screenshotAutoRefresh', () => {
     expect(hasScreenshotListChanged(['a'], 1, ['a', 'b'], 2)).toBe(true)
   })
 
+  it('detects 10-per-user rotation (same length and total, oldest removed and newest added) and selects newest', () => {
+    const prevTen = ['s10', 's9', 's8', 's7', 's6', 's5', 's4', 's3', 's2', 's1']
+    const nextTen = ['s11', 's10', 's9', 's8', 's7', 's6', 's5', 's4', 's3', 's2']
+    expect(hasScreenshotListChanged(prevTen, 10, nextTen, 10)).toBe(true)
+    expect(
+      resolveNextSelectedScreenshotId({
+        prevIds: prevTen,
+        nextIds: nextTen,
+        prevSelectedId: 's10',
+        followingLatest: true,
+        fullscreenOpen: false,
+        isMutating: false,
+        isSilent: true
+      })
+    ).toBe('s11')
+  })
+
   it('runs a single timer, clears on stop, and skips polling while hidden', async () => {
     let hidden = false
     const onRefresh = vi.fn(async () => true)

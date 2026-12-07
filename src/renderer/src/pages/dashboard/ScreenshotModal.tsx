@@ -89,6 +89,7 @@ export function ScreenshotModal({
   const followingLatestRef = useRef(true)
   const fullscreenOpenRef = useRef(false)
   const selectedIdRef = useRef<string | null>(selectedId)
+  const lastRefreshLogAtRef = useRef(0)
 
   useEffect(() => {
     activeUserIdRef.current = userId
@@ -148,6 +149,16 @@ export function ScreenshotModal({
         const prevList = screenshotsRef.current
         const prevIds = prevList.map((s) => s.id)
         const changed = hasScreenshotListChanged(prevIds, totalCountRef.current, rawIds, nextTotal)
+
+        if (silent) {
+          const now = Date.now()
+          if (changed || now - lastRefreshLogAtRef.current >= 60_000) {
+            lastRefreshLogAtRef.current = now
+            console.debug(
+              `[ScreenshotModal] silent refresh: changed=${changed} count=${rawIds.length}/${nextTotal} newest=${rawIds[0] ?? 'none'}`
+            )
+          }
+        }
 
         const existingUrls = new Map<string, string>()
         for (const s of prevList) {
