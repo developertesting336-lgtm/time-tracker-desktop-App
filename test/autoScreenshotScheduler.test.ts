@@ -31,19 +31,30 @@ vi.mock('../src/main/timerService', () => ({
 }))
 
 vi.mock('../src/main/syncWorker', () => ({
-  runSync: vi.fn(async () => {})
+  runSync: vi.fn(async () => {}),
+  runFreshSync: vi.fn(async () => {})
+}))
+
+vi.mock('../src/main/db', () => ({
+  getEntryById: vi.fn(() => null),
+  getSetting: vi.fn(() => '[]'),
+  setSetting: vi.fn()
 }))
 
 import {
   _setScreenshotServiceDepsForTest,
+  AUTO_CAPTURE_MAX_PER_HOUR,
   AUTO_CAPTURE_PROD_MAX_MS,
   AUTO_CAPTURE_PROD_MIN_MS,
   AUTO_CAPTURE_TEST_MAX_MS,
   AUTO_CAPTURE_TEST_MIN_MS,
+  AUTO_CAPTURE_WINDOW_MS,
   clampCapturedAtToEntryWindow,
+  computeNextAutoCaptureDelayMs,
   initScreenshotMonitor,
   isAutoScreenshotTestMode,
   pickRandomAutoScreenshotDelayMs,
+  pruneAutoCaptureTimestamps,
   stopScreenshotMonitor
 } from '../src/main/services/screenshotService'
 import type { TimerState } from '../src/main/timerService'
@@ -75,10 +86,10 @@ describe('auto-screenshot scheduler & delay picker', () => {
     vi.restoreAllMocks()
   })
 
-  it('picks uniform random delays within production (10-20m) and test (1-5m) bounds', () => {
+  it('picks uniform random delays within production (5-10m) and test (1-5m) bounds', () => {
     expect(pickRandomAutoScreenshotDelayMs(false, () => 0)).toBe(AUTO_CAPTURE_PROD_MIN_MS)
     expect(pickRandomAutoScreenshotDelayMs(false, () => 1)).toBe(AUTO_CAPTURE_PROD_MAX_MS)
-    expect(pickRandomAutoScreenshotDelayMs(false, () => 0.5)).toBe(15 * 60_000)
+    expect(pickRandomAutoScreenshotDelayMs(false, () => 0.5)).toBe(7.5 * 60_000)
 
     expect(pickRandomAutoScreenshotDelayMs(true, () => 0)).toBe(AUTO_CAPTURE_TEST_MIN_MS)
     expect(pickRandomAutoScreenshotDelayMs(true, () => 1)).toBe(AUTO_CAPTURE_TEST_MAX_MS)
@@ -359,8 +370,116 @@ describe('auto-screenshot scheduler & delay picker', () => {
     initScreenshotMonitor()
     await vi.advanceTimersByTimeAsync(AUTO_CAPTURE_TEST_MIN_MS)
 
-    expect(uploadedUrls).toHaveLength(2)
-    expect(uploadedUrls[1]).toContain(encodeURIComponent('2026-12-07T10:05:00.000Z'))
-    expect(notifyAutoCapture).toHaveBeenCalledTimes(1)
+    expect(uploadedUrls).toHaveLength(1)
+    expect(notifyAutoCapture).not.toHaveBeenCalled()
+  })
+
+  it('uses random delay when fewer than 6 auto-captures are in the rolling 60m window', () => {
+    const nowMs = Date.parse('2026-12-08T10:00:00.000Z')
+    const timestamps = [10, 20, 30, 40, 50].map((minsAgo) => nowMs - minsAgo * 60_000)
+    const result = computeNextAutoCaptureDelayMs(nowMs, timestamps, 7 * 60_000, false)
+    expect(result.delayMs).toBe(7 * 60_000)
+    expect(result.inWindowCount).toBe(5)
+    expect(result.cappedUntilMs).toBeNull()
+  })
+
+  it('delays next auto-capture to oldest + 60m + 1s when 6 are in the window (oldest 20m ago -> >= 40m + 1s)', () => {
+    const nowMs = Date.parse('2026-12-08T10:00:00.000Z')
+    const timestamps = [20, 18, 15, 10, 5, 1].map((minsAgo) => nowMs - minsAgo * 60_000)
+    const result = computeNextAutoCaptureDelayMs(nowMs, timestamps, 5 * 60_000, false)
+    expect(result.inWindowCount).toBe(AUTO_CAPTURE_MAX_PER_HOUR)
+    expect(result.delayMs).toBe(40 * 60_000 + 1000)
+    expect(result.cappedUntilMs).toBe(nowMs + 40 * 60_000 + 1000)
+  })
+
+  it('prunes timestamps older than 60 minutes and ignores them', () => {
+    const nowMs = Date.parse('2026-12-08T10:00:00.000Z')
+    const timestamps = [
+      nowMs - (AUTO_CAPTURE_WINDOW_MS + 60_000), // 61m ago -> pruned
+      nowMs - AUTO_CAPTURE_WINDOW_MS, // exactly 60m ago -> pruned
+      nowMs - 55 * 60_000,
+      nowMs - 40 * 60_000,
+      nowMs - 30 * 60_000,
+      nowMs - 20 * 60_000,
+      nowMs - 10 * 60_000
+    ]
+    const pruned = pruneAutoCaptureTimestamps(timestamps, nowMs)
+    expect(pruned).toHaveLength(5)
+    const result = computeNextAutoCaptureDelayMs(nowMs, timestamps, 6 * 60_000, false)
+    expect(result.inWindowCount).toBe(5)
+    expect(result.delayMs).toBe(6 * 60_000)
+    expect(result.cappedUntilMs).toBeNull()
+  })
+
+  it('ignores the hourly cap in test mode', () => {
+    const nowMs = Date.parse('2026-12-08T10:00:00.000Z')
+    const timestamps = [20, 18, 15, 10, 5, 1].map((minsAgo) => nowMs - minsAgo * 60_000)
+    const result = computeNextAutoCaptureDelayMs(nowMs, timestamps, 2 * 60_000, true)
+    expect(result.delayMs).toBe(2 * 60_000)
+    expect(result.cappedUntilMs).toBeNull()
+  })
+
+  it('persists auto-capture timestamps across restart and keeps the hourly cap enforced', async () => {
+    const nowMs = Date.parse('2026-12-08T10:00:00.000Z')
+    const savedTimestamps = [20, 18, 15, 10, 5, 1].map((minsAgo) => nowMs - minsAgo * 60_000)
+    const store = new Map<string, string>([
+      ['auto_capture_timestamps', JSON.stringify(savedTimestamps)]
+    ])
+    const captureDisplay = vi.fn(async () => ({
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+      width: 1280,
+      height: 720,
+      capturedAt: new Date(nowMs).toISOString()
+    }))
+
+    // Simulate app restart: fresh deps reading from persisted store
+    _setScreenshotServiceDepsForTest({
+      getAuthStatus: () => ({
+        authenticated: true,
+        user: { id: USER_ID, email: 'u@example.com', name: 'User', role: 'user' }
+      }),
+      getServerUrl: () => 'http://localhost:3000',
+      getAccessToken: vi.fn(async () => 'tok'),
+      getTimerState: () => ({ ...makeTimer('running'), startedAt: nowMs - 30 * 60_000 }),
+      onTimerStateChange: () => () => {},
+      getSetting: (k, d) => store.get(k) ?? d,
+      setSetting: (k, v) => {
+        store.set(k, v)
+      },
+      captureDisplay,
+      now: () => nowMs,
+      randomFn: () => 0,
+      isPackaged: () => true,
+      getEnv: () => undefined
+    })
+
+    initScreenshotMonitor()
+
+    // Even after 10 minutes (normal max prod interval), capture must NOT fire because oldest is 20m ago (needs 40m+1s)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(captureDisplay).not.toHaveBeenCalled()
+
+    // Also advance to 39m total -> still capped
+    await vi.advanceTimersByTimeAsync(29 * 60_000)
+    expect(captureDisplay).not.toHaveBeenCalled()
+
+    // Advance past 40m + 1s -> now fires
+    await vi.advanceTimersByTimeAsync(1 * 60_000 + 2000)
+    expect(captureDisplay).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops timestamps greater than nowMs (clock moved backwards) and non-finite values', () => {
+    const nowMs = Date.parse('2026-12-08T10:00:00.000Z')
+    const validTs = nowMs - 5 * 60_000
+    const timestamps = [
+      validTs,
+      nowMs,
+      nowMs + 1,
+      nowMs + 30_000,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY
+    ]
+    expect(pruneAutoCaptureTimestamps(timestamps, nowMs)).toEqual([validTs, nowMs])
   })
 })

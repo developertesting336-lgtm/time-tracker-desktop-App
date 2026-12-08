@@ -11,7 +11,8 @@ import {
 import * as authModule from '../auth'
 import { broadcastToWindows } from '../safeSend'
 import { getTimerState, onTimerStateChange, TimerState } from '../timerService'
-import { runSync } from '../syncWorker'
+import { getEntryById, getSetting, setSetting } from '../db'
+import { runFreshSync } from '../syncWorker'
 import { logErrorThrottled, logInfo, logWarn } from '../logger'
 
 export interface ScreenshotSettingsState {
@@ -58,12 +59,20 @@ export interface ScreenshotServiceDeps {
   markAccountBlocked?: () => void
   getTimerState?: typeof getTimerState
   onTimerStateChange?: typeof onTimerStateChange
-  runSync?: typeof runSync
+  getEntryById?: typeof getEntryById
+  getSetting?: typeof getSetting
+  setSetting?: typeof setSetting
+  runSync?: () => Promise<void>
   fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
   captureDisplay?: () => Promise<CapturedScreenshot | null>
+  warmupDisplayCapture?: () => Promise<void>
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   captureTimeoutMs?: number
+  captureDisplayTimeoutMs?: number
+  syncTimeoutMs?: number
+  uploadTimeoutMs?: number
+  commandBudgetMs?: number
   randomFn?: () => number
   isPackaged?: () => boolean
   getEnv?: (key: string) => string | undefined
@@ -72,15 +81,24 @@ export interface ScreenshotServiceDeps {
 
 const COMMAND_POLL_INTERVAL_MS = 3000
 const SETTINGS_REFRESH_INTERVAL_MS = 60_000
-const CAPTURE_WAIT_TIMEOUT_MS = 45_000
+const CAPTURE_WAIT_TIMEOUT_MS = 60_000
 const CAPTURE_STATUS_POLL_MS = 1000
+const CAPTURE_DISPLAY_TIMEOUT_MS = 15_000
+const CAPTURE_RETRY_DELAY_MS = 600
+const CAPTURE_MAX_ATTEMPTS = 3
+const SYNC_ENSURE_TIMEOUT_MS = 10_000
+const UPLOAD_REQUEST_TIMEOUT_MS = 15_000
+const COMMAND_EXECUTION_BUDGET_MS = 50_000
 const TARGET_CAPTURE_WIDTH = 1280
 const MAX_UPLOAD_BYTES = 500_000
 
-export const AUTO_CAPTURE_PROD_MIN_MS = 10 * 60_000
-export const AUTO_CAPTURE_PROD_MAX_MS = 20 * 60_000
+export const AUTO_CAPTURE_PROD_MIN_MS = 5 * 60_000
+export const AUTO_CAPTURE_PROD_MAX_MS = 10 * 60_000
 export const AUTO_CAPTURE_TEST_MIN_MS = 1 * 60_000
 export const AUTO_CAPTURE_TEST_MAX_MS = 5 * 60_000
+export const AUTO_CAPTURE_MAX_PER_HOUR = 6
+export const AUTO_CAPTURE_WINDOW_MS = 60 * 60_000
+const AUTO_CAPTURE_TIMESTAMPS_KEY = 'auto_capture_timestamps'
 
 export function pickRandomAutoScreenshotDelayMs(
   isTestMode: boolean,
@@ -127,6 +145,64 @@ export function clampCapturedAtToEntryWindow(
   return new Date(ms).toISOString()
 }
 
+export function pruneAutoCaptureTimestamps(
+  timestamps: readonly number[],
+  nowMs: number,
+  windowMs: number = AUTO_CAPTURE_WINDOW_MS
+): number[] {
+  const cutoff = nowMs - windowMs
+  return timestamps
+    .filter((ts) => Number.isFinite(ts) && ts > cutoff && ts <= nowMs)
+    .sort((a, b) => a - b)
+}
+
+export interface AutoCaptureDelayResult {
+  delayMs: number
+  inWindowCount: number
+  cappedUntilMs: number | null
+  prunedTimestamps: number[]
+}
+
+export function computeNextAutoCaptureDelayMs(
+  nowMs: number,
+  timestamps: readonly number[],
+  randomDelayMs: number,
+  testMode: boolean = false
+): AutoCaptureDelayResult {
+  const prunedTimestamps = pruneAutoCaptureTimestamps(timestamps, nowMs)
+  if (testMode || prunedTimestamps.length < AUTO_CAPTURE_MAX_PER_HOUR) {
+    return {
+      delayMs: Math.max(0, randomDelayMs),
+      inWindowCount: prunedTimestamps.length,
+      cappedUntilMs: null,
+      prunedTimestamps
+    }
+  }
+
+  const oldestInWindow = prunedTimestamps[prunedTimestamps.length - AUTO_CAPTURE_MAX_PER_HOUR]
+  const earliestAllowed = oldestInWindow + AUTO_CAPTURE_WINDOW_MS + 1000
+  const randomTarget = nowMs + Math.max(0, randomDelayMs)
+  const targetMs = Math.max(randomTarget, earliestAllowed)
+  return {
+    delayMs: Math.max(0, targetMs - nowMs),
+    inWindowCount: prunedTimestamps.length,
+    cappedUntilMs: earliestAllowed > randomTarget ? earliestAllowed : null,
+    prunedTimestamps
+  }
+}
+
+function resolveEntryStartedAtMs(entryId: string, userId: string): number | null {
+  try {
+    const entry = deps.getEntryById(entryId, userId)
+    if (entry && typeof entry.started_at === 'number' && Number.isFinite(entry.started_at)) {
+      return entry.started_at
+    }
+  } catch {
+    // Ignore DB lookup errors so capture still proceeds without lower-bound clamping
+  }
+  return null
+}
+
 function showSilentCaptureNotification(): void {
   try {
     if (typeof Notification?.isSupported === 'function' && Notification.isSupported()) {
@@ -151,13 +227,35 @@ function createDefaultDeps(): Required<ScreenshotServiceDeps> {
     markAccountBlocked: () => authModule.markAccountBlocked?.(),
     getTimerState,
     onTimerStateChange,
-    runSync,
+    getEntryById,
+    getSetting,
+    setSetting,
+    runSync: runFreshSync,
     fetchFn: (url: string, init?: RequestInit) =>
       net.fetch(url, init) as unknown as Promise<Response>,
     captureDisplay: captureActiveDisplayJpeg,
+    warmupDisplayCapture: async () => {
+      const cursorPoint = screen.getCursorScreenPoint()
+      const activeDisplay = screen.getDisplayNearestPoint(cursorPoint) ?? screen.getPrimaryDisplay()
+      const aspectHeight =
+        activeDisplay.size.width > 0
+          ? Math.max(
+              1,
+              Math.round((activeDisplay.size.height / activeDisplay.size.width) * TARGET_CAPTURE_WIDTH)
+            )
+          : 720
+      await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: TARGET_CAPTURE_WIDTH, height: aspectHeight }
+      })
+    },
     now: () => Date.now(),
     sleep: (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)),
     captureTimeoutMs: CAPTURE_WAIT_TIMEOUT_MS,
+    captureDisplayTimeoutMs: CAPTURE_DISPLAY_TIMEOUT_MS,
+    syncTimeoutMs: SYNC_ENSURE_TIMEOUT_MS,
+    uploadTimeoutMs: UPLOAD_REQUEST_TIMEOUT_MS,
+    commandBudgetMs: COMMAND_EXECUTION_BUDGET_MS,
     randomFn: () => Math.random(),
     isPackaged: () => Boolean((app as { isPackaged?: boolean } | undefined)?.isPackaged),
     getEnv: (key: string) => process.env[key],
@@ -166,6 +264,15 @@ function createDefaultDeps(): Required<ScreenshotServiceDeps> {
 }
 
 let deps: Required<ScreenshotServiceDeps> = createDefaultDeps()
+
+function debugLog(message: string, err?: unknown): void {
+  if (deps.isPackaged() && deps.getEnv('CAPTURE_DEBUG') !== '1') return
+  if (err !== undefined) {
+    logWarn('screenshotService', `[CAPTURE-DEBUG] ${message}`, err)
+  } else {
+    logInfo('screenshotService', `[CAPTURE-DEBUG] ${message}`)
+  }
+}
 
 let cachedUserId: string | null = null
 let cachedSettings: ScreenshotSettingsState = { ...DEFAULT_SETTINGS_STATE }
@@ -177,18 +284,26 @@ let monitorGeneration = 0
 let autoCaptureTimer: NodeJS.Timeout | null = null
 let autoCaptureGeneration = 0
 let autoCaptureActive = false
+let autoCaptureTimestamps: number[] | null = null
+let displayWarmedUpOnLogin = false
+let displayWarmedUpOnTimerStart = false
 let lastSettingsRefreshAt = 0
 let unsubscribeTimer: (() => void) | null = null
 const handledCommandIds = new Set<string>()
+const inFlightCommandIds = new Set<string>()
 
 export function _setScreenshotServiceDepsForTest(overrides?: ScreenshotServiceDeps): void {
   stopScreenshotMonitor()
   clearScreenshotState()
   handledCommandIds.clear()
+  inFlightCommandIds.clear()
   limitReachedForUserId = null
   lastSettingsRefreshAt = 0
   pollInFlight = false
   captureInFlight = false
+  autoCaptureTimestamps = null
+  displayWarmedUpOnLogin = false
+  displayWarmedUpOnTimerStart = false
   deps = { ...createDefaultDeps(), ...overrides }
 }
 
@@ -384,35 +499,126 @@ async function captureActiveDisplayJpeg(): Promise<CapturedScreenshot | null> {
           Math.round((activeDisplay.size.height / activeDisplay.size.width) * TARGET_CAPTURE_WIDTH)
         )
       : 720
-
-  const sources = await desktopCapturer.getSources({
-    types: ['screen'],
-    thumbnailSize: { width: TARGET_CAPTURE_WIDTH, height: aspectHeight }
-  })
-  if (sources.length === 0) return null
-
   const activeId = String(activeDisplay.id)
-  const source = sources.find((s) => s.display_id === activeId) ?? sources[0]
-  if (!source || source.thumbnail.isEmpty()) return null
 
-  let image = source.thumbnail
-  const size = image.getSize()
-  if (size.width > TARGET_CAPTURE_WIDTH) {
-    image = image.resize({ width: TARGET_CAPTURE_WIDTH, quality: 'good' })
+  for (let attempt = 1; attempt <= CAPTURE_MAX_ATTEMPTS; attempt += 1) {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: TARGET_CAPTURE_WIDTH, height: aspectHeight }
+    })
+    if (sources.length === 0) {
+      debugLog(`captureActiveDisplayJpeg attempt=${attempt}/${CAPTURE_MAX_ATTEMPTS} empty reason=no_sources`)
+    } else {
+      const source = sources.find((s) => s.display_id === activeId) ?? sources[0]
+      if (!source || source.thumbnail.isEmpty()) {
+        debugLog(
+          `captureActiveDisplayJpeg attempt=${attempt}/${CAPTURE_MAX_ATTEMPTS} empty reason=empty_thumbnail`
+        )
+      } else {
+        let image = source.thumbnail
+        const size = image.getSize()
+        if (size.width > TARGET_CAPTURE_WIDTH) {
+          image = image.resize({ width: TARGET_CAPTURE_WIDTH, quality: 'good' })
+        }
+        const finalSize = image.getSize()
+
+        let buffer = image.toJPEG(80)
+        for (const quality of [65, 50, 35]) {
+          if (buffer.length <= MAX_UPLOAD_BYTES) break
+          buffer = image.toJPEG(quality)
+        }
+
+        if (buffer.length === 0) {
+          debugLog(
+            `captureActiveDisplayJpeg attempt=${attempt}/${CAPTURE_MAX_ATTEMPTS} empty reason=zero_byte_jpeg`
+          )
+        } else {
+          debugLog(
+            `captureActiveDisplayJpeg attempt=${attempt}/${CAPTURE_MAX_ATTEMPTS} ok bytes=${buffer.length}`
+          )
+          return {
+            buffer,
+            width: finalSize.width,
+            height: finalSize.height,
+            capturedAt: new Date(deps.now()).toISOString()
+          }
+        }
+      }
+    }
+
+    if (attempt < CAPTURE_MAX_ATTEMPTS) {
+      await deps.sleep(CAPTURE_RETRY_DELAY_MS)
+    }
   }
-  const finalSize = image.getSize()
 
-  let buffer = image.toJPEG(80)
-  for (const quality of [65, 50, 35]) {
-    if (buffer.length <= MAX_UPLOAD_BYTES) break
-    buffer = image.toJPEG(quality)
+  return null
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  let timer: NodeJS.Timeout | null = null
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`))
+        }, timeoutMs)
+        if (typeof timer.unref === 'function') {
+          timer.unref()
+        }
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
   }
+}
 
-  return {
-    buffer,
-    width: finalSize.width,
-    height: finalSize.height,
-    capturedAt: new Date(deps.now()).toISOString()
+async function withAbortableTimeout<T>(
+  fn: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  const controller = new AbortController()
+  let timer: NodeJS.Timeout | null = null
+  try {
+    return await Promise.race([
+      fn(controller.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`))
+        }, timeoutMs)
+        if (typeof timer.unref === 'function') {
+          timer.unref()
+        }
+      })
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+function warmupDisplayCaptureOnce(trigger: 'login' | 'timer_start'): void {
+  if (trigger === 'login') {
+    if (displayWarmedUpOnLogin) return
+    displayWarmedUpOnLogin = true
+  } else {
+    if (displayWarmedUpOnTimerStart) return
+    displayWarmedUpOnTimerStart = true
+  }
+  // Warm up desktopCapturer.getSources with a real-size thumbnail;
+  // result is discarded and never stored or uploaded.
+  const warmupTimer = setTimeout(() => {
+    void Promise.resolve(deps.warmupDisplayCapture()).catch(() => {
+      // Non-blocking warmup
+    })
+  }, 250)
+  if (typeof warmupTimer.unref === 'function') {
+    warmupTimer.unref()
   }
 }
 
@@ -438,7 +644,7 @@ async function processPendingCommands(
       )
       continue
     }
-    if (handledCommandIds.has(cmd.id)) continue
+    if (handledCommandIds.has(cmd.id) || inFlightCommandIds.has(cmd.id)) continue
     if (captureInFlight) return
 
     const expiresMs = Date.parse(cmd.expires_at)
@@ -454,18 +660,50 @@ async function processPendingCommands(
     )
 
     handledCommandIds.add(cmd.id)
+    inFlightCommandIds.add(cmd.id)
     captureInFlight = true
+    const commandDeadline = deps.now() + deps.commandBudgetMs
+    const remainingBudgetMs = (): number => Math.max(0, commandDeadline - deps.now())
     try {
-      const captureStartedAt = new Date(deps.now()).toISOString()
-      logInfo(
-        'screenshotService',
-        `Capture started: requestId=${cmd.id} desktopUserId=${userId} captureStartedAt=${captureStartedAt}`
+      const capBudget = Math.min(deps.captureDisplayTimeoutMs, remainingBudgetMs())
+      if (capBudget <= 0) {
+        debugLog(`Skipping capture (deadline exhausted): requestId=${cmd.id}`)
+        await reportCaptureFailure(cmd.id, deps.getTimerState().pauseReason, 'capture_timeout')
+        continue
+      }
+
+      debugLog(`captureDisplay() starting: requestId=${cmd.id} desktopUserId=${userId}`)
+      let capture: CapturedScreenshot | null = null
+      try {
+        capture = await withTimeout(deps.captureDisplay(), capBudget, 'captureDisplay')
+      } catch (captureErr) {
+        const isTimeout =
+          captureErr instanceof Error && captureErr.message.includes('timed out')
+        logWarn(
+          'screenshotService',
+          `Capture ${isTimeout ? 'timed out (capture_timeout)' : 'threw error (capture_failed)'}: requestId=${cmd.id} desktopUserId=${userId} finalStatus=failed`,
+          captureErr
+        )
+        await reportCaptureFailure(
+          cmd.id,
+          deps.getTimerState().pauseReason,
+          isTimeout ? 'capture_timeout' : 'capture_failed'
+        )
+        continue
+      }
+      debugLog(
+        `captureDisplay() returned: requestId=${cmd.id} result=${capture ? `${capture.buffer.length}bytes ${capture.width}x${capture.height} capturedAt=${capture.capturedAt}` : 'null'}`
       )
-      const capture = await deps.captureDisplay()
       if (!capture) {
         logWarn(
           'screenshotService',
           `Capture returned empty display: requestId=${cmd.id} desktopUserId=${userId} finalStatus=failed`
+        )
+        const pauseReason = deps.getTimerState().pauseReason
+        await reportCaptureFailure(
+          cmd.id,
+          pauseReason,
+          pauseReason === 'locked' || pauseReason === 'sleep' ? 'locked_or_asleep' : 'capture_empty'
         )
         continue
       }
@@ -481,26 +719,146 @@ async function processPendingCommands(
         return
       }
 
-      try {
-        await deps.runSync()
-      } catch (syncErr) {
-        logWarn('screenshotService', 'Sync before screenshot upload failed', syncErr)
+      const syncBudget = Math.min(deps.syncTimeoutMs, remainingBudgetMs())
+      if (syncBudget > 0) {
+        debugLog(`runSync() starting: requestId=${cmd.id}`)
+        try {
+          // Race against bounded timeout; do not cancel underlying shared inFlightSync on timeout
+          await withTimeout(deps.runSync(), syncBudget, 'runSync')
+          debugLog(`runSync() finished: requestId=${cmd.id}`)
+        } catch (syncErr) {
+          debugLog(`runSync() did not complete before timeout/error: requestId=${cmd.id}`, syncErr)
+        }
+      } else {
+        debugLog(`Skipping runSync (deadline exhausted): requestId=${cmd.id}`)
       }
+
+      const syncedTimer = deps.getTimerState()
+      const targetEntryId = syncedTimer.entryId || activeEntryId
+      const entryStartedAtMs = resolveEntryStartedAtMs(targetEntryId, userId)
+      const safeCapturedAt = clampCapturedAtToEntryWindow(
+        capture.capturedAt,
+        entryStartedAtMs,
+        deps.now()
+      )
 
       const screenshotId = randomUUID()
       const params = new URLSearchParams({
         entry_id: activeEntryId,
-        captured_at: capture.capturedAt,
-        width: String(capture.width),
-        height: String(capture.height),
+        captured_at: safeCapturedAt,
         request_id: cmd.id
       })
+      if (Number.isInteger(capture.width) && capture.width > 0) {
+        params.set('width', String(capture.width))
+      }
+      if (Number.isInteger(capture.height) && capture.height > 0) {
+        params.set('height', String(capture.height))
+      }
 
-      const res = await fetchWithAuth(`/api/screenshots/${screenshotId}?${params.toString()}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'image/jpeg' },
-        body: new Uint8Array(capture.buffer)
-      })
+      const uploadBudget = Math.min(deps.uploadTimeoutMs, remainingBudgetMs())
+      if (uploadBudget <= 0) {
+        debugLog(`Skipping upload (deadline exhausted): requestId=${cmd.id}`)
+        await reportCaptureFailure(cmd.id, syncedTimer.pauseReason, 'upload_timeout')
+        continue
+      }
+
+      let uploadOutcome: {
+        res: Response
+        snippet: string
+        parsed: { error?: string; code?: string; message?: string }
+      }
+      try {
+        uploadOutcome = await withAbortableTimeout(
+          (signal) =>
+            postScreenshotWithDateRetry(
+              screenshotId,
+              params,
+              capture.buffer,
+              entryStartedAtMs,
+              signal
+            ),
+          uploadBudget,
+          'uploadScreenshot'
+        )
+      } catch (uploadErr) {
+        const isTimeout =
+          uploadErr instanceof Error && uploadErr.message.includes('timed out')
+        logWarn(
+          'screenshotService',
+          `Upload screenshot ${isTimeout ? 'timed out (upload_timeout)' : 'threw error (upload_rejected)'}: POST /api/screenshots/${screenshotId} requestId=${cmd.id}`,
+          uploadErr
+        )
+        await reportCaptureFailure(
+          cmd.id,
+          syncedTimer.pauseReason,
+          isTimeout ? 'upload_timeout' : 'upload_rejected'
+        )
+        continue
+      }
+      let { res, snippet, parsed } = uploadOutcome
+      const uploadDateHdr = res.headers?.get?.('date')
+      const uploadServerMs = uploadDateHdr ? Date.parse(uploadDateHdr) : Number.NaN
+      const uploadClockDiffMs = Number.isFinite(uploadServerMs) ? deps.now() - uploadServerMs : null
+      debugLog(
+        `Upload response: requestId=${cmd.id} screenshotId=${screenshotId} status=${res.status} clockDiffMs=${uploadClockDiffMs ?? 'unknown'}`
+      )
+
+      // On 404 "Time entry not found", await shared inFlightSync and retry upload once within budget
+      const isEntryNotFound =
+        res.status === 404 &&
+        (parsed.error === 'Time entry not found' || snippet.includes('Time entry not found'))
+      if (isEntryNotFound) {
+        const retrySyncBudget = Math.min(deps.syncTimeoutMs, remainingBudgetMs())
+        if (retrySyncBudget > 0) {
+          debugLog(`404 entry not found; awaiting runSync before upload retry: requestId=${cmd.id}`)
+          try {
+            await withTimeout(deps.runSync(), retrySyncBudget, 'runSyncRetry')
+          } catch (syncRetryErr) {
+            debugLog(`runSync retry failed/timed out: requestId=${cmd.id}`, syncRetryErr)
+          }
+        }
+        const retryUploadBudget = Math.min(deps.uploadTimeoutMs, remainingBudgetMs())
+        if (retryUploadBudget > 0) {
+          try {
+            const retryOutcome = await withAbortableTimeout(
+              (signal) =>
+                postScreenshotWithDateRetry(
+                  screenshotId,
+                  params,
+                  capture.buffer,
+                  entryStartedAtMs,
+                  signal
+                ),
+              retryUploadBudget,
+              'uploadScreenshotRetry'
+            )
+            res = retryOutcome.res
+            snippet = retryOutcome.snippet
+            parsed = retryOutcome.parsed
+            debugLog(
+              `Upload retry response: requestId=${cmd.id} screenshotId=${screenshotId} status=${res.status}`
+            )
+          } catch (retryErr) {
+            const isRetryTimeout =
+              retryErr instanceof Error && retryErr.message.includes('timed out')
+            logWarn(
+              'screenshotService',
+              `Upload retry ${isRetryTimeout ? 'timed out' : 'errored'}: requestId=${cmd.id}`,
+              retryErr
+            )
+            await reportCaptureFailure(
+              cmd.id,
+              syncedTimer.pauseReason,
+              isRetryTimeout ? 'upload_timeout' : 'entry_not_synced'
+            )
+            continue
+          }
+        } else {
+          debugLog(`Skipping 404 upload retry (deadline exhausted): requestId=${cmd.id}`)
+          await reportCaptureFailure(cmd.id, syncedTimer.pauseReason, 'entry_not_synced')
+          continue
+        }
+      }
 
       if (res.status === 201 || res.status === 200) {
         const uploadCompletedAt = new Date(deps.now()).toISOString()
@@ -518,36 +876,42 @@ async function processPendingCommands(
         continue
       }
 
-      const errBody = (await res.json().catch(() => ({}))) as {
-        error?: string
-        code?: string
-        count?: number
-        max?: number
-        message?: string
-      }
-      const errText = errBody.message || errBody.error || errBody.code || res.statusText
       logWarn(
         'screenshotService',
-        `Upload screenshot failed: POST /api/screenshots/${screenshotId} -> HTTP ${res.status}${errText ? ` (${errText})` : ''}`
+        `Upload screenshot failed: POST /api/screenshots/${screenshotId} -> HTTP ${res.status}${snippet ? ` (${snippet})` : ''}`
       )
 
-      if (res.status === 409 && errBody.code === 'LIMIT_REACHED') {
+      if (res.status === 409 && parsed.code === 'LIMIT_REACHED') {
         limitReachedForUserId = userId
         if (cachedUserId === userId) {
-          const max = typeof errBody.max === 'number' ? errBody.max : cachedSettings.max_per_user
-          const count = typeof errBody.count === 'number' ? errBody.count : max
-          cachedSettings = { ...cachedSettings, stored_count: count, max_per_user: max }
+          const max = cachedSettings.max_per_user
+          cachedSettings = { ...cachedSettings, stored_count: max, max_per_user: max }
           emitSettingsChanged()
         }
+        continue
       }
+
+      const stillEntryNotFound =
+        res.status === 404 &&
+        (parsed.error === 'Time entry not found' || snippet.includes('Time entry not found'))
+      await reportCaptureFailure(
+        cmd.id,
+        syncedTimer.pauseReason,
+        stillEntryNotFound ? 'entry_not_synced' : 'upload_rejected',
+        stillEntryNotFound ? undefined : buildUploadFailureDetail(res.status, parsed)
+      )
     } finally {
+      inFlightCommandIds.delete(cmd.id)
       captureInFlight = false
     }
   }
 }
 
 export async function pollPendingCaptureCommandsOnce(): Promise<void> {
-  if (pollInFlight || captureInFlight) return
+  if (pollInFlight || captureInFlight) {
+    debugLog(`Poll skipped: pollInFlight=${pollInFlight} captureInFlight=${captureInFlight}`)
+    return
+  }
 
   const auth = deps.getAuthStatus()
   const userId = auth.user?.id ?? null
@@ -558,11 +922,16 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
     (timer.status !== 'running' && timer.status !== 'paused') ||
     !timer.entryId
   ) {
+    debugLog(
+      `Poll skipped: authenticated=${auth.authenticated} userId=${userId ?? 'null'} timerStatus=${timer.status} entryId=${timer.entryId ?? 'null'}`
+    )
     stopPollingTimer()
     return
   }
 
   const generation = monitorGeneration
+  let commandsToProcess: PendingScreenshotCommand[] = []
+  let activeEntryIdForCommands: string | null = null
   pollInFlight = true
   try {
     if (
@@ -582,6 +951,10 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
       return
     }
 
+    const pollDateHdr = res.headers?.get?.('date')
+    const pollServerMs = pollDateHdr ? Date.parse(pollDateHdr) : Number.NaN
+    const pollClockDiffMs = Number.isFinite(pollServerMs) ? deps.now() - pollServerMs : null
+
     const payload = (await res.json()) as { requests?: PendingScreenshotCommand[] }
     const latestTimer = deps.getTimerState()
     if (
@@ -595,7 +968,13 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
 
     const commands = Array.isArray(payload.requests) ? payload.requests : []
     if (commands.length > 0) {
-      await processPendingCommands(userId, latestTimer.entryId, generation, commands)
+      debugLog(
+        `Commands arrived: count=${commands.length} ids=${commands.map((c) => c.id).join(',')} clockDiffMs=${pollClockDiffMs ?? 'unknown'}`
+      )
+      commandsToProcess = commands
+      activeEntryIdForCommands = latestTimer.entryId
+    } else if (pollClockDiffMs !== null) {
+      debugLog(`Poll ok (0 commands): userId=${userId} timerStatus=${latestTimer.status} clockDiffMs=${pollClockDiffMs}`)
     }
   } catch (err) {
     logErrorThrottled(
@@ -607,6 +986,45 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
   } finally {
     pollInFlight = false
   }
+
+  if (commandsToProcess.length > 0 && activeEntryIdForCommands) {
+    await processPendingCommands(userId, activeEntryIdForCommands, generation, commandsToProcess)
+  }
+}
+
+function saveAutoCaptureTimestamps(timestamps: number[]): void {
+  try {
+    deps.setSetting(AUTO_CAPTURE_TIMESTAMPS_KEY, JSON.stringify(timestamps))
+  } catch {
+    // Ignore settings store errors in unit tests / uninitialized DB
+  }
+}
+
+function loadAutoCaptureTimestamps(nowMs: number): number[] {
+  if (autoCaptureTimestamps === null) {
+    try {
+      const raw = deps.getSetting(AUTO_CAPTURE_TIMESTAMPS_KEY, '[]')
+      const parsed = JSON.parse(raw)
+      autoCaptureTimestamps = Array.isArray(parsed)
+        ? parsed.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+        : []
+    } catch {
+      autoCaptureTimestamps = []
+    }
+  }
+  const pruned = pruneAutoCaptureTimestamps(autoCaptureTimestamps, nowMs)
+  if (pruned.length !== autoCaptureTimestamps.length) {
+    autoCaptureTimestamps = pruned
+    saveAutoCaptureTimestamps(pruned)
+  }
+  return pruned
+}
+
+function recordAutoCaptureSuccess(nowMs: number): void {
+  const current = loadAutoCaptureTimestamps(nowMs)
+  const next = pruneAutoCaptureTimestamps([...current, nowMs], nowMs)
+  autoCaptureTimestamps = next
+  saveAutoCaptureTimestamps(next)
 }
 
 function stopAutoCaptureScheduler(): void {
@@ -635,6 +1053,80 @@ async function readTruncatedErrorBody(res: Response): Promise<{
   return { snippet, parsed }
 }
 
+interface ScreenshotFailureDetail {
+  status: number
+  code: string
+}
+
+function buildUploadFailureDetail(
+  status: number,
+  parsed: { error?: string; code?: string }
+): ScreenshotFailureDetail {
+  const rawCode = parsed.error || parsed.code || 'unknown'
+  const code = rawCode.replace(/\s+/g, ' ').trim().slice(0, 60) || 'unknown'
+  return { status, code }
+}
+
+async function reportCaptureFailure(
+  requestId: string,
+  pauseReason: TimerState['pauseReason'],
+  reasonOverride?: string,
+  detail?: ScreenshotFailureDetail
+): Promise<void> {
+  const reason =
+    reasonOverride ??
+    (pauseReason === 'locked' || pauseReason === 'sleep' ? 'locked_or_asleep' : 'capture_failed')
+  try {
+    const res = await fetchWithAuth(`/api/screenshots/requests/${requestId}/fail`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(detail ? { reason, detail } : { reason })
+    })
+    if (!res.ok) {
+      const { snippet } = await readTruncatedErrorBody(res)
+      logWarn(
+        'screenshotService',
+        `Report capture failure failed: POST /api/screenshots/requests/${requestId}/fail -> HTTP ${res.status}${snippet ? ` (${snippet})` : ''}`
+      )
+    }
+  } catch (err) {
+    logWarn(
+      'screenshotService',
+      `Report capture failure error: requestId=${requestId} reason=${reason}`,
+      err
+    )
+  }
+}
+
+async function postScreenshotWithDateRetry(
+  screenshotId: string,
+  params: URLSearchParams,
+  imageBuffer: Buffer,
+  _entryStartedAtMs?: number | null,
+  signal?: AbortSignal
+): Promise<{
+  res: Response
+  snippet: string
+  parsed: { error?: string; code?: string; message?: string }
+}> {
+  const res = await fetchWithAuth(`/api/screenshots/${screenshotId}?${params.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'image/jpeg' },
+    body: new Uint8Array(imageBuffer),
+    ...(signal ? { signal } : {})
+  })
+  if (res.status === 201 || res.status === 200) {
+    return { res, snippet: '', parsed: {} }
+  }
+
+  const { snippet, parsed } = await readTruncatedErrorBody(res)
+  if (signal?.aborted) {
+    throw new Error('uploadScreenshot aborted')
+  }
+
+  return { res, snippet, parsed }
+}
+
 async function uploadAutoScreenshotWithRotate(
   userId: string,
   screenshotId: string,
@@ -642,39 +1134,15 @@ async function uploadAutoScreenshotWithRotate(
   imageBuffer: Buffer,
   entryStartedAtMs?: number | null
 ): Promise<boolean> {
-  const postOnce = async (queryParams: URLSearchParams): Promise<Response> =>
-    fetchWithAuth(`/api/screenshots/${screenshotId}?${queryParams.toString()}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'image/jpeg' },
-      body: new Uint8Array(imageBuffer)
-    })
-
-  let res = await postOnce(params)
+  const {
+    res: initialRes,
+    snippet: initialSnippet,
+    parsed
+  } = await postScreenshotWithDateRetry(screenshotId, params, imageBuffer, entryStartedAtMs)
+  let res = initialRes
+  let snippet = initialSnippet
   if (res.status === 201 || res.status === 200) {
     return true
-  }
-
-  let { snippet, parsed } = await readTruncatedErrorBody(res)
-
-  if (res.status === 400 && parsed.error === 'invalid_captured_at') {
-    const serverDateHeader = res.headers?.get?.('date')
-    const serverNowMs = serverDateHeader ? Date.parse(serverDateHeader) : Number.NaN
-    if (Number.isFinite(serverNowMs)) {
-      const adjustedParams = new URLSearchParams(params.toString())
-      adjustedParams.set(
-        'captured_at',
-        clampCapturedAtToEntryWindow(
-          adjustedParams.get('captured_at') ?? '',
-          entryStartedAtMs,
-          serverNowMs
-        )
-      )
-      res = await postOnce(adjustedParams)
-      if (res.status === 201 || res.status === 200) {
-        return true
-      }
-      ;({ snippet, parsed } = await readTruncatedErrorBody(res))
-    }
   }
 
   if (res.status === 409 && parsed.code === 'LIMIT_REACHED') {
@@ -691,11 +1159,15 @@ async function uploadAutoScreenshotWithRotate(
       )
       return false
     }
-    res = await postOnce(params)
+    res = await fetchWithAuth(`/api/screenshots/${screenshotId}?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: new Uint8Array(imageBuffer)
+    })
     if (res.status === 201 || res.status === 200) {
       return true
     }
-    ;({ snippet } = await readTruncatedErrorBody(res))
+    ; ({ snippet } = await readTruncatedErrorBody(res))
   }
 
   logErrorThrottled(
@@ -779,6 +1251,21 @@ async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void>
       params.set('height', String(capture.height))
     }
 
+    const testMode = isAutoScreenshotTestMode(
+      deps.isPackaged(),
+      deps.getEnv('AUTO_SCREENSHOT_TEST_MODE')
+    )
+    if (!testMode) {
+      const currentWindow = loadAutoCaptureTimestamps(deps.now())
+      if (currentWindow.length >= AUTO_CAPTURE_MAX_PER_HOUR) {
+        logInfo(
+          'screenshotService',
+          `Auto-screenshot skipped (hourly cap reached: inWindow=${currentWindow.length}/${AUTO_CAPTURE_MAX_PER_HOUR})`
+        )
+        return
+      }
+    }
+
     const uploaded = await uploadAutoScreenshotWithRotate(
       userId,
       screenshotId,
@@ -787,6 +1274,7 @@ async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void>
       syncedTimer.startedAt
     )
     if (uploaded) {
+      recordAutoCaptureSuccess(deps.now())
       deps.notifyAutoCapture()
       if (cachedUserId === userId) {
         cachedSettings = {
@@ -825,11 +1313,22 @@ function scheduleNextAutoCapture(expectedGeneration: number): void {
     deps.isPackaged(),
     deps.getEnv('AUTO_SCREENSHOT_TEST_MODE')
   )
-  const delayMs = pickRandomAutoScreenshotDelayMs(testMode, deps.randomFn)
+  const randomDelayMs = pickRandomAutoScreenshotDelayMs(testMode, deps.randomFn)
+  const nowMs = deps.now()
+  const currentWindow = loadAutoCaptureTimestamps(nowMs)
+  const { delayMs, inWindowCount, cappedUntilMs } = computeNextAutoCaptureDelayMs(
+    nowMs,
+    currentWindow,
+    randomDelayMs,
+    testMode
+  )
   const delaySec = Math.round(delayMs / 1000)
+  const cappedText = cappedUntilMs
+    ? `, cappedUntil=${new Date(cappedUntilMs).toISOString()}`
+    : ''
   logInfo(
     'screenshotService',
-    `Next auto-screenshot in ${delaySec}s (mode=${testMode ? 'test' : 'prod'})`
+    `Next auto-screenshot in ${delaySec}s (mode=${testMode ? 'test' : 'prod'}, inWindow=${inWindowCount}/${AUTO_CAPTURE_MAX_PER_HOUR}${cappedText})`
   )
 
   autoCaptureTimer = setTimeout(() => {
@@ -873,17 +1372,24 @@ function syncPollingWithTimer(state: TimerState): void {
       autoCaptureActive = true
       scheduleNextAutoCapture(autoCaptureGeneration)
     }
+    warmupDisplayCaptureOnce('timer_start')
   } else {
     stopAutoCaptureScheduler()
   }
 }
 
 export function initScreenshotMonitor(): void {
-  if (unsubscribeTimer) return
-  unsubscribeTimer = deps.onTimerStateChange((state) => {
-    syncPollingWithTimer(state)
-  })
+  debugLog(`initScreenshotMonitor apiBaseUrl=${deps.getServerUrl() || 'unset'}`)
+  if (!unsubscribeTimer) {
+    unsubscribeTimer = deps.onTimerStateChange((state) => {
+      syncPollingWithTimer(state)
+    })
+  }
   syncPollingWithTimer(deps.getTimerState())
+  void pollPendingCaptureCommandsOnce()
+  if (deps.getAuthStatus().authenticated) {
+    warmupDisplayCaptureOnce('login')
+  }
 }
 
 export function stopScreenshotMonitor(): void {

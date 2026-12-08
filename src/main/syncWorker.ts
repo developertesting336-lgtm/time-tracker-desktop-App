@@ -166,6 +166,21 @@ export async function runSync(): Promise<void> {
   return inFlightSync
 }
 
+/**
+ * Ensures a sync cycle that starts AFTER this call completes.
+ * If a sync is already in flight, waits for it and then awaits the queued follow-up sync
+ * without starting a second concurrent sync.
+ */
+export async function runFreshSync(): Promise<void> {
+  if (!inFlightSync) {
+    return runSync()
+  }
+  await runSync()
+  if (inFlightSync) {
+    return inFlightSync
+  }
+}
+
 async function executeSyncCycle(): Promise<void> {
   // Check if authenticated (silent no-op when signed out)
   const authStatus = deps.getAuthStatus()

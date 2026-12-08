@@ -11,6 +11,7 @@ import {
   Maximize2
 } from 'lucide-react'
 import { Modal } from '../../components/ui/Modal'
+import { runWithConcurrency } from './concurrencyUtils'
 import {
   createScreenshotAutoRefreshController,
   hasScreenshotListChanged,
@@ -139,7 +140,7 @@ export function ScreenshotModal({
       try {
         const res = await window.api.screenshots.getScreenshots({
           user_id: targetUserId,
-          limit: 20
+          limit: 60
         })
         if (isStale()) return true
 
@@ -217,22 +218,16 @@ export function ScreenshotModal({
           )
         }
 
-        // Fetch signed URLs only for screenshots that don't already have one
+        // Fetch signed URLs only for screenshots that don't already have one (max 6 concurrent)
         const missingUrlIds = rawIds.filter((id: string) => !existingUrls.has(id))
 
-        await Promise.all(
-          missingUrlIds.map(async (id: string) => {
-            try {
-              const urlRes = await window.api.screenshots.getScreenshotUrl(id)
-              if (isStale()) return
-              setScreenshots((prev) =>
-                prev.map((s) => (s.id === id ? { ...s, url: urlRes.url } : s))
-              )
-            } catch {
-              // ignore individual URL fetch errors
-            }
-          })
-        )
+        await runWithConcurrency(missingUrlIds, 6, async (id: string) => {
+          const urlRes = await window.api.screenshots.getScreenshotUrl(id)
+          if (isStale()) return
+          setScreenshots((prev) =>
+            prev.map((s) => (s.id === id ? { ...s, url: urlRes.url } : s))
+          )
+        })
         return true
       } catch (err) {
         if (!silent && !isStale()) {
