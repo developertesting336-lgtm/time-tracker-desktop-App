@@ -61,6 +61,7 @@ import {
   getScreenshots,
   getScreenshotUrl,
   initScreenshotMonitor,
+  purgeOfflineScreenshotQueue,
   refreshScreenshotSettings,
   stopScreenshotMonitor
 } from './services/screenshotService'
@@ -509,6 +510,7 @@ if (!gotSingleInstanceLock) {
       }
       stopSyncWorker()
       stopScreenshotMonitor()
+      void purgeOfflineScreenshotQueue()
     })
 
     registerLoginSuccessHook(() => {

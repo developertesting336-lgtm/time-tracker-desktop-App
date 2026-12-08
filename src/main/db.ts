@@ -23,6 +23,20 @@ export interface Project {
 
 export type SyncStatus = 'pending' | 'synced' | 'failed'
 
+export interface OfflineScreenshotRecord {
+  id: string
+  user_id: string
+  entry_id: string
+  captured_at: string
+  width: number | null
+  height: number | null
+  byte_size: number
+  file_path: string
+  created_at: number
+  attempts: number
+  next_attempt_at: number
+}
+
 export interface TimeEntryRecord {
   id: string
   project_id: string | null
@@ -522,6 +536,36 @@ function runVersionedMigrations(): void {
     })
 
     console.log('[Database] Migration v8 applied successfully.')
+  }
+
+  // Migration v9: Offline automatic screenshot queue
+  if (currentVersion < 9) {
+    console.log('[Database] Applying migration v9 (offline_screenshots table)...')
+
+    withTransaction(db, () => {
+      db!.exec(`
+        CREATE TABLE IF NOT EXISTS offline_screenshots (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          entry_id TEXT NOT NULL,
+          captured_at TEXT NOT NULL,
+          width INTEGER,
+          height INTEGER,
+          byte_size INTEGER NOT NULL,
+          file_path TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_offline_screenshots_user_created
+          ON offline_screenshots(user_id, created_at ASC);
+      `)
+
+      db!.exec('PRAGMA user_version = 9;')
+    })
+
+    console.log('[Database] Migration v9 applied successfully.')
   }
 }
 
@@ -1419,4 +1463,69 @@ export function claimLegacyEntriesForUser(userId: string): void {
       .prepare("INSERT INTO settings (key, value) VALUES ('legacy_claimed', '1') ON CONFLICT(key) DO UPDATE SET value = '1'")
       .run()
   })
+}
+
+// -------------------------------------------------------------
+// Offline Screenshots Queue Methods
+// -------------------------------------------------------------
+
+export function insertOfflineScreenshot(record: OfflineScreenshotRecord): void {
+  const database = getDb()
+  database
+    .prepare(
+      `INSERT OR REPLACE INTO offline_screenshots (
+        id, user_id, entry_id, captured_at, width, height,
+        byte_size, file_path, created_at, attempts, next_attempt_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      record.id,
+      record.user_id,
+      record.entry_id,
+      record.captured_at,
+      record.width,
+      record.height,
+      record.byte_size,
+      record.file_path,
+      record.created_at,
+      record.attempts,
+      record.next_attempt_at
+    )
+}
+
+export function listOfflineScreenshotsForUser(userId: string): OfflineScreenshotRecord[] {
+  const database = getDb()
+  return database
+    .prepare('SELECT * FROM offline_screenshots WHERE user_id = ? ORDER BY created_at ASC')
+    .all(userId) as unknown as OfflineScreenshotRecord[]
+}
+
+export function listAllOfflineScreenshots(): OfflineScreenshotRecord[] {
+  const database = getDb()
+  return database
+    .prepare('SELECT * FROM offline_screenshots ORDER BY created_at ASC')
+    .all() as unknown as OfflineScreenshotRecord[]
+}
+
+export function updateOfflineScreenshotAttempt(
+  id: string,
+  attempts: number,
+  nextAttemptAt: number
+): void {
+  const database = getDb()
+  database
+    .prepare('UPDATE offline_screenshots SET attempts = ?, next_attempt_at = ? WHERE id = ?')
+    .run(attempts, nextAttemptAt, id)
+}
+
+export function deleteOfflineScreenshotById(id: string): void {
+  const database = getDb()
+  database.prepare('DELETE FROM offline_screenshots WHERE id = ?').run(id)
+}
+
+export function deleteAllOfflineScreenshots(): OfflineScreenshotRecord[] {
+  const database = getDb()
+  const rows = listAllOfflineScreenshots()
+  database.prepare('DELETE FROM offline_screenshots').run()
+  return rows
 }

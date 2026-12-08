@@ -81,6 +81,24 @@ export function _setSyncWorkerDepsForTest(overrides?: SyncWorkerDeps): void {
 let isSyncRunning = false
 let inFlightSync: Promise<void> | null = null
 let syncQueuedWhileRunning = false
+const syncSuccessListeners = new Set<() => void>()
+
+export function onSyncSuccess(callback: () => void): () => void {
+  syncSuccessListeners.add(callback)
+  return () => {
+    syncSuccessListeners.delete(callback)
+  }
+}
+
+function notifySyncSuccess(): void {
+  for (const listener of Array.from(syncSuccessListeners)) {
+    try {
+      listener()
+    } catch {
+      // Never let a listener failure break syncWorker
+    }
+  }
+}
 
 // Exponential backoff configuration (30s doubling, capped at 15 min = 900s)
 const BASE_BACKOFF_MS = 30 * 1000
@@ -205,6 +223,7 @@ async function executeSyncCycle(): Promise<void> {
       console.log('[syncWorker] No pending entries or buckets to sync.')
       lastSyncError = null
       consecutiveFailures = 0
+      notifySyncSuccess()
       return
     }
 
@@ -382,6 +401,7 @@ async function executeSyncCycle(): Promise<void> {
     lastSyncError = null
     consecutiveFailures = 0
     resetLogThrottle('sync:push')
+    notifySyncSuccess()
 
     // Refresh project cache after sync
     void deps.refreshProjects()

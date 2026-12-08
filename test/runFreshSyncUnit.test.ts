@@ -21,7 +21,8 @@ vi.mock('../src/main/auth', () => ({
   forceRefreshAccessToken: vi.fn(),
   getServerUrl: vi.fn(() => 'http://localhost:3000'),
   markSessionExpired: vi.fn(),
-  markAccountBlocked: vi.fn()
+  markAccountBlocked: vi.fn(),
+  isAccountBlockedResponse: vi.fn(async () => false)
 }))
 
 vi.mock('../src/main/safeSend', () => ({
@@ -55,6 +56,24 @@ describe('runFreshSync ordering', () => {
     let callCount = 0
     let activeCount = 0
     let maxConcurrent = 0
+    let pendingEntries = [
+      {
+        id: 'entry-1',
+        project_id: null,
+        started_at: 1_700_000_000_000,
+        ended_at: null,
+        duration_ms: 0,
+        accumulated_ms: 0,
+        status: 'running',
+        pause_reason: null,
+        paused_at: null,
+        last_heartbeat_at: 1_700_000_000_000,
+        recovered: 0,
+        created_at: 1_700_000_000_000,
+        updated_at: 1_700_000_000_000,
+        segments: []
+      }
+    ]
 
     _setSyncWorkerDepsForTest({
       getAuthStatus: () => ({
@@ -67,25 +86,12 @@ describe('runFreshSync ordering', () => {
       }),
       getAccessToken: async () => 'token-1',
       getServerUrl: () => 'http://localhost:3000',
-      getPendingClosedEntries: () =>
-        [
-          {
-            id: 'entry-1',
-            project_id: null,
-            started_at: 1_700_000_000_000,
-            ended_at: null,
-            duration_ms: 0,
-            accumulated_ms: 0,
-            status: 'running',
-            pause_reason: null,
-            paused_at: null,
-            last_heartbeat_at: 1_700_000_000_000,
-            recovered: 0,
-            created_at: 1_700_000_000_000,
-            updated_at: 1_700_000_000_000,
-            segments: []
-          }
-        ] as never,
+      getPendingClosedEntries: () => pendingEntries as never,
+      markEntriesSynced: () => {
+        if (callCount >= 2) {
+          pendingEntries = []
+        }
+      },
       getPendingInputBuckets: () => [],
       fetchFn: vi.fn(async () => {
         callCount += 1

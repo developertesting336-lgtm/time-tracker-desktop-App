@@ -1,6 +1,16 @@
-import { app, BrowserWindow, desktopCapturer, dialog, net, Notification, screen } from 'electron'
-import { writeFile } from 'fs/promises'
-import { randomUUID } from 'crypto'
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  net,
+  Notification,
+  safeStorage,
+  screen
+} from 'electron'
+import { mkdir, readdir, readFile, stat, unlink, writeFile } from 'fs/promises'
+import * as path from 'path'
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'crypto'
 import {
   forceRefreshAccessToken,
   getAccessToken,
@@ -11,8 +21,19 @@ import {
 import * as authModule from '../auth'
 import { broadcastToWindows } from '../safeSend'
 import { getTimerState, onTimerStateChange, TimerState } from '../timerService'
-import { getEntryById, getSetting, setSetting } from '../db'
-import { runFreshSync } from '../syncWorker'
+import {
+  deleteAllOfflineScreenshots,
+  deleteOfflineScreenshotById,
+  getEntryById,
+  getSetting,
+  insertOfflineScreenshot,
+  listAllOfflineScreenshots,
+  listOfflineScreenshotsForUser,
+  OfflineScreenshotRecord,
+  setSetting,
+  updateOfflineScreenshotAttempt
+} from '../db'
+import { onSyncSuccess, runFreshSync } from '../syncWorker'
 import { logErrorThrottled, logInfo, logWarn } from '../logger'
 
 export interface ScreenshotSettingsState {
@@ -62,6 +83,19 @@ export interface ScreenshotServiceDeps {
   getEntryById?: typeof getEntryById
   getSetting?: typeof getSetting
   setSetting?: typeof setSetting
+  insertOfflineScreenshot?: typeof insertOfflineScreenshot
+  listOfflineScreenshotsForUser?: typeof listOfflineScreenshotsForUser
+  listAllOfflineScreenshots?: typeof listAllOfflineScreenshots
+  updateOfflineScreenshotAttempt?: typeof updateOfflineScreenshotAttempt
+  deleteOfflineScreenshotById?: typeof deleteOfflineScreenshotById
+  deleteAllOfflineScreenshots?: typeof deleteAllOfflineScreenshots
+  onSyncSuccess?: typeof onSyncSuccess
+  getUserDataPath?: () => string
+  safeStorageApi?: {
+    isEncryptionAvailable: () => boolean
+    encryptString: (plainText: string) => Buffer
+    decryptString: (encrypted: Buffer) => string
+  }
   runSync?: () => Promise<void>
   fetchFn?: (url: string, init?: RequestInit) => Promise<Response>
   captureDisplay?: () => Promise<CapturedScreenshot | null>
@@ -99,6 +133,14 @@ export const AUTO_CAPTURE_TEST_MAX_MS = 5 * 60_000
 export const AUTO_CAPTURE_MAX_PER_HOUR = 6
 export const AUTO_CAPTURE_WINDOW_MS = 60 * 60_000
 const AUTO_CAPTURE_TIMESTAMPS_KEY = 'auto_capture_timestamps'
+const OFFLINE_SCREENSHOT_KEY_SETTING = 'offline_screenshot_key'
+const OFFLINE_SCREENSHOTS_DIR = 'offline-screenshots'
+export const OFFLINE_QUEUE_MAX_AGE_MS = 24 * 60 * 60_000
+export const OFFLINE_QUEUE_MAX_BYTES = 10 * 1024 * 1024
+export const OFFLINE_QUEUE_MAX_ITEMS_CAP = 20
+export const OFFLINE_QUEUE_DEFAULT_MAX_ITEMS = 10
+export const OFFLINE_QUEUE_MAX_ATTEMPTS = 5
+const OFFLINE_QUEUE_BASE_BACKOFF_MS = 30_000
 
 export function pickRandomAutoScreenshotDelayMs(
   isTestMode: boolean,
@@ -230,6 +272,19 @@ function createDefaultDeps(): Required<ScreenshotServiceDeps> {
     getEntryById,
     getSetting,
     setSetting,
+    insertOfflineScreenshot,
+    listOfflineScreenshotsForUser,
+    listAllOfflineScreenshots,
+    updateOfflineScreenshotAttempt,
+    deleteOfflineScreenshotById,
+    deleteAllOfflineScreenshots,
+    onSyncSuccess,
+    getUserDataPath: () => app.getPath('userData'),
+    safeStorageApi: {
+      isEncryptionAvailable: () => Boolean(safeStorage?.isEncryptionAvailable?.()),
+      encryptString: (plainText: string) => safeStorage.encryptString(plainText),
+      decryptString: (encrypted: Buffer) => safeStorage.decryptString(encrypted)
+    },
     runSync: runFreshSync,
     fetchFn: (url: string, init?: RequestInit) =>
       net.fetch(url, init) as unknown as Promise<Response>,
@@ -289,6 +344,9 @@ let displayWarmedUpOnLogin = false
 let displayWarmedUpOnTimerStart = false
 let lastSettingsRefreshAt = 0
 let unsubscribeTimer: (() => void) | null = null
+let unsubscribeSyncSuccess: (() => void) | null = null
+let drainInFlight: Promise<void> | null = null
+let inMemoryOfflineKey: Buffer | null = null
 const handledCommandIds = new Set<string>()
 const inFlightCommandIds = new Set<string>()
 
@@ -304,6 +362,8 @@ export function _setScreenshotServiceDepsForTest(overrides?: ScreenshotServiceDe
   autoCaptureTimestamps = null
   displayWarmedUpOnLogin = false
   displayWarmedUpOnTimerStart = false
+  drainInFlight = null
+  inMemoryOfflineKey = null
   deps = { ...createDefaultDeps(), ...overrides }
 }
 
@@ -414,6 +474,8 @@ export function clearScreenshotState(): void {
   stopAutoCaptureScheduler()
   cachedUserId = null
   cachedSettings = { ...DEFAULT_SETTINGS_STATE }
+  inMemoryOfflineKey = null
+  void purgeOfflineScreenshotQueue()
   emitSettingsChanged()
 }
 
@@ -426,6 +488,9 @@ export async function refreshScreenshotSettings(): Promise<ScreenshotSettingsSta
   }
 
   if (cachedUserId !== userId) {
+    if (cachedUserId && cachedUserId !== userId) {
+      void purgeOfflineScreenshotQueue()
+    }
     cachedUserId = userId
     cachedSettings = { ...DEFAULT_SETTINGS_STATE }
   }
@@ -1127,47 +1192,462 @@ async function postScreenshotWithDateRetry(
   return { res, snippet, parsed }
 }
 
+function getOfflineScreenshotsDir(): string {
+  return path.join(deps.getUserDataPath(), OFFLINE_SCREENSHOTS_DIR)
+}
+
+function getOfflineQueueMaxItems(): number {
+  if (cachedSettings.loaded && cachedSettings.max_per_user > 0) {
+    return Math.min(OFFLINE_QUEUE_MAX_ITEMS_CAP, cachedSettings.max_per_user)
+  }
+  return OFFLINE_QUEUE_DEFAULT_MAX_ITEMS
+}
+
+async function safeUnlink(filePath: string): Promise<void> {
+  try {
+    await unlink(filePath)
+  } catch {
+    // Ignore missing or already-removed files
+  }
+}
+
+function getOrCreateOfflineKey(): Buffer {
+  if (inMemoryOfflineKey) return inMemoryOfflineKey
+
+  const ss = deps.safeStorageApi
+  if (ss.isEncryptionAvailable()) {
+    try {
+      const storedB64 = deps.getSetting(OFFLINE_SCREENSHOT_KEY_SETTING, '')
+      if (storedB64) {
+        const hex = ss.decryptString(Buffer.from(storedB64, 'base64'))
+        const buf = Buffer.from(hex, 'hex')
+        if (buf.length === 32) {
+          inMemoryOfflineKey = buf
+          return buf
+        }
+      }
+    } catch {
+      // Regenerate key if unreadable
+    }
+  }
+
+  const freshKey = randomBytes(32)
+  inMemoryOfflineKey = freshKey
+  if (ss.isEncryptionAvailable()) {
+    try {
+      const encrypted = ss.encryptString(freshKey.toString('hex'))
+      deps.setSetting(OFFLINE_SCREENSHOT_KEY_SETTING, encrypted.toString('base64'))
+    } catch {
+      // Keep in-memory key only if persisting fails
+    }
+  }
+  return freshKey
+}
+
+function encryptOfflineBuffer(plain: Buffer): Buffer {
+  const key = getOrCreateOfflineKey()
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
+  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()])
+  const authTag = cipher.getAuthTag()
+  return Buffer.concat([iv, authTag, ciphertext])
+}
+
+function decryptOfflineBuffer(encrypted: Buffer): Buffer | null {
+  if (encrypted.length <= 28) return null
+  try {
+    const key = getOrCreateOfflineKey()
+    const iv = encrypted.subarray(0, 12)
+    const authTag = encrypted.subarray(12, 28)
+    const ciphertext = encrypted.subarray(28)
+    const decipher = createDecipheriv('aes-256-gcm', key, iv)
+    decipher.setAuthTag(authTag)
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()])
+  } catch {
+    return null
+  }
+}
+
+function isQueueableStatus(status: number): boolean {
+  return status >= 500 || status === 401 || status === 408 || status === 429
+}
+
+function isEntryNotFoundResponse(status: number, parsed: { error?: string }, snippet: string): boolean {
+  return (
+    status === 404 &&
+    (parsed.error === 'Time entry not found' || snippet.includes('Time entry not found'))
+  )
+}
+
+async function enforceOfflineQueueLimits(nowMs: number): Promise<void> {
+  let rows: OfflineScreenshotRecord[]
+  try {
+    rows = deps.listAllOfflineScreenshots()
+  } catch {
+    return
+  }
+
+  const surviving: OfflineScreenshotRecord[] = []
+  for (const row of rows) {
+    if (nowMs - row.created_at > OFFLINE_QUEUE_MAX_AGE_MS) {
+      try {
+        deps.deleteOfflineScreenshotById(row.id)
+      } catch {
+        // ignore
+      }
+      await safeUnlink(row.file_path)
+    } else {
+      surviving.push(row)
+    }
+  }
+
+  const maxItems = getOfflineQueueMaxItems()
+  let totalBytes = surviving.reduce((sum, r) => sum + Math.max(0, r.byte_size), 0)
+  while (
+    surviving.length > 0 &&
+    (surviving.length > maxItems || totalBytes > OFFLINE_QUEUE_MAX_BYTES)
+  ) {
+    const oldest = surviving.shift()!
+    totalBytes -= Math.max(0, oldest.byte_size)
+    try {
+      deps.deleteOfflineScreenshotById(oldest.id)
+    } catch {
+      // ignore
+    }
+    await safeUnlink(oldest.file_path)
+  }
+}
+
+export async function cleanupOfflineScreenshotOrphans(): Promise<void> {
+  let rows: OfflineScreenshotRecord[] = []
+  try {
+    rows = deps.listAllOfflineScreenshots()
+  } catch {
+    return
+  }
+
+  const validPaths = new Set<string>()
+  for (const row of rows) {
+    try {
+      await stat(row.file_path)
+      validPaths.add(path.resolve(row.file_path))
+    } catch {
+      try {
+        deps.deleteOfflineScreenshotById(row.id)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const dir = getOfflineScreenshotsDir()
+  try {
+    const entries = await readdir(dir)
+    for (const name of entries) {
+      const fullPath = path.resolve(path.join(dir, name))
+      if (!validPaths.has(fullPath)) {
+        await safeUnlink(fullPath)
+      }
+    }
+  } catch {
+    // Directory may not exist yet
+  }
+}
+
+export async function purgeOfflineScreenshotQueue(): Promise<void> {
+  try {
+    const rows = deps.deleteAllOfflineScreenshots()
+    for (const row of rows) {
+      await safeUnlink(row.file_path)
+    }
+  } catch {
+    // Ignore DB errors during shutdown/test reset
+  }
+}
+
+async function enqueueOfflineScreenshot(params: {
+  id: string
+  userId: string
+  entryId: string
+  capturedAt: string
+  width: number | null
+  height: number | null
+  buffer: Buffer
+  nowMs: number
+}): Promise<boolean> {
+  try {
+    const dir = getOfflineScreenshotsDir()
+    await mkdir(dir, { recursive: true })
+    const filePath = path.join(dir, `${params.id}.enc`)
+    const encrypted = encryptOfflineBuffer(params.buffer)
+    await writeFile(filePath, encrypted)
+    deps.insertOfflineScreenshot({
+      id: params.id,
+      user_id: params.userId,
+      entry_id: params.entryId,
+      captured_at: params.capturedAt,
+      width: params.width,
+      height: params.height,
+      byte_size: encrypted.length,
+      file_path: filePath,
+      created_at: params.nowMs,
+      attempts: 0,
+      next_attempt_at: 0
+    })
+    await enforceOfflineQueueLimits(params.nowMs)
+    logInfo('screenshotService', `Queued automatic screenshot offline: id=${params.id}`)
+    return true
+  } catch (err) {
+    logWarn(
+      'screenshotService',
+      `Failed to queue automatic screenshot offline: ${err instanceof Error ? err.message : String(err)}`
+    )
+    return false
+  }
+}
+
+export async function drainOfflineScreenshotQueue(): Promise<void> {
+  if (drainInFlight) {
+    return drainInFlight
+  }
+
+  const auth = deps.getAuthStatus()
+  const userId = auth.user?.id ?? null
+  if (!auth.authenticated || !userId) {
+    return
+  }
+
+  drainInFlight = (async () => {
+    const nowMs = deps.now()
+    await enforceOfflineQueueLimits(nowMs)
+
+    let rows: OfflineScreenshotRecord[] = []
+    try {
+      rows = deps.listOfflineScreenshotsForUser(userId)
+    } catch {
+      return
+    }
+
+    for (const item of rows) {
+      const latestAuth = deps.getAuthStatus()
+      if (!latestAuth.authenticated || latestAuth.user?.id !== userId) {
+        return
+      }
+      if (item.next_attempt_at > deps.now()) {
+        continue
+      }
+
+      let plainBuffer: Buffer | null = null
+      try {
+        const enc = await readFile(item.file_path)
+        plainBuffer = decryptOfflineBuffer(enc)
+      } catch {
+        plainBuffer = null
+      }
+      if (!plainBuffer || plainBuffer.length === 0) {
+        logWarn('screenshotService', `Dropping unreadable queued screenshot: id=${item.id}`)
+        deps.deleteOfflineScreenshotById(item.id)
+        await safeUnlink(item.file_path)
+        continue
+      }
+
+      const params = new URLSearchParams({
+        entry_id: item.entry_id,
+        captured_at: item.captured_at
+      })
+      if (item.width && item.width > 0) params.set('width', String(item.width))
+      if (item.height && item.height > 0) params.set('height', String(item.height))
+
+      const uploadOnce = async (): Promise<{
+        ok: boolean
+        status: number
+        snippet: string
+        parsed: { error?: string; code?: string; message?: string }
+        networkError: boolean
+      }> => {
+        try {
+          const outcome = await withAbortableTimeout(
+            (signal) => postScreenshotWithDateRetry(item.id, params, plainBuffer!, null, signal),
+            deps.uploadTimeoutMs,
+            'offlineDrainUpload'
+          )
+          return {
+            ok: outcome.res.status === 201 || outcome.res.status === 200,
+            status: outcome.res.status,
+            snippet: outcome.snippet,
+            parsed: outcome.parsed,
+            networkError: false
+          }
+        } catch {
+          return { ok: false, status: 0, snippet: '', parsed: {}, networkError: true }
+        }
+      }
+
+      let result = await uploadOnce()
+
+      if (!result.ok && !result.networkError && isEntryNotFoundResponse(result.status, result.parsed, result.snippet)) {
+        try {
+          await withTimeout(deps.runSync(), deps.syncTimeoutMs, 'offlineDrainSync')
+        } catch {
+          // Best-effort sync before retry
+        }
+        result = await uploadOnce()
+      }
+
+      if (!result.ok && !result.networkError && result.status === 409 && result.parsed.code === 'LIMIT_REACHED') {
+        try {
+          const delRes = await fetchWithAuth(
+            `/api/screenshots?user_id=${encodeURIComponent(userId)}&oldest=1`,
+            { method: 'DELETE' }
+          )
+          if (delRes.ok) {
+            result = await uploadOnce()
+          }
+        } catch {
+          result = { ...result, networkError: true }
+        }
+      }
+
+      if (result.ok) {
+        deps.deleteOfflineScreenshotById(item.id)
+        await safeUnlink(item.file_path)
+        logInfo('screenshotService', `Uploaded queued screenshot: id=${item.id} status=${result.status}`)
+        if (cachedUserId === userId) {
+          cachedSettings = {
+            ...cachedSettings,
+            stored_count: Math.min(cachedSettings.max_per_user, cachedSettings.stored_count + 1)
+          }
+          emitSettingsChanged()
+        }
+        continue
+      }
+
+      const shouldRetry =
+        result.networkError ||
+        isQueueableStatus(result.status) ||
+        isEntryNotFoundResponse(result.status, result.parsed, result.snippet)
+
+      if (!shouldRetry) {
+        logWarn(
+          'screenshotService',
+          `Dropping queued screenshot on HTTP ${result.status}: id=${item.id}${result.snippet ? ` (${result.snippet})` : ''}`
+        )
+        deps.deleteOfflineScreenshotById(item.id)
+        await safeUnlink(item.file_path)
+        continue
+      }
+
+      const nextAttempts = item.attempts + 1
+      if (nextAttempts >= OFFLINE_QUEUE_MAX_ATTEMPTS) {
+        logWarn(
+          'screenshotService',
+          `Dropping queued screenshot after ${nextAttempts} failed attempts: id=${item.id}`
+        )
+        deps.deleteOfflineScreenshotById(item.id)
+        await safeUnlink(item.file_path)
+        continue
+      }
+
+      const backoffMs = OFFLINE_QUEUE_BASE_BACKOFF_MS * Math.pow(2, nextAttempts - 1)
+      deps.updateOfflineScreenshotAttempt(item.id, nextAttempts, deps.now() + backoffMs)
+    }
+  })().finally(() => {
+    drainInFlight = null
+  })
+
+  return drainInFlight
+}
+
 async function uploadAutoScreenshotWithRotate(
   userId: string,
   screenshotId: string,
   params: URLSearchParams,
   imageBuffer: Buffer,
   entryStartedAtMs?: number | null
-): Promise<boolean> {
-  const {
-    res: initialRes,
-    snippet: initialSnippet,
-    parsed
-  } = await postScreenshotWithDateRetry(screenshotId, params, imageBuffer, entryStartedAtMs)
-  let res = initialRes
-  let snippet = initialSnippet
+): Promise<'uploaded' | 'queueable' | 'failed'> {
+  let res: Response
+  let snippet = ''
+  let parsed: { error?: string; code?: string; message?: string } = {}
+  try {
+    const outcome = await postScreenshotWithDateRetry(
+      screenshotId,
+      params,
+      imageBuffer,
+      entryStartedAtMs
+    )
+    res = outcome.res
+    snippet = outcome.snippet
+    parsed = outcome.parsed
+  } catch (err) {
+    logWarn(
+      'screenshotService',
+      `Auto-screenshot upload network/timeout error (will queue): ${err instanceof Error ? err.message : String(err)}`
+    )
+    return 'queueable'
+  }
+
   if (res.status === 201 || res.status === 200) {
-    return true
+    return 'uploaded'
+  }
+
+  if (isEntryNotFoundResponse(res.status, parsed, snippet)) {
+    try {
+      await withTimeout(deps.runSync(), deps.syncTimeoutMs, 'autoUploadSyncRetry')
+      const retryOutcome = await postScreenshotWithDateRetry(
+        screenshotId,
+        params,
+        imageBuffer,
+        entryStartedAtMs
+      )
+      res = retryOutcome.res
+      snippet = retryOutcome.snippet
+      parsed = retryOutcome.parsed
+      if (res.status === 201 || res.status === 200) {
+        return 'uploaded'
+      }
+    } catch {
+      return 'queueable'
+    }
+    if (isEntryNotFoundResponse(res.status, parsed, snippet)) {
+      return 'queueable'
+    }
   }
 
   if (res.status === 409 && parsed.code === 'LIMIT_REACHED') {
-    const delRes = await fetchWithAuth(
-      `/api/screenshots?user_id=${encodeURIComponent(userId)}&oldest=1`,
-      { method: 'DELETE' }
-    )
-    if (!delRes.ok) {
-      const delErr = await readTruncatedErrorBody(delRes)
-      logErrorThrottled(
-        'screenshot:autoRotate',
-        'screenshotService',
-        `Auto-screenshot rotate failed: DELETE oldest -> HTTP ${delRes.status}${delErr.snippet ? ` (${delErr.snippet})` : ''}`
+    try {
+      const delRes = await fetchWithAuth(
+        `/api/screenshots?user_id=${encodeURIComponent(userId)}&oldest=1`,
+        { method: 'DELETE' }
       )
-      return false
+      if (!delRes.ok) {
+        const delErr = await readTruncatedErrorBody(delRes)
+        logErrorThrottled(
+          'screenshot:autoRotate',
+          'screenshotService',
+          `Auto-screenshot rotate failed: DELETE oldest -> HTTP ${delRes.status}${delErr.snippet ? ` (${delErr.snippet})` : ''}`
+        )
+        return isQueueableStatus(delRes.status) ? 'queueable' : 'failed'
+      }
+      res = await fetchWithAuth(`/api/screenshots/${screenshotId}?${params.toString()}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'image/jpeg' },
+        body: new Uint8Array(imageBuffer)
+      })
+      if (res.status === 201 || res.status === 200) {
+        return 'uploaded'
+      }
+      ; ({ snippet, parsed } = await readTruncatedErrorBody(res))
+    } catch {
+      return 'queueable'
     }
-    res = await fetchWithAuth(`/api/screenshots/${screenshotId}?${params.toString()}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'image/jpeg' },
-      body: new Uint8Array(imageBuffer)
-    })
-    if (res.status === 201 || res.status === 200) {
-      return true
-    }
-    ; ({ snippet } = await readTruncatedErrorBody(res))
+  }
+
+  if (isQueueableStatus(res.status)) {
+    logWarn(
+      'screenshotService',
+      `Auto-screenshot upload deferred to offline queue: HTTP ${res.status}${snippet ? ` (${snippet})` : ''}`
+    )
+    return 'queueable'
   }
 
   logErrorThrottled(
@@ -1175,7 +1655,7 @@ async function uploadAutoScreenshotWithRotate(
     'screenshotService',
     `Auto-screenshot upload failed: HTTP ${res.status}${snippet ? ` (${snippet})` : ''}`
   )
-  return false
+  return 'failed'
 }
 
 async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void> {
@@ -1234,21 +1714,24 @@ async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void>
       return
     }
 
+    const captureTimeMs = deps.now()
     const screenshotId = randomUUID()
     const safeCapturedAt = clampCapturedAtToEntryWindow(
       capture.capturedAt,
       syncedTimer.startedAt,
-      deps.now()
+      captureTimeMs
     )
     const params = new URLSearchParams({
       entry_id: syncedTimer.entryId,
       captured_at: safeCapturedAt
     })
-    if (Number.isInteger(capture.width) && capture.width > 0) {
-      params.set('width', String(capture.width))
+    const validWidth = Number.isInteger(capture.width) && capture.width > 0 ? capture.width : null
+    const validHeight = Number.isInteger(capture.height) && capture.height > 0 ? capture.height : null
+    if (validWidth) {
+      params.set('width', String(validWidth))
     }
-    if (Number.isInteger(capture.height) && capture.height > 0) {
-      params.set('height', String(capture.height))
+    if (validHeight) {
+      params.set('height', String(validHeight))
     }
 
     const testMode = isAutoScreenshotTestMode(
@@ -1256,7 +1739,7 @@ async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void>
       deps.getEnv('AUTO_SCREENSHOT_TEST_MODE')
     )
     if (!testMode) {
-      const currentWindow = loadAutoCaptureTimestamps(deps.now())
+      const currentWindow = loadAutoCaptureTimestamps(captureTimeMs)
       if (currentWindow.length >= AUTO_CAPTURE_MAX_PER_HOUR) {
         logInfo(
           'screenshotService',
@@ -1266,15 +1749,15 @@ async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void>
       }
     }
 
-    const uploaded = await uploadAutoScreenshotWithRotate(
+    const outcome = await uploadAutoScreenshotWithRotate(
       userId,
       screenshotId,
       params,
       capture.buffer,
       syncedTimer.startedAt
     )
-    if (uploaded) {
-      recordAutoCaptureSuccess(deps.now())
+    if (outcome === 'uploaded') {
+      recordAutoCaptureSuccess(captureTimeMs)
       deps.notifyAutoCapture()
       if (cachedUserId === userId) {
         cachedSettings = {
@@ -1282,6 +1765,21 @@ async function executeAutoCaptureOnce(expectedGeneration: number): Promise<void>
           stored_count: Math.min(cachedSettings.max_per_user, cachedSettings.stored_count + 1)
         }
         emitSettingsChanged()
+      }
+    } else if (outcome === 'queueable') {
+      const queued = await enqueueOfflineScreenshot({
+        id: screenshotId,
+        userId,
+        entryId: syncedTimer.entryId,
+        capturedAt: safeCapturedAt,
+        width: validWidth,
+        height: validHeight,
+        buffer: capture.buffer,
+        nowMs: captureTimeMs
+      })
+      if (queued) {
+        // Count toward the 6/hr rolling cap at capture time
+        recordAutoCaptureSuccess(captureTimeMs)
       }
     }
   } catch (err) {
@@ -1385,10 +1883,16 @@ export function initScreenshotMonitor(): void {
       syncPollingWithTimer(state)
     })
   }
+  if (!unsubscribeSyncSuccess) {
+    unsubscribeSyncSuccess = deps.onSyncSuccess(() => {
+      void drainOfflineScreenshotQueue()
+    })
+  }
   syncPollingWithTimer(deps.getTimerState())
   void pollPendingCaptureCommandsOnce()
   if (deps.getAuthStatus().authenticated) {
     warmupDisplayCaptureOnce('login')
+    void cleanupOfflineScreenshotOrphans().then(() => drainOfflineScreenshotQueue())
   }
 }
 
@@ -1399,6 +1903,10 @@ export function stopScreenshotMonitor(): void {
   if (unsubscribeTimer) {
     unsubscribeTimer()
     unsubscribeTimer = null
+  }
+  if (unsubscribeSyncSuccess) {
+    unsubscribeSyncSuccess()
+    unsubscribeSyncSuccess = null
   }
 }
 

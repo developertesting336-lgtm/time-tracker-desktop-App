@@ -32,12 +32,19 @@ vi.mock('../src/main/timerService', () => ({
 vi.mock('../src/main/db', () => ({
   getEntryById: vi.fn(() => null),
   getSetting: vi.fn(() => '[]'),
-  setSetting: vi.fn()
+  setSetting: vi.fn(),
+  insertOfflineScreenshot: vi.fn(),
+  listOfflineScreenshotsForUser: vi.fn(() => []),
+  listAllOfflineScreenshots: vi.fn(() => []),
+  updateOfflineScreenshotAttempt: vi.fn(),
+  deleteOfflineScreenshotById: vi.fn(),
+  deleteAllOfflineScreenshots: vi.fn(() => [])
 }))
 
 vi.mock('../src/main/syncWorker', () => ({
   runSync: vi.fn(async () => {}),
-  runFreshSync: vi.fn(async () => {})
+  runFreshSync: vi.fn(async () => {}),
+  onSyncSuccess: vi.fn(() => () => {})
 }))
 
 import { desktopCapturer } from 'electron'
