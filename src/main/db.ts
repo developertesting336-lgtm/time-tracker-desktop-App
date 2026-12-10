@@ -37,9 +37,39 @@ export interface OfflineScreenshotRecord {
   next_attempt_at: number
 }
 
+export type TaskStatus = 'pending' | 'in_progress' | 'completed'
+
+export type TaskSessionSyncStatus = 'pending' | 'synced' | 'rejected'
+
+export interface TaskSessionRecord {
+  id: string
+  task_id: string
+  user_id: string
+  time_entry_id: string | null
+  started_at: number
+  ended_at: number | null
+  active_seconds: number
+  sync_status: TaskSessionSyncStatus
+}
+
+export interface TaskCacheRecord {
+  id: string
+  project_id: string
+  project_name: string
+  assignee_id: string
+  title: string
+  description: string
+  estimated_seconds: number
+  status: TaskStatus
+  actual_seconds: number
+  completed_at: string | null
+  updated_at: string
+}
+
 export interface TimeEntryRecord {
   id: string
   project_id: string | null
+  task_id?: string | null
   user_id?: string | null
   started_at: number
   ended_at: number | null
@@ -566,6 +596,78 @@ function runVersionedMigrations(): void {
     })
 
     console.log('[Database] Migration v9 applied successfully.')
+  }
+
+  // Migration v10: Task-based time tracking cache and time_entries.task_id
+  if (currentVersion < 10) {
+    console.log('[Database] Applying migration v10 (tasks cache table & time_entries.task_id)...')
+
+    withTransaction(db, () => {
+      db!.exec(`
+        CREATE TABLE IF NOT EXISTS tasks (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          project_name TEXT NOT NULL DEFAULT '',
+          assignee_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          estimated_seconds INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending',
+          actual_seconds INTEGER NOT NULL DEFAULT 0,
+          completed_at TEXT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tasks_assignee_status
+          ON tasks(assignee_id, status);
+      `)
+
+      const entryCols = db!.prepare('PRAGMA table_info(time_entries)').all() as Array<{ name: string }>
+      const hasTaskId = entryCols.some((c) => c.name === 'task_id')
+      if (!hasTaskId) {
+        db!.exec('ALTER TABLE time_entries ADD COLUMN task_id TEXT NULL;')
+      }
+
+      db!.exec(`
+        CREATE INDEX IF NOT EXISTS idx_time_entries_task_id
+          ON time_entries(task_id);
+      `)
+
+      db!.exec('PRAGMA user_version = 10;')
+    })
+
+    console.log('[Database] Migration v10 applied successfully.')
+  }
+
+  // Migration v11: Task sessions table for Project Timer + Task Sessions
+  if (currentVersion < 11) {
+    console.log('[Database] Applying migration v11 (task_sessions table)...')
+
+    withTransaction(db, () => {
+      db!.exec(`
+        CREATE TABLE IF NOT EXISTS task_sessions (
+          id TEXT PRIMARY KEY,
+          task_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          time_entry_id TEXT NULL,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER NULL,
+          active_seconds INTEGER NOT NULL DEFAULT 0,
+          sync_status TEXT NOT NULL DEFAULT 'pending'
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_task_sessions_user_sync
+          ON task_sessions(user_id, sync_status);
+        CREATE INDEX IF NOT EXISTS idx_task_sessions_task_id
+          ON task_sessions(task_id);
+        CREATE INDEX IF NOT EXISTS idx_task_sessions_ended_at
+          ON task_sessions(ended_at);
+      `)
+
+      db!.exec('PRAGMA user_version = 11;')
+    })
+
+    console.log('[Database] Migration v11 applied successfully.')
   }
 }
 
@@ -1528,4 +1630,235 @@ export function deleteAllOfflineScreenshots(): OfflineScreenshotRecord[] {
   const rows = listAllOfflineScreenshots()
   database.prepare('DELETE FROM offline_screenshots').run()
   return rows
+}
+
+// -------------------------------------------------------------
+// Tasks Cache & Entry Tagging Methods
+// -------------------------------------------------------------
+
+export function setEntryTaskId(entryId: string, taskId: string | null): void {
+  const database = getDb()
+  database.prepare('UPDATE time_entries SET task_id = ? WHERE id = ?').run(taskId, entryId)
+}
+
+export function getCachedTasksForUser(assigneeId: string): TaskCacheRecord[] {
+  const database = getDb()
+  return database
+    .prepare(
+      `SELECT id, project_id, project_name, assignee_id, title, description,
+              estimated_seconds, status, actual_seconds, completed_at, updated_at
+       FROM tasks
+       WHERE assignee_id = ?
+       ORDER BY
+         CASE status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,
+         updated_at DESC`
+    )
+    .all(assigneeId) as unknown as TaskCacheRecord[]
+}
+
+export function replaceCachedTasksForUser(assigneeId: string, tasks: TaskCacheRecord[]): void {
+  const database = getDb()
+  withTransaction(database, () => {
+    database.prepare('DELETE FROM tasks WHERE assignee_id = ?').run(assigneeId)
+    const insertStmt = database.prepare(`
+      INSERT INTO tasks (
+        id, project_id, project_name, assignee_id, title, description,
+        estimated_seconds, status, actual_seconds, completed_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+    for (const t of tasks) {
+      insertStmt.run(
+        t.id,
+        t.project_id,
+        t.project_name ?? '',
+        t.assignee_id,
+        t.title,
+        t.description ?? '',
+        t.estimated_seconds ?? 0,
+        t.status,
+        t.actual_seconds ?? 0,
+        t.completed_at ?? null,
+        t.updated_at
+      )
+    }
+  })
+}
+
+export function updateCachedTaskStatus(
+  taskId: string,
+  status: TaskStatus,
+  completedAt: string | null
+): void {
+  const database = getDb()
+  database
+    .prepare('UPDATE tasks SET status = ?, completed_at = ?, updated_at = ? WHERE id = ?')
+    .run(status, completedAt, new Date().toISOString(), taskId)
+}
+
+export function clearCachedTasks(): void {
+  const database = getDb()
+  database.prepare('DELETE FROM tasks').run()
+}
+
+export function getUnsyncedTaskSecondsMap(userId: string): Map<string, number> {
+  const database = getDb()
+  const rows = database
+    .prepare(
+      `SELECT task_id, status, started_at, duration_ms, accumulated_ms
+       FROM time_entries
+       WHERE task_id IS NOT NULL AND user_id = ? AND sync_status != 'synced'`
+    )
+    .all(userId) as Array<{
+    task_id: string
+    status: string
+    started_at: number
+    duration_ms: number
+    accumulated_ms: number
+  }>
+
+  const now = Date.now()
+  const msByTask = new Map<string, number>()
+  for (const row of rows) {
+    const entryMs =
+      row.status === 'running'
+        ? (row.accumulated_ms || 0) + Math.max(0, now - row.started_at)
+        : Math.max(row.duration_ms || 0, row.accumulated_ms || 0)
+    msByTask.set(row.task_id, (msByTask.get(row.task_id) ?? 0) + entryMs)
+  }
+
+  const secondsByTask = new Map<string, number>()
+  for (const [taskId, ms] of msByTask.entries()) {
+    secondsByTask.set(taskId, Math.floor(ms / 1000))
+  }
+  return secondsByTask
+}
+
+// -------------------------------------------------------------
+// Task Sessions Methods
+// -------------------------------------------------------------
+
+export function insertTaskSession(session: TaskSessionRecord): void {
+  const database = getDb()
+  database
+    .prepare(
+      `INSERT INTO task_sessions (
+        id, task_id, user_id, time_entry_id, started_at, ended_at, active_seconds, sync_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      session.id,
+      session.task_id,
+      session.user_id,
+      session.time_entry_id,
+      session.started_at,
+      session.ended_at,
+      session.active_seconds,
+      session.sync_status
+    )
+}
+
+export function getOpenTaskSession(userId: string): TaskSessionRecord | null {
+  const database = getDb()
+  const row = database
+    .prepare(
+      `SELECT id, task_id, user_id, time_entry_id, started_at, ended_at, active_seconds, sync_status
+       FROM task_sessions
+       WHERE user_id = ? AND ended_at IS NULL
+       ORDER BY started_at DESC
+       LIMIT 1`
+    )
+    .get(userId) as unknown as TaskSessionRecord | undefined
+  return row ?? null
+}
+
+export function listAllOpenTaskSessions(): TaskSessionRecord[] {
+  const database = getDb()
+  return database
+    .prepare(
+      `SELECT id, task_id, user_id, time_entry_id, started_at, ended_at, active_seconds, sync_status
+       FROM task_sessions
+       WHERE ended_at IS NULL
+       ORDER BY started_at ASC`
+    )
+    .all() as unknown as TaskSessionRecord[]
+}
+
+export function closeTaskSession(id: string, endedAt: number, activeSeconds: number): void {
+  const database = getDb()
+  database
+    .prepare(
+      `UPDATE task_sessions
+       SET ended_at = ?, active_seconds = ?, sync_status = 'pending'
+       WHERE id = ? AND ended_at IS NULL`
+    )
+    .run(endedAt, Math.max(0, Math.floor(activeSeconds)), id)
+}
+
+export function getPendingTaskSessionsForSync(
+  limit: number = 500,
+  userIdOverride?: string | null
+): TaskSessionRecord[] {
+  const database = getDb()
+  const currentUserId = userIdOverride !== undefined ? userIdOverride : getCurrentUserId()
+  if (!currentUserId) {
+    return []
+  }
+  return database
+    .prepare(
+      `SELECT id, task_id, user_id, time_entry_id, started_at, ended_at, active_seconds, sync_status
+       FROM task_sessions
+       WHERE user_id = ? AND ended_at IS NOT NULL AND sync_status = 'pending'
+       ORDER BY started_at ASC
+       LIMIT ?`
+    )
+    .all(currentUserId, limit) as unknown as TaskSessionRecord[]
+}
+
+export function markTaskSessionsSynced(ids: string[]): void {
+  if (ids.length === 0) return
+  const database = getDb()
+  withTransaction(database, () => {
+    const stmt = database.prepare(`UPDATE task_sessions SET sync_status = 'synced' WHERE id = ?`)
+    for (const id of ids) {
+      stmt.run(id)
+    }
+  })
+}
+
+export function markTaskSessionsRejected(ids: string[]): void {
+  if (ids.length === 0) return
+  const database = getDb()
+  withTransaction(database, () => {
+    const stmt = database.prepare(`UPDATE task_sessions SET sync_status = 'rejected' WHERE id = ?`)
+    for (const id of ids) {
+      stmt.run(id)
+    }
+  })
+}
+
+export function getPendingTaskSessionSecondsMap(userId: string): Map<string, number> {
+  const database = getDb()
+  const rows = database
+    .prepare(
+      `SELECT task_id, started_at, ended_at, active_seconds
+       FROM task_sessions
+       WHERE user_id = ? AND sync_status = 'pending'`
+    )
+    .all(userId) as Array<{
+    task_id: string
+    started_at: number
+    ended_at: number | null
+    active_seconds: number
+  }>
+
+  const now = Date.now()
+  const secondsByTask = new Map<string, number>()
+  for (const row of rows) {
+    const sec =
+      row.ended_at === null
+        ? Math.max(0, Math.floor((now - row.started_at) / 1000))
+        : Math.max(0, row.active_seconds || 0)
+    secondsByTask.set(row.task_id, (secondsByTask.get(row.task_id) ?? 0) + sec)
+  }
+  return secondsByTask
 }

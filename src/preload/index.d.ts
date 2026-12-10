@@ -75,6 +75,7 @@ export interface SyncStateSnapshot {
 export interface TimeEntry {
   id: string
   project_id: string | null
+  task_id?: string | null
   started_at: number
   ended_at: number | null
   duration_ms?: number
@@ -436,6 +437,231 @@ export type SuperAdminResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { status: number; message: string } }
 
+export type TaskStatus = 'pending' | 'in_progress' | 'completed'
+
+export interface Task {
+  id: string
+  project_id: string
+  project_name: string
+  assignee_id: string
+  assignee_name?: string
+  assignee_email?: string
+  created_by?: string | null
+  title: string
+  description: string
+  estimated_seconds: number
+  actual_seconds: number
+  status: TaskStatus
+  completed_at: string | null
+  created_at?: string
+  updated_at: string
+}
+
+export interface ActiveTaskSession {
+  id: string
+  task_id: string
+  task_title: string
+  project_id: string
+  user_id: string
+  time_entry_id: string | null
+  started_at: number
+}
+
+export interface TaskSession {
+  id: string
+  task_id: string
+  user_id: string
+  time_entry_id: string | null
+  started_at: string
+  ended_at: string
+  active_seconds: number
+  created_at: string
+}
+
+export interface TaskSessionChangeEvent {
+  session: ActiveTaskSession | null
+  autoClosedReason?: 'paused' | 'idle_paused' | 'stopped' | 'unavailable'
+}
+
+export interface TaskReportRow extends Task {
+  active_seconds: number
+  elapsed_seconds: number
+  sessions_count: number
+  variance_seconds: number
+  variance_pct: number | null
+  over_estimate: boolean
+}
+
+export interface TaskReportTotals {
+  total_tasks: number
+  total_estimated_seconds: number
+  total_actual_seconds: number
+  over_estimate_count: number
+  unassigned_seconds: number
+}
+
+export type ProjectManageStatus = 'active' | 'archived' | 'all'
+
+export interface ManagedProject {
+  id: string
+  name: string
+  is_personal: boolean
+  archived: boolean
+  archived_at: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  member_count: number
+  task_count: number
+  tracked_seconds: number
+}
+
+export interface ListManagedProjectsFilter {
+  q?: string
+  status?: ProjectManageStatus
+  limit?: number
+  offset?: number
+}
+
+export interface ListManagedProjectsResponse {
+  total: number
+  limit: number
+  offset: number
+  items: ManagedProject[]
+}
+
+export interface CreateProjectInput {
+  name: string
+}
+
+export interface UpdateProjectInput {
+  name: string
+}
+
+export interface MyProjectSummaryFilter {
+  from?: string
+  to?: string
+  tz?: string
+}
+
+export interface MyProjectSummaryItem {
+  project_id: string | null
+  project_name: string
+  is_personal: boolean
+  archived: boolean
+  entry_count: number
+  open_entries_count: number
+  total_duration_ms: number
+}
+
+export interface MyProjectSummaryResponse {
+  from: string | null
+  to: string | null
+  grand_total_duration_ms: number
+  grand_open_entries_count: number
+  items: MyProjectSummaryItem[]
+}
+
+export interface EmployeeProjectBreakdownFilter {
+  from?: string
+  to?: string
+  tz?: string
+  user_id?: string
+  project_id?: string
+  limit?: number
+  offset?: number
+}
+
+export interface EmployeeProjectBreakdownItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  project_id: string
+  project_name: string
+  archived: boolean
+  entry_count: number
+  open_entries_count: number
+  total_duration_ms: number
+}
+
+export interface EmployeeProjectBreakdownResponse {
+  from: string | null
+  to: string | null
+  total: number
+  limit: number
+  offset: number
+  grand_total_duration_ms: number
+  grand_open_entries_count: number
+  items: EmployeeProjectBreakdownItem[]
+}
+
+export interface ProjectMemberItem {
+  project_id: string
+  user_id: string
+  email: string
+  name: string
+  global_role: string
+  role_in_project: 'member' | 'manager'
+  added_by: string | null
+  created_at: string
+}
+
+export interface AssignableProjectUser {
+  id: string
+  name: string
+  email: string
+  global_role: string
+}
+
+export interface AssignableUsersResponse {
+  total: number
+  limit: number
+  offset: number
+  users: AssignableProjectUser[]
+}
+
+export interface AddProjectMemberResponse {
+  project_id: string
+  user_id: string
+  role_in_project: 'member' | 'manager'
+  added_by: string | null
+  created_at: string
+}
+
+export interface CreateTaskInput {
+  project_id: string
+  assignee_id: string
+  title: string
+  description?: string
+  estimated_seconds: number
+}
+
+export interface UpdateTaskInput {
+  project_id?: string
+  assignee_id?: string
+  title?: string
+  description?: string
+  estimated_seconds?: number
+}
+
+export interface ListTasksFilter {
+  status?: TaskStatus
+  project_id?: string
+  assignee_id?: string
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+export interface TaskReportFilter {
+  status?: TaskStatus
+  project_id?: string
+  assignee_id?: string
+  from?: string
+  to?: string
+  sort?: 'variance_desc' | 'variance_asc' | 'variance_pct_desc' | 'actual_desc' | 'updated_desc'
+}
+
 export interface Api {
   timer: {
     start: (projectId?: string | null) => Promise<TimerState>
@@ -622,6 +848,51 @@ export interface Api {
       currentPassword: string
       newPassword: string
     }) => Promise<SuperAdminResult<{ success: boolean; reauth_required?: boolean }>>
+  }
+
+  tasks: {
+    getMine: () => Promise<Task[]>
+    refresh: () => Promise<Task[]>
+    start: (taskId: string) => Promise<ActiveTaskSession>
+    stop: () => Promise<{ closed: boolean }>
+    getActiveSession: () => Promise<ActiveTaskSession | null>
+    setStatus: (taskId: string, status: TaskStatus) => Promise<Task>
+    adminList: (
+      filter?: ListTasksFilter
+    ) => Promise<{ total: number; limit: number; offset: number; items: Task[] }>
+    adminCreate: (input: CreateTaskInput) => Promise<{ task: Task }>
+    adminUpdate: (taskId: string, input: UpdateTaskInput) => Promise<{ task: Task }>
+    adminDelete: (taskId: string) => Promise<{ success: boolean }>
+    adminReport: (
+      filter?: TaskReportFilter
+    ) => Promise<{ items: TaskReportRow[]; totals: TaskReportTotals }>
+    adminSessions: (taskId: string) => Promise<{ items: TaskSession[] }>
+    onChanged: (callback: (tasks: Task[]) => void) => () => void
+    onSessionChanged: (callback: (event: TaskSessionChangeEvent) => void) => () => void
+  }
+
+  projectsAdmin: {
+    list: (filter?: ListManagedProjectsFilter) => Promise<ListManagedProjectsResponse>
+    create: (input: CreateProjectInput) => Promise<{ project: Project }>
+    update: (projectId: string, input: UpdateProjectInput) => Promise<{ project: Project }>
+    archive: (projectId: string) => Promise<{ project: Project }>
+    restore: (projectId: string) => Promise<{ project: Project }>
+    delete: (projectId: string) => Promise<{ deleted: boolean; id: string }>
+    mySummary: (params?: MyProjectSummaryFilter) => Promise<MyProjectSummaryResponse>
+    employeeBreakdown: (
+      params?: EmployeeProjectBreakdownFilter
+    ) => Promise<EmployeeProjectBreakdownResponse>
+    listMembers: (projectId: string) => Promise<{ members: ProjectMemberItem[] }>
+    listAssignableUsers: (
+      projectId: string,
+      filter?: { q?: string; limit?: number; offset?: number }
+    ) => Promise<AssignableUsersResponse>
+    addMember: (
+      projectId: string,
+      userId: string,
+      roleInProject?: 'member' | 'manager'
+    ) => Promise<{ member: AddProjectMemberResponse }>
+    removeMember: (projectId: string, userId: string) => Promise<{ success: boolean }>
   }
 
   diagnostics: {
