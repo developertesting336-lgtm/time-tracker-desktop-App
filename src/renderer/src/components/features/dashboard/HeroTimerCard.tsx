@@ -36,6 +36,9 @@ export function HeroTimerCard({
   onResume,
   onStop
 }: HeroTimerCardProps): React.JSX.Element {
+  const timerStatus = isRunning ? 'running' : isPaused ? 'paused' : 'stopped'
+  const projectLocked = timerStatus !== 'stopped'
+
   // Clean up stale localStorage keys on mount
   useEffect(() => {
     try {
@@ -136,15 +139,22 @@ export function HeroTimerCard({
 
         {/* Project Selector Combobox */}
         <div>
-          <label className="text-[13px] font-semibold text-[#94a3b8] uppercase tracking-wider block mb-2">
-            Assigned Project
-          </label>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <label className="text-[13px] font-semibold text-[#94a3b8] uppercase tracking-wider block">
+              Assigned Project
+            </label>
+            {projectLocked && (
+              <span className="text-xs text-[var(--text-muted)]">
+                Stop the timer to change project
+              </span>
+            )}
+          </div>
           <ProjectCombobox
             projects={projects}
             selectedProjectId={selectedProjectId}
             onSelectProject={onSelectProject}
             onRefreshProjects={onRefreshProjects}
-            disabled={isRunning}
+            disabled={projectLocked}
           />
         </div>
 
