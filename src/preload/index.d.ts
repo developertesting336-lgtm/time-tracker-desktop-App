@@ -500,14 +500,10 @@ export interface TaskReportTotals {
   unassigned_seconds: number
 }
 
-export type ProjectManageStatus = 'active' | 'archived' | 'all'
-
 export interface ManagedProject {
   id: string
   name: string
   is_personal: boolean
-  archived: boolean
-  archived_at: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -518,7 +514,6 @@ export interface ManagedProject {
 
 export interface ListManagedProjectsFilter {
   q?: string
-  status?: ProjectManageStatus
   limit?: number
   offset?: number
 }
@@ -548,7 +543,6 @@ export interface MyProjectSummaryItem {
   project_id: string | null
   project_name: string
   is_personal: boolean
-  archived: boolean
   entry_count: number
   open_entries_count: number
   total_duration_ms: number
@@ -578,7 +572,6 @@ export interface EmployeeProjectBreakdownItem {
   user_email: string
   project_id: string
   project_name: string
-  archived: boolean
   entry_count: number
   open_entries_count: number
   total_duration_ms: number
@@ -875,8 +868,6 @@ export interface Api {
     list: (filter?: ListManagedProjectsFilter) => Promise<ListManagedProjectsResponse>
     create: (input: CreateProjectInput) => Promise<{ project: Project }>
     update: (projectId: string, input: UpdateProjectInput) => Promise<{ project: Project }>
-    archive: (projectId: string) => Promise<{ project: Project }>
-    restore: (projectId: string) => Promise<{ project: Project }>
     delete: (projectId: string) => Promise<{ deleted: boolean; id: string }>
     mySummary: (params?: MyProjectSummaryFilter) => Promise<MyProjectSummaryResponse>
     employeeBreakdown: (
