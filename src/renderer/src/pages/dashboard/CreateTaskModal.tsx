@@ -45,12 +45,9 @@ export function CreateTaskModal({
     void Promise.all([window.api.projects.getAll(), window.api.users.list()])
       .then(([projList, usersRes]) => {
         if (!mounted) return
-        const activeProjects = projList.filter((p) => !p.archived)
-        setProjects(activeProjects)
+        setProjects(projList)
         setProjectId((prev) =>
-          prev && activeProjects.some((p) => p.id === prev)
-            ? prev
-            : activeProjects[0]?.id ?? ''
+          prev && projList.some((p) => p.id === prev) ? prev : projList[0]?.id ?? ''
         )
         if (usersRes.ok) {
           const employees = usersRes.data.filter(
