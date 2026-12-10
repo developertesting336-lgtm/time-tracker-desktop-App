@@ -621,6 +621,150 @@ export interface AddProjectMemberResponse {
   created_at: string
 }
 
+export type AttendanceStatus =
+  | 'off_day'
+  | 'future'
+  | 'absent'
+  | 'not_checked_in'
+  | 'in_progress'
+  | 'incomplete'
+  | 'present'
+  | 'late'
+  | 'early_departure'
+  | 'late_early'
+
+export type AttendanceAlertReason = 'absent' | 'incomplete' | 'not_checked_in'
+
+export interface AttendanceSchedule {
+  start_time: string
+  end_time: string
+  grace_minutes: number
+  working_days: number[]
+  timezone: string
+  standard_daily_minutes: number
+  min_entry_seconds: number
+  updated_at: string | null
+}
+
+export interface UpdateAttendanceScheduleInput {
+  start_time: string
+  end_time: string
+  grace_minutes: number
+  working_days: number[]
+  timezone: string
+  standard_daily_minutes: number
+  min_entry_seconds: number
+}
+
+export interface DailyAttendanceFilter {
+  date?: string
+  status?: AttendanceStatus
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+export interface DailyAttendanceSummary {
+  present: number
+  late: number
+  early_departure: number
+  late_early: number
+  absent: number
+  not_checked_in: number
+  in_progress: number
+  incomplete: number
+  off_day: number
+  total: number
+}
+
+export interface DailyAttendanceItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  first_check_in: string | null
+  last_check_out: string | null
+  total_duration_ms: number
+  overtime_ms: number
+  status: AttendanceStatus
+  is_late: boolean
+  is_early_departure: boolean
+  has_open_entry: boolean
+}
+
+export interface DailyAttendanceResponse {
+  date: string
+  schedule: AttendanceSchedule
+  summary: DailyAttendanceSummary
+  total: number
+  limit: number
+  offset: number
+  items: DailyAttendanceItem[]
+}
+
+export interface MonthlyAttendanceFilter {
+  month?: string
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+export interface MonthlyAttendanceItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  working_days: number
+  days_present: number
+  late_days: number
+  early_departures: number
+  absences: number
+  incomplete_days: number
+  total_duration_ms: number
+  overtime_ms: number
+  off_day_ms: number
+}
+
+export interface MonthlyAttendanceResponse {
+  month: string
+  from: string
+  to: string
+  schedule: AttendanceSchedule
+  total: number
+  limit: number
+  offset: number
+  items: MonthlyAttendanceItem[]
+}
+
+export interface AttendanceAlertsFilter {
+  date?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AttendanceAlertItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  reason: AttendanceAlertReason
+}
+
+export interface AttendanceAlertsResponse {
+  date: string
+  count: number
+  total: number
+  limit: number
+  offset: number
+  items: AttendanceAlertItem[]
+}
+
+export interface AttendanceAlertsSummaryFilter {
+  date?: string
+}
+
+export interface AttendanceAlertsSummaryResponse {
+  date: string
+  count: number
+}
+
 export interface CreateTaskInput {
   project_id: string
   assignee_id: string
@@ -884,6 +1028,17 @@ export interface Api {
       roleInProject?: 'member' | 'manager'
     ) => Promise<{ member: AddProjectMemberResponse }>
     removeMember: (projectId: string, userId: string) => Promise<{ success: boolean }>
+  }
+
+  attendance: {
+    getSchedule: () => Promise<{ schedule: AttendanceSchedule }>
+    updateSchedule: (input: UpdateAttendanceScheduleInput) => Promise<{ schedule: AttendanceSchedule }>
+    daily: (filter?: DailyAttendanceFilter) => Promise<DailyAttendanceResponse>
+    monthly: (filter?: MonthlyAttendanceFilter) => Promise<MonthlyAttendanceResponse>
+    alerts: (filter?: AttendanceAlertsFilter) => Promise<AttendanceAlertsResponse>
+    alertsSummary: (
+      filter?: AttendanceAlertsSummaryFilter
+    ) => Promise<AttendanceAlertsSummaryResponse>
   }
 
   diagnostics: {
