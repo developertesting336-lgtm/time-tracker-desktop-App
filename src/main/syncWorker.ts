@@ -11,6 +11,9 @@ import {
   getPendingInputBuckets,
   markInputBucketsSynced,
   markInputBucketsFailed,
+  getPendingTaskSessionsForSync,
+  markTaskSessionsSynced,
+  markTaskSessionsRejected,
   getSyncStats
 } from './db'
 import {
@@ -25,6 +28,7 @@ import {
 import { refreshProjects } from './projectsService'
 import { onEntryFinalized, onTimerStateChange, getTimerState } from './timerService'
 import { logErrorThrottled, logWarn, resetLogThrottle } from './logger'
+import { shouldScheduleSessionFollowUp } from './services/taskSessionUtils'
 
 export interface SyncWorkerDeps {
   getPendingClosedEntries?: typeof getPendingEntriesForSync
@@ -219,8 +223,15 @@ async function executeSyncCycle(): Promise<void> {
     // 1. Fetch pending/failed entries (max 100) and pending input buckets (max 500) for syncUserId
     const pendingBatch = deps.getPendingClosedEntries(100, syncUserId)
     const pendingBuckets = deps.getPendingInputBuckets(500, syncUserId)
-    if (pendingBatch.length === 0 && pendingBuckets.length === 0) {
-      console.log('[syncWorker] No pending entries or buckets to sync.')
+    let pendingSessions: ReturnType<typeof getPendingTaskSessionsForSync> = []
+    try {
+      pendingSessions = getPendingTaskSessionsForSync(500, syncUserId)
+    } catch (sessErr) {
+      logWarn('syncWorker', 'Failed reading pending task sessions (continuing entry sync)', sessErr)
+      pendingSessions = []
+    }
+    if (pendingBatch.length === 0 && pendingBuckets.length === 0 && pendingSessions.length === 0) {
+      console.log('[syncWorker] No pending entries, buckets, or task sessions to sync.')
       lastSyncError = null
       consecutiveFailures = 0
       notifySyncSuccess()
@@ -283,6 +294,22 @@ async function executeSyncCycle(): Promise<void> {
     const payload: Record<string, unknown> = { entries: wireEntries }
     if (wireBuckets.length > 0) {
       payload.input_buckets = wireBuckets
+    }
+    if (pendingSessions.length > 0) {
+      try {
+        payload.task_sessions = pendingSessions
+          .filter((s) => s.ended_at !== null)
+          .map((s) => ({
+            id: s.id,
+            task_id: s.task_id,
+            time_entry_id: s.time_entry_id ?? null,
+            started_at: new Date(s.started_at).toISOString(),
+            ended_at: new Date(s.ended_at as number).toISOString(),
+            active_seconds: Math.max(0, Math.floor(s.active_seconds || 0))
+          }))
+      } catch (sessBuildErr) {
+        logWarn('syncWorker', 'Failed serializing task_sessions (continuing entry sync)', sessBuildErr)
+      }
     }
     const payloadBody = JSON.stringify(payload)
 
@@ -361,6 +388,8 @@ async function executeSyncCycle(): Promise<void> {
       rejected?: Array<{ id: string; error: string }>
       accepted_input_bucket_ids?: string[]
       rejected_input_buckets?: Array<{ id: string; error: string }>
+      accepted_session_ids?: string[]
+      rejected_session_ids?: string[]
     }
 
     if (hasUserSwitched()) {
@@ -398,6 +427,22 @@ async function executeSyncCycle(): Promise<void> {
       }
     }
 
+    // 7. Mark accepted/rejected task_sessions in SQLite (isolated)
+    let acceptedSessionIds: string[] = []
+    let rejectedSessionIds: string[] = []
+    try {
+      acceptedSessionIds = result.accepted_session_ids || []
+      rejectedSessionIds = result.rejected_session_ids || []
+      if (acceptedSessionIds.length > 0) {
+        markTaskSessionsSynced(acceptedSessionIds)
+      }
+      if (rejectedSessionIds.length > 0) {
+        markTaskSessionsRejected(rejectedSessionIds)
+      }
+    } catch (sessMarkErr) {
+      logWarn('syncWorker', 'Failed updating task_sessions sync status (entries unaffected)', sessMarkErr)
+    }
+
     lastSyncError = null
     consecutiveFailures = 0
     resetLogThrottle('sync:push')
@@ -406,10 +451,21 @@ async function executeSyncCycle(): Promise<void> {
     // Refresh project cache after sync
     void deps.refreshProjects()
 
-    // If there are more pending entries or buckets beyond the current batch, schedule next batch
+    // If there are more pending entries or buckets, or session follow-up is warranted, schedule next batch
     const remainingEntries = deps.getPendingClosedEntries(1)
     const remainingBuckets = deps.getPendingInputBuckets(1)
-    if (remainingEntries.length > 0 || remainingBuckets.length > 0) {
+    let hasRemainingSessions = false
+    try {
+      hasRemainingSessions = getPendingTaskSessionsForSync(1, syncUserId).length > 0
+    } catch {
+      hasRemainingSessions = false
+    }
+    const sessionFollowUp = shouldScheduleSessionFollowUp(
+      acceptedSessionIds,
+      rejectedSessionIds,
+      hasRemainingSessions
+    )
+    if (remainingEntries.length > 0 || remainingBuckets.length > 0 || sessionFollowUp) {
       setTimeout(() => runSync(), 500)
     }
   } catch (err) {

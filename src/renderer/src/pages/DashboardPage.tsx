@@ -12,6 +12,7 @@ import { computeLiveElapsedSeconds } from '../../../shared/timeUtils'
 import { HeroTimerCard } from '../components/features/dashboard/HeroTimerCard'
 import { LiveActivityCard } from '../components/features/dashboard/LiveActivityCard'
 import { InputActivityCard } from '../components/features/dashboard/InputActivityCard'
+import { ProjectTimeTableCard } from '../components/features/dashboard/ProjectTimeTableCard'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { getProjectColor } from '../components/features/dashboard/ProjectCombobox'
 import { formatDuration, formatTimerClock } from '../lib/utils'
@@ -156,6 +157,8 @@ export function DashboardPage({
         liveStats={inputLiveStats}
         status={inputStatus}
       />
+
+      <ProjectTimeTableCard isTimerActive={isRunning || isPaused} />
 
       {/* 2. Today's Entries (Saved Sessions) Table: Full width */}
       <Card className="border-[#1e2333] bg-[#131620] shadow-xl">

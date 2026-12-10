@@ -22,14 +22,16 @@ import { AppShell } from './components/layout/AppShell'
 import { NavTab } from './components/layout/TopBar'
 import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
+import { MyTasksPage } from './pages/MyTasksPage'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { AccountBlockedPage } from './pages/AccountBlockedPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
-import { ProjectsView } from './pages/dashboard/ProjectsView'
+import { TasksView } from './pages/dashboard/TasksView'
+import { ProjectsManageView } from './pages/dashboard/ProjectsManageView'
 import { SuperAdminDashboard } from './pages/superadmin/SuperAdminDashboard'
 
-type AdminSubSection = 'overview' | 'projects'
+type AdminSubSection = 'overview' | 'projects' | 'tasks'
 
 function App(): React.JSX.Element {
   // 1. Navigation state
@@ -711,6 +713,10 @@ function App(): React.JSX.Element {
 
       {effectiveTab === 'timeline' && <TimelinePage activities={timelineActivities} />}
 
+      {effectiveTab === 'tasks' && (
+        <MyTasksPage timerState={timerState} todayEntries={todayEntries} />
+      )}
+
       {effectiveTab === 'account' && (
         <AccountPage
           authStatus={authStatus}
@@ -727,14 +733,15 @@ function App(): React.JSX.Element {
             {(
               [
                 { id: 'overview', label: 'Overview & Activity' },
-                { id: 'projects', label: 'Projects' }
+                { id: 'projects', label: 'Projects' },
+                { id: 'tasks', label: 'Tasks' }
               ] as const
             ).map((s) => (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => setAdminSection(s.id)}
-                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors ${
+                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
                   adminSection === s.id
                     ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
@@ -746,7 +753,8 @@ function App(): React.JSX.Element {
           </div>
 
           {adminSection === 'overview' && <OverviewView authStatus={authStatus} />}
-          {adminSection === 'projects' && <ProjectsView />}
+          {adminSection === 'projects' && <ProjectsManageView authStatus={authStatus} />}
+          {adminSection === 'tasks' && <TasksView authStatus={authStatus} />}
         </div>
       )}
 

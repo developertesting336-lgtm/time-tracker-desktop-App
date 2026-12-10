@@ -10,6 +10,7 @@ import {
   claimLegacyEntriesForUser,
   clearServerProjectCache,
   getActiveOrPausedEntry,
+  getDb,
   getSetting,
   setSetting
 } from './db'
@@ -30,13 +31,12 @@ function isPackagedBuild(): boolean {
 }
 
 function resolveConfiguredServerUrl(): string {
-  const raw = (
+  const raw =
     (import.meta as unknown as { env?: Record<string, string | undefined> })?.env
-      ?.MAIN_VITE_SERVER_URL ||
-    process.env.MAIN_VITE_SERVER_URL ||
-    process.env.TIME_TRACKER_SERVER_URL ||
+      ?.MAIN_VITE_SERVER_URL?.trim() ||
+    process.env.MAIN_VITE_SERVER_URL?.trim() ||
+    process.env.TIME_TRACKER_SERVER_URL?.trim() ||
     ''
-  ).trim()
   if (raw) {
     return raw.replace(/\/+$/, '')
   }
@@ -228,13 +228,20 @@ export function validateServerUrl(rawUrl: string): { valid: boolean; url?: strin
   return { valid: true, url: normalized }
 }
 
+let staleServerUrlCleaned = false
+
+function cleanupStaleServerUrlSetting(): void {
+  if (staleServerUrlCleaned) return
+  staleServerUrlCleaned = true
+  try {
+    getDb().prepare('DELETE FROM settings WHERE key = ?').run(SERVER_URL_KEY)
+  } catch {
+    // Ignore if DB is unavailable or row does not exist
+  }
+}
+
 export function getServerUrl(): string {
   try {
-    const saved = deps.getSetting(SERVER_URL_KEY, '').trim()
-    if (saved) {
-      const savedCheck = validateServerUrl(saved)
-      if (savedCheck.valid && savedCheck.url) return savedCheck.url
-    }
     const configured = resolveConfiguredServerUrl()
     const check = validateServerUrl(configured)
     return check.valid && check.url ? check.url : ''
@@ -248,7 +255,6 @@ export function setServerUrl(url: string): { success: boolean; error?: string } 
   if (!check.valid || !check.url) {
     return { success: false, error: check.error }
   }
-  deps.setSetting(SERVER_URL_KEY, check.url)
   emitAuthChanged()
   return { success: true }
 }
@@ -410,7 +416,6 @@ export async function login(
   const storeRes = storeRefreshToken(data.refresh_token)
   clearDeviceToken()
 
-  deps.setSetting(SERVER_URL_KEY, urlCheck.url)
   deps.setSetting(CURRENT_USER_ID_KEY, data.user.id)
   if (data.device_id) {
     deps.setSetting(DEVICE_ID_KEY, data.device_id)
@@ -648,6 +653,7 @@ function scheduleRestoreRetry(): void {
  * Offline/timeout failures keep the cached session active and retry in background.
  */
 export function restoreSessionOnLaunch(): Promise<void> {
+  cleanupStaleServerUrlSetting()
   if (restorePromise) return restorePromise
   restorePromise = (async () => {
     const stored = getRefreshToken()

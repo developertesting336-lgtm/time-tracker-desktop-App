@@ -23,12 +23,12 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     fs.rmSync(mockUserDataDir, { recursive: true, force: true })
   })
 
-  it('migrates a brand-new empty DB to user_version = 6 with no fake projects and is idempotent on second launch', async () => {
+  it('migrates a brand-new empty DB to user_version = 11 with no fake projects and is idempotent on second launch', async () => {
     const { getDb, closeDb, getSelectableProjects } = await import('../src/main/db')
 
     const db = getDb()
     const uv1 = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv1).toBe(8)
+    expect(uv1).toBe(11)
 
     const bucketCols = (
       db.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]
@@ -46,7 +46,9 @@ describe('Database migrations & v6 layer (db.ts)', () => {
         'time_entries',
         'activity_segments',
         'activity_logs',
-        'input_buckets'
+        'input_buckets',
+        'tasks',
+        'task_sessions'
       ])
     )
 
@@ -57,10 +59,10 @@ describe('Database migrations & v6 layer (db.ts)', () => {
 
     closeDb()
 
-    // Second launch against same DB: no throw, user_version remains 8
+    // Second launch against same DB: no throw, user_version remains 11
     const db2 = getDb()
     const uv2 = (db2.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv2).toBe(8)
+    expect(uv2).toBe(11)
   })
 
   it('preserves last_seen_at -> last_heartbeat_at backfill on legacy DBs', async () => {
@@ -83,7 +85,7 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     const { getDb } = await import('../src/main/db')
     const db = getDb()
     const uv = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
-    expect(uv).toBe(8)
+    expect(uv).toBe(11)
 
     const row = db
       .prepare('SELECT last_heartbeat_at FROM time_entries WHERE id = ?')
@@ -140,7 +142,7 @@ describe('Database migrations & v6 layer (db.ts)', () => {
     } = await import('../src/main/db')
 
     const db = getDb()
-    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(8)
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(11)
     const bucketCols = (
       db.prepare('PRAGMA table_info(input_buckets)').all() as { name: string }[]
     ).map((c) => c.name)

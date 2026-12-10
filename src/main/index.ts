@@ -46,6 +46,20 @@ import {
   stopProjectsService
 } from './projectsService'
 import {
+  adminAddProjectMember,
+  adminArchiveProject,
+  adminCreateProject,
+  adminDeleteProject,
+  adminGetEmployeeProjectBreakdown,
+  adminListAssignableUsers,
+  adminListManagedProjects,
+  adminListProjectMembers,
+  adminRemoveProjectMember,
+  adminRestoreProject,
+  adminUpdateProject,
+  getMyProjectSummary
+} from './services/projectsAdminService'
+import {
   initInputTracker,
   shutdownInputTracker,
   getInputStatus,
@@ -65,6 +79,25 @@ import {
   refreshScreenshotSettings,
   stopScreenshotMonitor
 } from './services/screenshotService'
+import {
+  adminCreateTask,
+  adminDeleteTask,
+  adminListTasks,
+  adminTaskReport,
+  adminTaskSessions,
+  adminUpdateTask,
+  clearTasksCache,
+  getTasks,
+  refreshTasks,
+  setTaskStatus,
+  startTaskTimer,
+  stopTaskTimer
+} from './services/tasksService'
+import {
+  closeOpenSessionsForOtherUsers,
+  getActiveSession,
+  initTaskSessionObserver
+} from './services/taskSessionService'
 import {
   createMainWindow,
   showMainWindow,
@@ -90,6 +123,7 @@ import {
   getSyncState,
   runSync,
   flushSyncOnQuit,
+  onSyncSuccess,
   resetBackoffAndTrigger
 } from './syncWorker'
 import {
@@ -280,6 +314,7 @@ if (!gotSingleInstanceLock) {
       const result = await logout()
       if (result.success) {
         clearScreenshotState()
+        clearTasksCache()
       }
       syncMainWindowSizeForRole()
       return result
@@ -501,6 +536,273 @@ if (!gotSingleInstanceLock) {
       }
     )
 
+    // -----------------------------------------------------------
+    // Task-Based Time Tracking IPC Handlers
+    // -----------------------------------------------------------
+    const assertTaskRole = (allowed: Array<'super_admin' | 'admin' | 'manager'>): void => {
+      const auth = getAuthStatus()
+      if (!auth.authenticated || !auth.user || !allowed.includes(auth.user.role as 'super_admin' | 'admin' | 'manager')) {
+        throw new Error('Forbidden: insufficient permissions for task administration')
+      }
+    }
+
+    handleIpc('tasks:getMine', async () => {
+      return getTasks()
+    })
+    handleIpc('tasks:refresh', async () => {
+      return refreshTasks()
+    })
+    handleIpc('tasks:start', async (_event, taskId: unknown) => {
+      if (typeof taskId !== 'string' || !taskId) {
+        throw new Error('taskId is required')
+      }
+      return startTaskTimer(taskId)
+    })
+    handleIpc('tasks:stop', async () => {
+      return stopTaskTimer()
+    })
+    handleIpc('tasks:getActiveSession', async () => {
+      return getActiveSession()
+    })
+    handleIpc('tasks:setStatus', async (_event, taskId: unknown, status: unknown) => {
+      if (typeof taskId !== 'string' || !taskId) {
+        throw new Error('taskId is required')
+      }
+      if (status !== 'pending' && status !== 'in_progress' && status !== 'completed') {
+        throw new Error('Invalid task status')
+      }
+      return setTaskStatus(taskId, status)
+    })
+
+    handleIpc('tasks:adminList', async (_event, filter: unknown) => {
+      assertTaskRole(['admin', 'super_admin', 'manager'])
+      return adminListTasks((filter ?? {}) as Parameters<typeof adminListTasks>[0])
+    })
+    handleIpc('tasks:adminCreate', async (_event, input: unknown) => {
+      assertTaskRole(['admin', 'super_admin'])
+      return adminCreateTask(input as Parameters<typeof adminCreateTask>[0])
+    })
+    handleIpc('tasks:adminUpdate', async (_event, taskId: unknown, input: unknown) => {
+      assertTaskRole(['admin', 'super_admin'])
+      if (typeof taskId !== 'string' || !taskId) {
+        throw new Error('taskId is required')
+      }
+      return adminUpdateTask(taskId, input as Parameters<typeof adminUpdateTask>[1])
+    })
+    handleIpc('tasks:adminDelete', async (_event, taskId: unknown) => {
+      assertTaskRole(['admin', 'super_admin'])
+      if (typeof taskId !== 'string' || !taskId) {
+        throw new Error('taskId is required')
+      }
+      return adminDeleteTask(taskId)
+    })
+    handleIpc('tasks:adminReport', async (_event, filter: unknown) => {
+      assertTaskRole(['admin', 'super_admin', 'manager'])
+      return adminTaskReport((filter ?? {}) as Parameters<typeof adminTaskReport>[0])
+    })
+    handleIpc('tasks:adminSessions', async (_event, taskId: unknown) => {
+      assertTaskRole(['admin', 'super_admin', 'manager'])
+      if (typeof taskId !== 'string' || !taskId) {
+        throw new Error('taskId is required')
+      }
+      return adminTaskSessions(taskId)
+    })
+
+    // -----------------------------------------------------------
+    // Admin Project Management IPC Handlers
+    // -----------------------------------------------------------
+    const assertProjectAdminRole = (allowed: Array<'super_admin' | 'admin' | 'manager'>): void => {
+      const auth = getAuthStatus()
+      if (
+        !auth.authenticated ||
+        !auth.user ||
+        !allowed.includes(auth.user.role as 'super_admin' | 'admin' | 'manager')
+      ) {
+        throw new Error('Forbidden: insufficient permissions for project administration')
+      }
+    }
+
+    handleIpc('projects:adminList', async (_event, filter: unknown) => {
+      assertProjectAdminRole(['admin', 'super_admin', 'manager'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      if (f.q !== undefined && typeof f.q !== 'string') {
+        throw new Error('Invalid search query')
+      }
+      if (
+        f.status !== undefined &&
+        f.status !== 'active' &&
+        f.status !== 'archived' &&
+        f.status !== 'all'
+      ) {
+        throw new Error('Invalid project status filter')
+      }
+      if (f.limit !== undefined && (typeof f.limit !== 'number' || !Number.isFinite(f.limit))) {
+        throw new Error('Invalid limit')
+      }
+      if (f.offset !== undefined && (typeof f.offset !== 'number' || !Number.isFinite(f.offset))) {
+        throw new Error('Invalid offset')
+      }
+      return adminListManagedProjects({
+        q: typeof f.q === 'string' ? f.q : undefined,
+        status: f.status as 'active' | 'archived' | 'all' | undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('projects:adminCreate', async (_event, input: unknown) => {
+      assertProjectAdminRole(['admin', 'super_admin'])
+      const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+      if (typeof payload.name !== 'string' || payload.name.trim().length === 0) {
+        throw new Error('Project name is required')
+      }
+      return adminCreateProject({ name: payload.name })
+    })
+
+    handleIpc('projects:adminUpdate', async (_event, projectId: unknown, input: unknown) => {
+      assertProjectAdminRole(['admin', 'super_admin'])
+      if (typeof projectId !== 'string' || !projectId) {
+        throw new Error('projectId is required')
+      }
+      const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+      if (typeof payload.name !== 'string' || payload.name.trim().length === 0) {
+        throw new Error('Project name is required')
+      }
+      return adminUpdateProject(projectId, { name: payload.name })
+    })
+
+    handleIpc('projects:adminArchive', async (_event, projectId: unknown) => {
+      assertProjectAdminRole(['admin', 'super_admin'])
+      if (typeof projectId !== 'string' || !projectId) {
+        throw new Error('projectId is required')
+      }
+      return adminArchiveProject(projectId)
+    })
+
+    handleIpc('projects:adminRestore', async (_event, projectId: unknown) => {
+      assertProjectAdminRole(['admin', 'super_admin'])
+      if (typeof projectId !== 'string' || !projectId) {
+        throw new Error('projectId is required')
+      }
+      return adminRestoreProject(projectId)
+    })
+
+    handleIpc('projects:adminDelete', async (_event, projectId: unknown) => {
+      assertProjectAdminRole(['admin', 'super_admin'])
+      if (typeof projectId !== 'string' || !projectId) {
+        throw new Error('projectId is required')
+      }
+      return adminDeleteProject(projectId)
+    })
+
+    handleIpc('projects:mySummary', async (_event, params: unknown) => {
+      const auth = getAuthStatus()
+      if (!auth.authenticated || !auth.user) {
+        throw new Error('Authentication required')
+      }
+      const p = (params && typeof params === 'object' ? params : {}) as Record<string, unknown>
+      if (p.from !== undefined && typeof p.from !== 'string') throw new Error('Invalid from')
+      if (p.to !== undefined && typeof p.to !== 'string') throw new Error('Invalid to')
+      if (p.tz !== undefined && typeof p.tz !== 'string') throw new Error('Invalid tz')
+      return getMyProjectSummary({
+        from: typeof p.from === 'string' ? p.from : undefined,
+        to: typeof p.to === 'string' ? p.to : undefined,
+        tz: typeof p.tz === 'string' ? p.tz : undefined
+      })
+    })
+
+    handleIpc('projects:adminEmployeeBreakdown', async (_event, params: unknown) => {
+      assertProjectAdminRole(['super_admin', 'admin', 'manager'])
+      const p = (params && typeof params === 'object' ? params : {}) as Record<string, unknown>
+      if (p.from !== undefined && typeof p.from !== 'string') throw new Error('Invalid from')
+      if (p.to !== undefined && typeof p.to !== 'string') throw new Error('Invalid to')
+      if (p.tz !== undefined && typeof p.tz !== 'string') throw new Error('Invalid tz')
+      if (p.user_id !== undefined && typeof p.user_id !== 'string') throw new Error('Invalid user_id')
+      if (p.project_id !== undefined && typeof p.project_id !== 'string') {
+        throw new Error('Invalid project_id')
+      }
+      if (p.limit !== undefined && (typeof p.limit !== 'number' || !Number.isFinite(p.limit))) {
+        throw new Error('Invalid limit')
+      }
+      if (p.offset !== undefined && (typeof p.offset !== 'number' || !Number.isFinite(p.offset))) {
+        throw new Error('Invalid offset')
+      }
+      return adminGetEmployeeProjectBreakdown({
+        from: typeof p.from === 'string' ? p.from : undefined,
+        to: typeof p.to === 'string' ? p.to : undefined,
+        tz: typeof p.tz === 'string' ? p.tz : undefined,
+        user_id: typeof p.user_id === 'string' ? p.user_id : undefined,
+        project_id: typeof p.project_id === 'string' ? p.project_id : undefined,
+        limit: typeof p.limit === 'number' ? p.limit : undefined,
+        offset: typeof p.offset === 'number' ? p.offset : undefined
+      })
+    })
+
+    handleIpc('projects:adminListMembers', async (_event, projectId: unknown) => {
+      assertProjectAdminRole(['super_admin', 'admin'])
+      if (typeof projectId !== 'string' || !projectId) {
+        throw new Error('projectId is required')
+      }
+      return adminListProjectMembers(projectId)
+    })
+
+    handleIpc('projects:adminListAssignableUsers', async (_event, projectId: unknown, filter: unknown) => {
+      assertProjectAdminRole(['super_admin', 'admin'])
+      if (typeof projectId !== 'string' || !projectId) {
+        throw new Error('projectId is required')
+      }
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      if (f.q !== undefined && typeof f.q !== 'string') throw new Error('Invalid search query')
+      if (f.limit !== undefined && (typeof f.limit !== 'number' || !Number.isFinite(f.limit))) {
+        throw new Error('Invalid limit')
+      }
+      if (f.offset !== undefined && (typeof f.offset !== 'number' || !Number.isFinite(f.offset))) {
+        throw new Error('Invalid offset')
+      }
+      return adminListAssignableUsers(
+        projectId,
+        typeof f.q === 'string' ? f.q : undefined,
+        typeof f.limit === 'number' ? f.limit : undefined,
+        typeof f.offset === 'number' ? f.offset : undefined
+      )
+    })
+
+    handleIpc(
+      'projects:adminAddMember',
+      async (_event, projectId: unknown, userId: unknown, roleInProject: unknown) => {
+        assertProjectAdminRole(['super_admin', 'admin'])
+        if (typeof projectId !== 'string' || !projectId) {
+          throw new Error('projectId is required')
+        }
+        if (typeof userId !== 'string' || !userId) {
+          throw new Error('userId is required')
+        }
+        if (
+          roleInProject !== undefined &&
+          roleInProject !== 'member' &&
+          roleInProject !== 'manager'
+        ) {
+          throw new Error('Invalid roleInProject')
+        }
+        return adminAddProjectMember(
+          projectId,
+          userId,
+          (roleInProject as 'member' | 'manager' | undefined) ?? 'member'
+        )
+      }
+    )
+
+    handleIpc('projects:adminRemoveMember', async (_event, projectId: unknown, userId: unknown) => {
+      assertProjectAdminRole(['super_admin', 'admin'])
+      if (typeof projectId !== 'string' || !projectId) {
+        throw new Error('projectId is required')
+      }
+      if (typeof userId !== 'string' || !userId) {
+        throw new Error('userId is required')
+      }
+      return adminRemoveProjectMember(projectId, userId)
+    })
+
     // Hook blocked & re-login lifecycle across timer, sync, and screenshot services
     registerAccountBlockedHook(() => {
       try {
@@ -511,19 +813,30 @@ if (!gotSingleInstanceLock) {
       stopSyncWorker()
       stopScreenshotMonitor()
       void purgeOfflineScreenshotQueue()
+      clearTasksCache()
     })
 
     registerLoginSuccessHook(() => {
+      const activeUserId = getAuthStatus().user?.id
+      if (activeUserId) {
+        closeOpenSessionsForOtherUsers(activeUserId)
+      }
       initSyncWorker()
       initScreenshotMonitor()
       resetBackoffAndTrigger()
+      void refreshTasks()
+    })
+
+    onSyncSuccess(() => {
+      void refreshTasks()
     })
 
     // Initialize boot auto-start and system tray
     initAutoStart()
     initTray()
 
-    // Initialize background sync worker
+    // Initialize background sync worker and task session observer
+    initTaskSessionObserver()
     initSyncWorker()
     initScreenshotMonitor()
 
