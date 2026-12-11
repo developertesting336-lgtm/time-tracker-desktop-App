@@ -102,7 +102,7 @@ export function ProjectMembersModal({
   }, [project])
 
   const loadAssignableUsers = useCallback(async (): Promise<void> => {
-    if (!project || project.archived) return
+    if (!project) return
     const reqId = ++assignableReqRef.current
     let clampedRedirect = false
     setLoadingAssignable(true)
@@ -139,7 +139,7 @@ export function ProjectMembersModal({
   }, [project, loadMembers])
 
   useEffect(() => {
-    if (!project || project.archived) return
+    if (!project) return
     void loadAssignableUsers()
   }, [project, loadAssignableUsers])
 
@@ -206,7 +206,7 @@ export function ProjectMembersModal({
       onClose={onClose}
       ariaLabel="Project Members"
       maxWidthClass="max-w-2xl"
-      initialFocusRef={!project?.archived ? searchInputRef : undefined}
+      initialFocusRef={searchInputRef}
     >
       <div className="p-5 max-h-[85vh] overflow-y-auto space-y-4">
         <div className="flex items-start justify-between gap-3">
@@ -352,15 +352,10 @@ export function ProjectMembersModal({
         </div>
 
         {/* Add Member Section */}
-        {project?.archived ? (
-          <div className="px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-app)] text-xs text-[var(--text-secondary)]">
-            This project is archived. New members cannot be added, though existing members can still be removed.
-          </div>
-        ) : (
-          <div className="space-y-2.5 pt-2 border-t border-[var(--border-subtle)]">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              Add Member
-            </h3>
+        <div className="space-y-2.5 pt-2 border-t border-[var(--border-subtle)]">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            Add Member
+          </h3>
 
             <div className="relative">
               <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -455,7 +450,6 @@ export function ProjectMembersModal({
               )}
             </div>
           </div>
-        )}
 
         <div className="flex justify-end pt-1">
           <Button variant="outline" size="sm" onClick={onClose}>

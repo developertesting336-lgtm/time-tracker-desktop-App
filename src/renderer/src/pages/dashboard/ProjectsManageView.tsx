@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import {
   AlertCircle,
-  Archive,
-  ArchiveRestore,
   Edit3,
   FolderKanban,
   Plus,
@@ -11,10 +9,10 @@ import {
   Users,
   X
 } from 'lucide-react'
-import { AuthStatus, ManagedProject, ProjectManageStatus } from '../../../../preload'
+import { AuthStatus, ManagedProject } from '../../../../preload'
+import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import { clampOffsetAfterRemoval, PAGE_SIZE } from '../../../../shared/paginationUtils'
 import { formatTaskDuration } from '../../../../shared/taskUtils'
-import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardContent } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
@@ -39,7 +37,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
     authStatus.user?.role === 'admin' || authStatus.user?.role === 'super_admin'
 
   const [subTab, setSubTab] = useState<ProjectsSubTab>('manage')
-  const [statusFilter, setStatusFilter] = useState<ProjectManageStatus>('active')
   const [searchInput, setSearchInput] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [offset, setOffset] = useState(0)
@@ -54,11 +51,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
   const [createOpen, setCreateOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<ManagedProject | null>(null)
   const [membersProject, setMembersProject] = useState<ManagedProject | null>(null)
-  const [archivingProject, setArchivingProject] = useState<{
-    project: ManagedProject
-    action: 'archive' | 'restore'
-  } | null>(null)
-  const [archivingBusy, setArchivingBusy] = useState(false)
 
   const [deletingProject, setDeletingProject] = useState<ManagedProject | null>(null)
   const [deletingBusy, setDeletingBusy] = useState(false)
@@ -82,7 +74,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
     try {
       const res = await window.api.projectsAdmin.list({
         q: debouncedQuery || undefined,
-        status: statusFilter,
         limit: PAGE_SIZE,
         offset
       })
@@ -105,32 +96,11 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
         setLoading(false)
       }
     }
-  }, [debouncedQuery, statusFilter, offset, showToast])
+  }, [debouncedQuery, offset, showToast])
 
   useEffect(() => {
     void loadProjects()
   }, [loadProjects])
-
-  const handleConfirmArchiveOrRestore = async (): Promise<void> => {
-    if (!archivingProject || archivingBusy) return
-    setArchivingBusy(true)
-    try {
-      if (archivingProject.action === 'archive') {
-        await window.api.projectsAdmin.archive(archivingProject.project.id)
-        showToast(`Archived "${archivingProject.project.name}"`, 'success')
-      } else {
-        await window.api.projectsAdmin.restore(archivingProject.project.id)
-        showToast(`Restored "${archivingProject.project.name}"`, 'success')
-      }
-      setArchivingProject(null)
-      await loadProjects()
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Project update failed'
-      showToast(msg, 'error')
-    } finally {
-      setArchivingBusy(false)
-    }
-  }
 
   const handleConfirmDelete = async (): Promise<void> => {
     if (!deletingProject || deletingBusy) return
@@ -142,20 +112,15 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
       setDeletingProject(null)
       await loadProjects()
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to delete project'
-      if (/archive it instead/i.test(msg)) {
-        setDeleteError(msg)
-      } else {
-        showToast(msg, 'error')
-        setDeleteError(msg)
-      }
+      const msg = getIpcErrorMessage(err, 'Failed to delete project')
+      showToast(msg, 'error')
+      setDeleteError(msg)
     } finally {
       setDeletingBusy(false)
     }
   }
 
-  const emptyLabel =
-    statusFilter === 'all' && !debouncedQuery ? 'No projects yet.' : 'No projects in this tab.'
+  const emptyLabel = !debouncedQuery ? 'No projects yet.' : 'No projects match your search.'
 
   return (
     <div className="space-y-5">
@@ -167,7 +132,7 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
             <p className="text-xs text-[var(--text-secondary)]">
               {isReadOnly
                 ? 'Read-only view of projects you manage.'
-                : 'Create, rename, archive, restore, or delete team projects.'}
+                : 'Create, rename, or delete team projects.'}
             </p>
           </div>
         </div>
@@ -221,32 +186,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
                     className="w-full pl-9 pr-3 py-2 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                   />
                 </div>
-
-                <div className="flex items-center rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-app)] p-0.5">
-                  {(
-                    [
-                      { id: 'active', label: 'Active' },
-                      { id: 'archived', label: 'Archived' },
-                      { id: 'all', label: 'All' }
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        setStatusFilter(tab.id)
-                        setOffset(0)
-                      }}
-                      className={`px-2.5 py-1 rounded-[6px] text-xs font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                        statusFilter === tab.id
-                          ? 'bg-[var(--accent-primary)] text-white'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               {loading && hasLoaded && (
@@ -288,7 +227,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
                     <thead>
                       <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
                         <th className="py-2.5 px-4 font-semibold">Project</th>
-                        <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Status</th>
                         <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                           Members
                         </th>
@@ -321,11 +259,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
                                 {p.name}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <Badge variant={p.archived ? 'neutral' : 'success'}>
-                                {p.archived ? 'Archived' : 'Active'}
-                              </Badge>
-                            </td>
                             <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
                               {p.member_count}
                             </td>
@@ -357,24 +290,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
                                     className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setArchivingProject({
-                                        project: p,
-                                        action: p.archived ? 'restore' : 'archive'
-                                      })
-                                    }
-                                    aria-label={`${p.archived ? 'Restore' : 'Archive'} ${p.name}`}
-                                    title={`${p.archived ? 'Restore' : 'Archive'} ${p.name}`}
-                                    className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                                  >
-                                    {p.archived ? (
-                                      <ArchiveRestore className="w-3.5 h-3.5" />
-                                    ) : (
-                                      <Archive className="w-3.5 h-3.5" />
-                                    )}
                                   </button>
                                   {canDelete && (
                                     <button
@@ -438,79 +353,6 @@ export function ProjectsManageView({ authStatus }: ProjectsManageViewProps): Rea
         onClose={() => setMembersProject(null)}
         onChanged={() => void loadProjects()}
       />
-
-      {/* Archive / Restore Confirmation Modal */}
-      <Modal
-        open={archivingProject !== null}
-        onClose={() => !archivingBusy && setArchivingProject(null)}
-        ariaLabel={archivingProject?.action === 'archive' ? 'Archive Project' : 'Restore Project'}
-        maxWidthClass="max-w-md"
-      >
-        <div className="p-5 max-h-[85vh] overflow-y-auto space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              {archivingProject?.action === 'archive' ? 'Archive Project' : 'Restore Project'}
-            </h2>
-            <button
-              type="button"
-              onClick={() => !archivingBusy && setArchivingProject(null)}
-              aria-label="Close modal"
-              className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {archivingProject?.action === 'archive' ? (
-            <div className="space-y-2 text-xs text-[var(--text-secondary)]">
-              <p>
-                Archive{' '}
-                <strong className="text-[var(--text-primary)]">
-                  {archivingProject.project.name}
-                </strong>
-                ?
-              </p>
-              <p className="text-[var(--text-muted)]">
-                Running timers on this project are not stopped and existing time history, tasks, and
-                reports are kept. Archived projects will no longer appear when starting a new timer
-                or creating a task.
-              </p>
-            </div>
-          ) : (
-            <p className="text-xs text-[var(--text-secondary)]">
-              Restore{' '}
-              <strong className="text-[var(--text-primary)]">
-                {archivingProject?.project.name}
-              </strong>{' '}
-              so team members can select it again for timers and tasks?
-            </p>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={archivingBusy}
-              onClick={() => setArchivingProject(null)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              disabled={archivingBusy}
-              onClick={() => void handleConfirmArchiveOrRestore()}
-            >
-              {archivingBusy
-                ? archivingProject?.action === 'archive'
-                  ? 'Archiving...'
-                  : 'Restoring...'
-                : archivingProject?.action === 'archive'
-                  ? 'Archive Project'
-                  : 'Restore Project'}
-            </Button>
-          </div>
-        </div>
-      </Modal>
 
       {/* Delete Confirmation Modal */}
       <Modal

@@ -70,7 +70,7 @@ export async function refreshProjects(): Promise<Project[]> {
       }
 
       let token = await deps.getAccessToken()
-      const url = `${status.serverUrl}/api/projects/mine?include_archived=true`
+      const url = `${status.serverUrl}/api/projects/mine`
 
       let res = await deps.fetchFn(url, {
         method: 'GET',

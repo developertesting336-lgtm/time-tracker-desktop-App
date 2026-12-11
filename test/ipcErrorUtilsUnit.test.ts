@@ -4,10 +4,10 @@ import { getIpcErrorMessage } from '../src/shared/ipcErrorUtils'
 describe('getIpcErrorMessage', () => {
   it('strips Electron IPC remote method prefix', () => {
     const err = new Error(
-      "Error invoking remote method 'projects:adminAddMember': Cannot add members to an archived project"
+      "Error invoking remote method 'projects:adminAddMember': Forbidden: target user is outside your admin scope"
     )
     expect(getIpcErrorMessage(err, 'Fallback')).toBe(
-      'Cannot add members to an archived project'
+      'Forbidden: target user is outside your admin scope'
     )
   })
 

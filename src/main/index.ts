@@ -47,7 +47,6 @@ import {
 } from './projectsService'
 import {
   adminAddProjectMember,
-  adminArchiveProject,
   adminCreateProject,
   adminDeleteProject,
   adminGetEmployeeProjectBreakdown,
@@ -55,7 +54,6 @@ import {
   adminListManagedProjects,
   adminListProjectMembers,
   adminRemoveProjectMember,
-  adminRestoreProject,
   adminUpdateProject,
   getMyProjectSummary
 } from './services/projectsAdminService'
@@ -628,14 +626,6 @@ if (!gotSingleInstanceLock) {
       if (f.q !== undefined && typeof f.q !== 'string') {
         throw new Error('Invalid search query')
       }
-      if (
-        f.status !== undefined &&
-        f.status !== 'active' &&
-        f.status !== 'archived' &&
-        f.status !== 'all'
-      ) {
-        throw new Error('Invalid project status filter')
-      }
       if (f.limit !== undefined && (typeof f.limit !== 'number' || !Number.isFinite(f.limit))) {
         throw new Error('Invalid limit')
       }
@@ -644,7 +634,6 @@ if (!gotSingleInstanceLock) {
       }
       return adminListManagedProjects({
         q: typeof f.q === 'string' ? f.q : undefined,
-        status: f.status as 'active' | 'archived' | 'all' | undefined,
         limit: typeof f.limit === 'number' ? f.limit : undefined,
         offset: typeof f.offset === 'number' ? f.offset : undefined
       })
@@ -669,22 +658,6 @@ if (!gotSingleInstanceLock) {
         throw new Error('Project name is required')
       }
       return adminUpdateProject(projectId, { name: payload.name })
-    })
-
-    handleIpc('projects:adminArchive', async (_event, projectId: unknown) => {
-      assertProjectAdminRole(['admin', 'super_admin'])
-      if (typeof projectId !== 'string' || !projectId) {
-        throw new Error('projectId is required')
-      }
-      return adminArchiveProject(projectId)
-    })
-
-    handleIpc('projects:adminRestore', async (_event, projectId: unknown) => {
-      assertProjectAdminRole(['admin', 'super_admin'])
-      if (typeof projectId !== 'string' || !projectId) {
-        throw new Error('projectId is required')
-      }
-      return adminRestoreProject(projectId)
     })
 
     handleIpc('projects:adminDelete', async (_event, projectId: unknown) => {

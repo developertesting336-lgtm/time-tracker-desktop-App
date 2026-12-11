@@ -1,19 +1,15 @@
 // src/main/services/projectsAdminService.ts
-// Main-process client for admin project management (list, create, update, archive, restore, delete).
+// Main-process client for admin project management (list, create, update, delete).
 
 import { net } from 'electron'
 import { forceRefreshAccessToken, getAccessToken, getAuthStatus, getServerUrl } from '../auth'
 import { logWarn } from '../logger'
 import { refreshProjects } from '../projectsService'
 
-export type ProjectManageStatus = 'active' | 'archived' | 'all'
-
 export interface ManagedProjectItem {
   id: string
   name: string
   is_personal: boolean
-  archived: boolean
-  archived_at: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -24,7 +20,6 @@ export interface ManagedProjectItem {
 
 export interface ListManagedProjectsFilter {
   q?: string
-  status?: ProjectManageStatus
   limit?: number
   offset?: number
 }
@@ -46,7 +41,6 @@ export interface MyProjectSummaryItem {
   project_id: string | null
   project_name: string
   is_personal: boolean
-  archived: boolean
   entry_count: number
   open_entries_count: number
   total_duration_ms: number
@@ -76,7 +70,6 @@ export interface EmployeeProjectBreakdownItem {
   user_email: string
   project_id: string
   project_name: string
-  archived: boolean
   entry_count: number
   open_entries_count: number
   total_duration_ms: number
@@ -142,9 +135,6 @@ export function normalizeManagedProjectName(name: string): string {
 export function mapProjectsAdminApiError(status: number, serverMessage?: string | null): string {
   const msg = typeof serverMessage === 'string' ? serverMessage.trim() : ''
   if (status === 409) {
-    if (/archive it instead/i.test(msg)) {
-      return 'Has time entries or tasks. Archive it instead.'
-    }
     if (/already exists|duplicate/i.test(msg)) {
       return 'A project with this name already exists.'
     }
@@ -221,7 +211,6 @@ export async function adminListManagedProjects(
 ): Promise<ListManagedProjectsResponse> {
   const qs = new URLSearchParams()
   if (filter.q && filter.q.trim()) qs.set('q', filter.q.trim())
-  if (filter.status) qs.set('status', filter.status)
   if (typeof filter.limit === 'number') qs.set('limit', String(filter.limit))
   if (typeof filter.offset === 'number') qs.set('offset', String(filter.offset))
   const suffix = qs.toString() ? `?${qs.toString()}` : ''
@@ -250,24 +239,6 @@ export async function adminUpdateProject(
     'PATCH',
     `/api/projects/${encodeURIComponent(projectId)}`,
     { name }
-  )
-  await refreshProjects()
-  return res
-}
-
-export async function adminArchiveProject(projectId: string): Promise<{ project: unknown }> {
-  const res = await fetchProjectsAdminApi<{ project: unknown }>(
-    'POST',
-    `/api/projects/${encodeURIComponent(projectId)}/archive`
-  )
-  await refreshProjects()
-  return res
-}
-
-export async function adminRestoreProject(projectId: string): Promise<{ project: unknown }> {
-  const res = await fetchProjectsAdminApi<{ project: unknown }>(
-    'POST',
-    `/api/projects/${encodeURIComponent(projectId)}/restore`
   )
   await refreshProjects()
   return res

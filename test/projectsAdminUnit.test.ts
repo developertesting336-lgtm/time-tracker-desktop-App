@@ -53,12 +53,12 @@ describe('projectsAdminService desktop pure helpers & API client', () => {
     expect(mapProjectsAdminApiError(409, 'A project with this name already exists')).toBe(
       'A project with this name already exists.'
     )
-    expect(mapProjectsAdminApiError(409, 'Has time entries or tasks. Archive it instead.')).toBe(
-      'Has time entries or tasks. Archive it instead.'
-    )
-    expect(mapProjectsAdminApiError(409, 'Cannot add members to an archived project')).toBe(
-      'Cannot add members to an archived project'
-    )
+    expect(
+      mapProjectsAdminApiError(
+        409,
+        'This project has time entries or tasks and cannot be deleted.'
+      )
+    ).toBe('This project has time entries or tasks and cannot be deleted.')
     expect(mapProjectsAdminApiError(403, 'Forbidden: project is outside your admin scope')).toBe(
       'Forbidden: this project is outside your admin scope.'
     )
@@ -125,13 +125,13 @@ describe('projectsAdminService desktop pure helpers & API client', () => {
 
     // Failure -> refreshProjects must NOT be called, status & message preserved
     mockNetFetch.mockResolvedValueOnce(
-      jsonResponse(409, { error: 'Cannot add members to an archived project' })
+      jsonResponse(403, { error: 'Forbidden: target user is outside your admin scope' })
     )
     await expect(adminAddProjectMember('proj/1', 'u-1', 'member')).rejects.toMatchObject<
       Partial<ProjectsAdminApiError>
     >({
-      status: 409,
-      message: 'Cannot add members to an archived project'
+      status: 403,
+      message: 'Forbidden: target user is outside your admin scope'
     })
     expect(mockRefreshProjects).toHaveBeenCalledTimes(2)
 

@@ -65,7 +65,7 @@ export function EditTaskModal({
     void Promise.all([window.api.projects.getAll(), window.api.users.list()])
       .then(([projList, usersRes]) => {
         if (!mounted) return
-        setProjects(projList.filter((p) => !p.archived || p.id === task.project_id))
+        setProjects(projList)
         if (usersRes.ok) {
           setUsers(
             usersRes.data.filter(

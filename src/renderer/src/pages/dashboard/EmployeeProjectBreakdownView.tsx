@@ -45,7 +45,6 @@ export function EmployeeProjectBreakdownView(): React.JSX.Element {
       try {
         while (mounted) {
           const res = await window.api.projectsAdmin.list({
-            status: 'all',
             limit: pageLimit,
             offset: pageOffset
           })
@@ -258,7 +257,6 @@ export function EmployeeProjectBreakdownView(): React.JSX.Element {
                 {filteredProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
-                    {p.archived ? ' (Archived)' : ''}
                   </option>
                 ))}
               </select>
@@ -347,12 +345,9 @@ export function EmployeeProjectBreakdownView(): React.JSX.Element {
                               </div>
                             </td>
                             <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-medium text-[var(--text-primary)]">
-                                  {row.project_name}
-                                </span>
-                                {row.archived && <Badge variant="neutral">Archived</Badge>}
-                              </div>
+                              <span className="font-medium text-[var(--text-primary)]">
+                                {row.project_name}
+                              </span>
                             </td>
                             <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
                               {row.entry_count}

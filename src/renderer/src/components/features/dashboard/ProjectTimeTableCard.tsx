@@ -306,7 +306,6 @@ export function ProjectTimeTableCard({
                                 {row.project_id === null ? 'No Project' : row.project_name}
                               </span>
                               {row.is_personal && <Badge variant="info">Personal</Badge>}
-                              {row.archived && <Badge variant="neutral">Archived</Badge>}
                             </div>
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
