@@ -25,7 +25,8 @@ import {
   getCurrentMonthInTimezone,
   getTimezoneSelectOptions,
   getTodayInTimezone,
-  normalizeAttendanceTimezone
+  normalizeAttendanceTimezone,
+  runTrackedLoad
 } from '../../../../shared/attendanceFormat'
 import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import { PAGE_SIZE } from '../../../../shared/paginationUtils'
@@ -201,87 +202,73 @@ export function AttendanceView(): React.JSX.Element {
   }, [])
 
   const loadDaily = useCallback(async (): Promise<void> => {
-    const reqId = ++dailyReqIdRef.current
-    setDailyLoading(true)
-    setDailyError(null)
-    try {
-      const res = await window.api.attendance.daily({
-        date: dailyDate || undefined,
-        status: dailyStatus || undefined,
-        q: dailyDebouncedQ || undefined,
-        limit: PAGE_SIZE,
-        offset: dailyOffset
-      })
-      if (reqId !== dailyReqIdRef.current) return
-      setSchedule(res.schedule)
-      if (!dailyDateTouchedRef.current && !dailyDate) {
-        setDailyDate(res.date)
+    await runTrackedLoad(dailyReqIdRef, setDailyLoading, async (isLatest) => {
+      setDailyError(null)
+      try {
+        const res = await window.api.attendance.daily({
+          date: dailyDate || undefined,
+          status: dailyStatus || undefined,
+          q: dailyDebouncedQ || undefined,
+          limit: PAGE_SIZE,
+          offset: dailyOffset
+        })
+        if (!isLatest()) return
+        if (!dailyDateTouchedRef.current && !dailyDate) {
+          setDailyDate(res.date)
+        }
+        setDailyItems(res.items)
+        setDailySummary(res.summary)
+        setDailyTotal(res.total)
+        setDailyHasLoaded(true)
+      } catch (err) {
+        if (!isLatest()) return
+        setDailyError(getIpcErrorMessage(err, 'Failed to load daily attendance'))
       }
-      setDailyItems(res.items)
-      setDailySummary(res.summary)
-      setDailyTotal(res.total)
-      setDailyHasLoaded(true)
-    } catch (err) {
-      if (reqId !== dailyReqIdRef.current) return
-      setDailyError(getIpcErrorMessage(err, 'Failed to load daily attendance'))
-    } finally {
-      if (reqId === dailyReqIdRef.current) {
-        setDailyLoading(false)
-      }
-    }
+    })
   }, [dailyDate, dailyStatus, dailyDebouncedQ, dailyOffset])
 
   const loadMonthly = useCallback(async (): Promise<void> => {
-    const reqId = ++monthlyReqIdRef.current
-    setMonthlyLoading(true)
-    setMonthlyError(null)
-    try {
-      const res = await window.api.attendance.monthly({
-        month: monthlyMonth || undefined,
-        q: monthlyDebouncedQ || undefined,
-        limit: PAGE_SIZE,
-        offset: monthlyOffset
-      })
-      if (reqId !== monthlyReqIdRef.current) return
-      setSchedule(res.schedule)
-      if (!monthlyMonthTouchedRef.current && !monthlyMonth) {
-        setMonthlyMonth(res.month)
+    await runTrackedLoad(monthlyReqIdRef, setMonthlyLoading, async (isLatest) => {
+      setMonthlyError(null)
+      try {
+        const res = await window.api.attendance.monthly({
+          month: monthlyMonth || undefined,
+          q: monthlyDebouncedQ || undefined,
+          limit: PAGE_SIZE,
+          offset: monthlyOffset
+        })
+        if (!isLatest()) return
+        if (!monthlyMonthTouchedRef.current && !monthlyMonth) {
+          setMonthlyMonth(res.month)
+        }
+        setMonthlyItems(res.items)
+        setMonthlyTotal(res.total)
+        setMonthlyHasLoaded(true)
+      } catch (err) {
+        if (!isLatest()) return
+        setMonthlyError(getIpcErrorMessage(err, 'Failed to load monthly attendance'))
       }
-      setMonthlyItems(res.items)
-      setMonthlyTotal(res.total)
-      setMonthlyHasLoaded(true)
-    } catch (err) {
-      if (reqId !== monthlyReqIdRef.current) return
-      setMonthlyError(getIpcErrorMessage(err, 'Failed to load monthly attendance'))
-    } finally {
-      if (reqId === monthlyReqIdRef.current) {
-        setMonthlyLoading(false)
-      }
-    }
+    })
   }, [monthlyMonth, monthlyDebouncedQ, monthlyOffset])
 
   const loadAlerts = useCallback(async (): Promise<void> => {
-    const reqId = ++alertsReqIdRef.current
-    setAlertsLoading(true)
-    setAlertsError(null)
-    try {
-      const res = await window.api.attendance.alerts({
-        date: dailyDate || undefined,
-        limit: PAGE_SIZE,
-        offset: alertsOffset
-      })
-      if (reqId !== alertsReqIdRef.current) return
-      setAlertsItems(res.items)
-      setAlertsTotal(res.total)
-      setAlertsHasLoaded(true)
-    } catch (err) {
-      if (reqId !== alertsReqIdRef.current) return
-      setAlertsError(getIpcErrorMessage(err, 'Failed to load attendance alerts'))
-    } finally {
-      if (reqId === alertsReqIdRef.current) {
-        setAlertsLoading(false)
+    await runTrackedLoad(alertsReqIdRef, setAlertsLoading, async (isLatest) => {
+      setAlertsError(null)
+      try {
+        const res = await window.api.attendance.alerts({
+          date: dailyDate || undefined,
+          limit: PAGE_SIZE,
+          offset: alertsOffset
+        })
+        if (!isLatest()) return
+        setAlertsItems(res.items)
+        setAlertsTotal(res.total)
+        setAlertsHasLoaded(true)
+      } catch (err) {
+        if (!isLatest()) return
+        setAlertsError(getIpcErrorMessage(err, 'Failed to load attendance alerts'))
       }
-    }
+    })
   }, [dailyDate, alertsOffset])
 
   // Debounce daily search
@@ -327,9 +314,12 @@ export function AttendanceView(): React.JSX.Element {
     }
   }, [loadAlertsSummary])
 
+  const scheduleLoaded = schedule !== null
+  const scheduleUpdatedAt = schedule?.updated_at ?? ''
+
   // Load active sub-tab data after initial schedule load settles (and schedule loaded)
   useEffect(() => {
-    if (!scheduleSettled || !schedule) return
+    if (!scheduleSettled || !scheduleLoaded) return
     if (subTab === 'daily') {
       void Promise.resolve().then(() => loadDaily())
     } else if (subTab === 'monthly') {
@@ -337,7 +327,16 @@ export function AttendanceView(): React.JSX.Element {
     } else if (subTab === 'alerts') {
       void Promise.resolve().then(() => loadAlerts())
     }
-  }, [scheduleSettled, schedule, subTab, loadDaily, loadMonthly, loadAlerts])
+  }, [
+    scheduleSettled,
+    scheduleLoaded,
+    scheduleTz,
+    scheduleUpdatedAt,
+    subTab,
+    loadDaily,
+    loadMonthly,
+    loadAlerts
+  ])
 
   const handleManualRefresh = (): void => {
     void loadAlertsSummary()

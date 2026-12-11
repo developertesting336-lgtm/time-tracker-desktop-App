@@ -43,6 +43,18 @@ export function clampOffsetAfterRemoval(
   return Math.max(0, Math.floor((safeTotal - 1) / safeLimit) * safeLimit)
 }
 
+export function getPaginationButtonStates(
+  total: number,
+  limit: number = PAGE_SIZE,
+  offset: number = 0,
+  disabled: boolean = false
+): { canPrev: boolean; canNext: boolean } {
+  return {
+    canPrev: !disabled && offset > 0,
+    canNext: !disabled && offset + limit < total
+  }
+}
+
 export function paginateArray<T>(
   items: readonly T[],
   limit: number = PAGE_SIZE,

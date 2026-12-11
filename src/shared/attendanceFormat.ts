@@ -163,3 +163,20 @@ export function getTimezoneSelectOptions(
     ...rest.map((tz) => ({ value: tz, label: tz }))
   ]
 }
+
+export async function runTrackedLoad(
+  reqIdRef: { current: number },
+  setLoading: (loading: boolean) => void,
+  fn: (isLatest: () => boolean) => Promise<void>
+): Promise<void> {
+  const reqId = ++reqIdRef.current
+  const isLatest = (): boolean => reqId === reqIdRef.current
+  setLoading(true)
+  try {
+    await fn(isLatest)
+  } finally {
+    if (isLatest()) {
+      setLoading(false)
+    }
+  }
+}
