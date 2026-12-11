@@ -676,6 +676,7 @@ export interface DailyAttendanceSummary {
   in_progress: number
   incomplete: number
   off_day: number
+  early_arrival?: number
   total: number
 }
 
@@ -690,6 +691,8 @@ export interface DailyAttendanceItem {
   status: AttendanceStatus
   is_late: boolean
   is_early_departure: boolean
+  early_arrival_minutes?: number
+  early_leave_minutes?: number
   has_open_entry: boolean
 }
 

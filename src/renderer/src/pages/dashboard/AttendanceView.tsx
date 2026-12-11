@@ -73,6 +73,7 @@ const EMPTY_SUMMARY: DailyAttendanceSummary = {
   in_progress: 0,
   incomplete: 0,
   off_day: 0,
+  early_arrival: 0,
   total: 0
 }
 
@@ -582,7 +583,7 @@ export function AttendanceView(): React.JSX.Element {
           {subTab === 'daily' && (
             <div className="space-y-4">
               {/* Summary cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <Card>
                   <CardContent className="p-3.5">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
@@ -600,6 +601,16 @@ export function AttendanceView(): React.JSX.Element {
                     </div>
                     <div className="text-lg font-bold text-emerald-300 mt-1 tabular-nums">
                       {dailySummary.present}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Early arrivals
+                    </div>
+                    <div className="text-lg font-bold text-sky-300 mt-1 tabular-nums">
+                      {dailySummary.early_arrival ?? 0}
                     </div>
                   </CardContent>
                 </Card>
@@ -758,7 +769,17 @@ export function AttendanceView(): React.JSX.Element {
                                     </div>
                                   </td>
                                   <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--text-primary)]">
-                                    {formatTimeInTimezone(row.first_check_in, scheduleTz)}
+                                    <div>
+                                      {formatTimeInTimezone(row.first_check_in, scheduleTz)}
+                                    </div>
+                                    {(row.early_arrival_minutes ?? 0) > 0 && (
+                                      <div className="text-[11px] text-sky-300">
+                                        {formatAttendanceDuration(
+                                          (row.early_arrival_minutes ?? 0) * 60_000
+                                        )}{' '}
+                                        early
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--text-primary)]">
                                     {formatTimeInTimezone(row.last_check_out, scheduleTz)}
