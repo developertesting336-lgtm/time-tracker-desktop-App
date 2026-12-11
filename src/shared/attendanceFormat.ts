@@ -92,6 +92,7 @@ export function getCurrentMonthInTimezone(timeZone: string, now: Date = new Date
 }
 
 const FALLBACK_TIMEZONES = [
+  'Asia/Kolkata',
   'UTC',
   'America/New_York',
   'America/Chicago',
@@ -100,11 +101,19 @@ const FALLBACK_TIMEZONES = [
   'Europe/London',
   'Europe/Berlin',
   'Asia/Dubai',
-  'Asia/Kolkata',
   'Asia/Singapore',
   'Asia/Tokyo',
   'Australia/Sydney'
 ]
+
+export const INDIA_TIMEZONE = 'Asia/Kolkata'
+export const INDIA_TIMEZONE_LABEL = 'India (Asia/Kolkata, UTC+05:30)'
+
+export function normalizeAttendanceTimezone(tz: string): string {
+  const trimmed = tz.trim()
+  if (trimmed === 'Asia/Calcutta') return INDIA_TIMEZONE
+  return trimmed
+}
 
 export function getSupportedTimezones(): string[] {
   try {
@@ -119,4 +128,38 @@ export function getSupportedTimezones(): string[] {
     // Fallback below
   }
   return FALLBACK_TIMEZONES
+}
+
+export interface TimezoneSelectOption {
+  value: string
+  label: string
+}
+
+export function getTimezoneSelectOptions(
+  savedTimezone?: string | null,
+  currentTimezone?: string | null,
+  supportedZones: string[] = getSupportedTimezones()
+): TimezoneSelectOption[] {
+  const seen = new Set<string>([INDIA_TIMEZONE])
+  const rest: string[] = []
+
+  const addZone = (raw: string | null | undefined): void => {
+    if (!raw) return
+    const normalized = normalizeAttendanceTimezone(raw)
+    if (!normalized || seen.has(normalized)) return
+    seen.add(normalized)
+    rest.push(normalized)
+  }
+
+  for (const tz of supportedZones) {
+    addZone(tz)
+  }
+  addZone('UTC')
+  addZone(savedTimezone)
+  addZone(currentTimezone)
+
+  return [
+    { value: INDIA_TIMEZONE, label: INDIA_TIMEZONE_LABEL },
+    ...rest.map((tz) => ({ value: tz, label: tz }))
+  ]
 }

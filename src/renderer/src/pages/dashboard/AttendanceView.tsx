@@ -23,8 +23,9 @@ import {
   getAlertReasonMeta,
   getAttendanceStatusMeta,
   getCurrentMonthInTimezone,
-  getSupportedTimezones,
-  getTodayInTimezone
+  getTimezoneSelectOptions,
+  getTodayInTimezone,
+  normalizeAttendanceTimezone
 } from '../../../../shared/attendanceFormat'
 import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import { PAGE_SIZE } from '../../../../shared/paginationUtils'
@@ -143,8 +144,7 @@ export function AttendanceView(): React.JSX.Element {
   const [formEndTime, setFormEndTime] = useState('18:00')
   const [formGraceMinutes, setFormGraceMinutes] = useState('15')
   const [formWorkingDays, setFormWorkingDays] = useState<number[]>([1, 2, 3, 4, 5])
-  const [formTimezone, setFormTimezone] = useState('UTC')
-  const [timezoneSearch, setTimezoneSearch] = useState('')
+  const [formTimezone, setFormTimezone] = useState('Asia/Kolkata')
   const [formStandardHours, setFormStandardHours] = useState('8')
   const [formMinEntrySeconds, setFormMinEntrySeconds] = useState('60')
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false)
@@ -152,26 +152,17 @@ export function AttendanceView(): React.JSX.Element {
   const [scheduleFormError, setScheduleFormError] = useState<string | null>(null)
   const [scheduleSaveSuccess, setScheduleSaveSuccess] = useState<string | null>(null)
 
-  const allTimezones = useMemo(() => {
-    const base = getSupportedTimezones()
-    if (formTimezone && !base.includes(formTimezone)) {
-      return [formTimezone, ...base]
-    }
-    return base
-  }, [formTimezone])
-
-  const filteredTimezones = useMemo(() => {
-    const q = timezoneSearch.trim().toLowerCase()
-    if (!q) return allTimezones
-    return allTimezones.filter((tz) => tz === formTimezone || tz.toLowerCase().includes(q))
-  }, [allTimezones, timezoneSearch, formTimezone])
+  const timezoneOptions = useMemo(
+    () => getTimezoneSelectOptions(schedule?.timezone, formTimezone),
+    [schedule?.timezone, formTimezone]
+  )
 
   const applyScheduleToForm = useCallback((sched: AttendanceSchedule): void => {
     setFormStartTime(normalizeTimeValue(sched.start_time))
     setFormEndTime(normalizeTimeValue(sched.end_time))
     setFormGraceMinutes(String(sched.grace_minutes))
     setFormWorkingDays([...sched.working_days].sort((a, b) => a - b))
-    setFormTimezone(sched.timezone)
+    setFormTimezone(normalizeAttendanceTimezone(sched.timezone))
     setFormStandardHours(String(Number((sched.standard_daily_minutes / 60).toFixed(2))))
     setFormMinEntrySeconds(String(sched.min_entry_seconds))
   }, [])
@@ -402,7 +393,7 @@ export function AttendanceView(): React.JSX.Element {
       return { ok: false, error: 'Select at least one working day.' }
     }
 
-    const tz = formTimezone.trim()
+    const tz = normalizeAttendanceTimezone(formTimezone)
     if (!tz) {
       return { ok: false, error: 'Please select a timezone.' }
     }
@@ -589,169 +580,335 @@ export function AttendanceView(): React.JSX.Element {
       ) : (
         <>
           {/* DAILY TAB */}
-      {subTab === 'daily' && (
-        <div className="space-y-4">
-          {/* Summary cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Card>
-              <CardContent className="p-3.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Employees
-                </div>
-                <div className="text-lg font-bold text-[var(--text-primary)] mt-1 tabular-nums">
-                  {dailySummary.total}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Present
-                </div>
-                <div className="text-lg font-bold text-emerald-300 mt-1 tabular-nums">
-                  {dailySummary.present}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Late / Early
-                </div>
-                <div className="text-lg font-bold text-amber-300 mt-1 tabular-nums">
-                  {dailySummary.late + dailySummary.early_departure + dailySummary.late_early}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Absent / Not Checked In
-                </div>
-                <div className="text-lg font-bold text-rose-300 mt-1 tabular-nums">
-                  {dailySummary.absent + dailySummary.not_checked_in}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+          {subTab === 'daily' && (
+            <div className="space-y-4">
+              {/* Summary cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Employees
+                    </div>
+                    <div className="text-lg font-bold text-[var(--text-primary)] mt-1 tabular-nums">
+                      {dailySummary.total}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Present
+                    </div>
+                    <div className="text-lg font-bold text-emerald-300 mt-1 tabular-nums">
+                      {dailySummary.present}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Late / Early
+                    </div>
+                    <div className="text-lg font-bold text-amber-300 mt-1 tabular-nums">
+                      {dailySummary.late + dailySummary.early_departure + dailySummary.late_early}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent className="p-3.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Absent / Not Checked In
+                    </div>
+                    <div className="text-lg font-bold text-rose-300 mt-1 tabular-nums">
+                      {dailySummary.absent + dailySummary.not_checked_in}
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
 
-          <Card>
-            <CardContent className="p-0">
-              {/* Filters */}
-              <div className="p-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
+              <Card>
+                <CardContent className="p-0">
+                  {/* Filters */}
+                  <div className="p-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                        <input
+                          type="date"
+                          aria-label="Daily attendance date"
+                          value={dailyDate || maxTodayDate}
+                          max={maxTodayDate}
+                          onChange={(e) => {
+                            dailyDateTouchedRef.current = true
+                            setDailyDate(e.target.value)
+                            setDailyOffset(0)
+                            setAlertsOffset(0)
+                          }}
+                          className="px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                        />
+                      </div>
+
+                      <select
+                        aria-label="Filter by status"
+                        value={dailyStatus}
+                        onChange={(e) => {
+                          setDailyStatus(e.target.value as AttendanceStatus | '')
+                          setDailyOffset(0)
+                        }}
+                        className="px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                      >
+                        <option value="">All statuses</option>
+                        {DAILY_STATUS_OPTIONS.map((st) => (
+                          <option key={st} value={st}>
+                            {getAttendanceStatusMeta(st).label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={dailySearchInput}
+                        onChange={(e) => setDailySearchInput(e.target.value)}
+                        placeholder="Search employees..."
+                        aria-label="Search employees"
+                        className="w-52 pl-8 pr-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                      />
+                    </div>
+                  </div>
+
+                  {dailyLoading && dailyHasLoaded && (
+                    <div
+                      aria-label="Refreshing daily attendance"
+                      className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
+                    >
+                      <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
+                    </div>
+                  )}
+
+                  {dailyError && (
+                    <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
+                        <span>{dailyError}</span>
+                      </div>
+                      <Button size="sm" variant="outline" onClick={() => void loadDaily()}>
+                        Retry
+                      </Button>
+                    </div>
+                  )}
+
+                  {!(dailyError && !dailyHasLoaded) &&
+                    (dailyLoading && !dailyHasLoaded ? (
+                      <div className="p-4 space-y-2.5">
+                        <Skeleton className="h-9 w-full" />
+                        <Skeleton className="h-9 w-full" />
+                        <Skeleton className="h-9 w-full" />
+                      </div>
+                    ) : dailyItems.length === 0 ? (
+                      <div className="py-12 px-4 text-center text-sm font-medium text-[var(--text-secondary)]">
+                        No employees match the selected filters.
+                      </div>
+                    ) : (
+                      <div
+                        className={`overflow-x-auto transition-opacity ${dailyLoading ? 'opacity-65' : ''}`}
+                      >
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                              <th className="py-2.5 px-4 font-semibold">Employee</th>
+                              <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                                First check-in
+                              </th>
+                              <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
+                                Last check-out
+                              </th>
+                              <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                                Total hours
+                              </th>
+                              <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                                Overtime
+                              </th>
+                              <th className="py-2.5 px-4 font-semibold whitespace-nowrap">
+                                Status
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+                            {dailyItems.map((row) => {
+                              const meta = getAttendanceStatusMeta(row.status)
+                              return (
+                                <tr
+                                  key={row.user_id}
+                                  className="hover:bg-[var(--bg-row-hover)] transition-colors"
+                                >
+                                  <td className="py-2.5 px-4 max-w-[240px]">
+                                    <div
+                                      className="font-medium text-sm text-[var(--text-primary)] truncate"
+                                      title={row.user_name}
+                                    >
+                                      {row.user_name}
+                                    </div>
+                                    <div
+                                      className="text-[11px] text-[var(--text-secondary)] truncate"
+                                      title={row.user_email}
+                                    >
+                                      {row.user_email}
+                                    </div>
+                                  </td>
+                                  <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--text-primary)]">
+                                    {formatTimeInTimezone(row.first_check_in, scheduleTz)}
+                                  </td>
+                                  <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--text-primary)]">
+                                    {formatTimeInTimezone(row.last_check_out, scheduleTz)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
+                                    {formatAttendanceDuration(row.total_duration_ms)}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                                    {row.overtime_ms > 0
+                                      ? formatAttendanceDuration(row.overtime_ms)
+                                      : '—'}
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <Badge variant={meta.variant}>{meta.label}</Badge>
+                                      {row.has_open_entry && (
+                                        <Badge variant="info" dot>
+                                          Timer open
+                                        </Badge>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ))}
+
+                  <Pagination
+                    total={dailyTotal}
+                    limit={PAGE_SIZE}
+                    offset={dailyOffset}
+                    disabled={dailyLoading}
+                    onPageChange={setDailyOffset}
+                  />
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* MONTHLY TAB */}
+          {subTab === 'monthly' && (
+            <Card>
+              <CardContent className="p-0">
+                <div className="p-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
                     <input
-                      type="date"
-                      aria-label="Daily attendance date"
-                      value={dailyDate || maxTodayDate}
-                      max={maxTodayDate}
+                      type="month"
+                      aria-label="Monthly attendance month"
+                      value={monthlyMonth || maxCurrentMonth}
+                      max={maxCurrentMonth}
                       onChange={(e) => {
-                        dailyDateTouchedRef.current = true
-                        setDailyDate(e.target.value)
-                        setDailyOffset(0)
-                        setAlertsOffset(0)
+                        monthlyMonthTouchedRef.current = true
+                        setMonthlyMonth(e.target.value)
+                        setMonthlyOffset(0)
                       }}
                       className="px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                     />
                   </div>
 
-                  <select
-                    aria-label="Filter by status"
-                    value={dailyStatus}
-                    onChange={(e) => {
-                      setDailyStatus(e.target.value as AttendanceStatus | '')
-                      setDailyOffset(0)
-                    }}
-                    className="px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                  >
-                    <option value="">All statuses</option>
-                    {DAILY_STATUS_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {getAttendanceStatusMeta(st).label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={dailySearchInput}
-                    onChange={(e) => setDailySearchInput(e.target.value)}
-                    placeholder="Search employees..."
-                    aria-label="Search employees"
-                    className="w-52 pl-8 pr-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                  />
-                </div>
-              </div>
-
-              {dailyLoading && dailyHasLoaded && (
-                <div
-                  aria-label="Refreshing daily attendance"
-                  className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
-                >
-                  <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
-                </div>
-              )}
-
-              {dailyError && (
-                <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
-                    <span>{dailyError}</span>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={monthlySearchInput}
+                      onChange={(e) => setMonthlySearchInput(e.target.value)}
+                      placeholder="Search employees..."
+                      aria-label="Search monthly employees"
+                      className="w-52 pl-8 pr-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                    />
                   </div>
-                  <Button size="sm" variant="outline" onClick={() => void loadDaily()}>
-                    Retry
-                  </Button>
                 </div>
-              )}
 
-              {!(dailyError && !dailyHasLoaded) &&
-                (dailyLoading && !dailyHasLoaded ? (
-                  <div className="p-4 space-y-2.5">
-                    <Skeleton className="h-9 w-full" />
-                    <Skeleton className="h-9 w-full" />
-                    <Skeleton className="h-9 w-full" />
-                  </div>
-                ) : dailyItems.length === 0 ? (
-                  <div className="py-12 px-4 text-center text-sm font-medium text-[var(--text-secondary)]">
-                    No employees match the selected filters.
-                  </div>
-                ) : (
+                {monthlyLoading && monthlyHasLoaded && (
                   <div
-                    className={`overflow-x-auto transition-opacity ${dailyLoading ? 'opacity-65' : ''}`}
+                    aria-label="Refreshing monthly attendance"
+                    className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
                   >
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                          <th className="py-2.5 px-4 font-semibold">Employee</th>
-                          <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                            First check-in
-                          </th>
-                          <th className="py-2.5 px-3 font-semibold whitespace-nowrap">
-                            Last check-out
-                          </th>
-                          <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                            Total hours
-                          </th>
-                          <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                            Overtime
-                          </th>
-                          <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Status</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-                        {dailyItems.map((row) => {
-                          const meta = getAttendanceStatusMeta(row.status)
-                          return (
+                    <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
+                  </div>
+                )}
+
+                {monthlyError && (
+                  <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
+                      <span>{monthlyError}</span>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => void loadMonthly()}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+
+                {!(monthlyError && !monthlyHasLoaded) &&
+                  (monthlyLoading && !monthlyHasLoaded ? (
+                    <div className="p-4 space-y-2.5">
+                      <Skeleton className="h-9 w-full" />
+                      <Skeleton className="h-9 w-full" />
+                      <Skeleton className="h-9 w-full" />
+                    </div>
+                  ) : monthlyItems.length === 0 ? (
+                    <div className="py-12 px-4 text-center text-sm font-medium text-[var(--text-secondary)]">
+                      No employees found for this month.
+                    </div>
+                  ) : (
+                    <div
+                      className={`overflow-x-auto transition-opacity ${monthlyLoading ? 'opacity-65' : ''}`}
+                    >
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                            <th className="py-2.5 px-4 font-semibold">Employee</th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Working days
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Days present
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Late days
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Early departures
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Absences
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Incomplete
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Total hours
+                            </th>
+                            <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">
+                              Overtime hours
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+                          {monthlyItems.map((row) => (
                             <tr
                               key={row.user_id}
                               className="hover:bg-[var(--bg-row-hover)] transition-colors"
                             >
-                              <td className="py-2.5 px-4 max-w-[240px]">
+                              <td className="py-2.5 px-4 max-w-[220px]">
                                 <div
                                   className="font-medium text-sm text-[var(--text-primary)] truncate"
                                   title={row.user_name}
@@ -765,577 +922,404 @@ export function AttendanceView(): React.JSX.Element {
                                   {row.user_email}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--text-primary)]">
-                                {formatTimeInTimezone(row.first_check_in, scheduleTz)}
+                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                                {row.working_days}
                               </td>
-                              <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--text-primary)]">
-                                {formatTimeInTimezone(row.last_check_out, scheduleTz)}
+                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
+                                {row.days_present}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                                {row.late_days}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                                {row.early_departures}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                                {row.absences}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                                {row.incomplete_days}
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
                                 {formatAttendanceDuration(row.total_duration_ms)}
                               </td>
-                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                              <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
                                 {row.overtime_ms > 0
                                   ? formatAttendanceDuration(row.overtime_ms)
                                   : '—'}
                               </td>
-                              <td className="py-2.5 px-4 whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <Badge variant={meta.variant}>{meta.label}</Badge>
-                                  {row.has_open_entry && (
-                                    <Badge variant="info" dot>
-                                      Timer open
-                                    </Badge>
-                                  )}
-                                </div>
-                              </td>
                             </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                ))}
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
 
-              <Pagination
-                total={dailyTotal}
-                limit={PAGE_SIZE}
-                offset={dailyOffset}
-                disabled={dailyLoading}
-                onPageChange={setDailyOffset}
-              />
-            </CardContent>
-          </Card>
-        </div>
-      )}
-
-      {/* MONTHLY TAB */}
-      {subTab === 'monthly' && (
-        <Card>
-          <CardContent className="p-0">
-            <div className="p-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-                <input
-                  type="month"
-                  aria-label="Monthly attendance month"
-                  value={monthlyMonth || maxCurrentMonth}
-                  max={maxCurrentMonth}
-                  onChange={(e) => {
-                    monthlyMonthTouchedRef.current = true
-                    setMonthlyMonth(e.target.value)
-                    setMonthlyOffset(0)
-                  }}
-                  className="px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                <Pagination
+                  total={monthlyTotal}
+                  limit={PAGE_SIZE}
+                  offset={monthlyOffset}
+                  disabled={monthlyLoading}
+                  onPageChange={setMonthlyOffset}
                 />
-              </div>
+              </CardContent>
+            </Card>
+          )}
 
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={monthlySearchInput}
-                  onChange={(e) => setMonthlySearchInput(e.target.value)}
-                  placeholder="Search employees..."
-                  aria-label="Search monthly employees"
-                  className="w-52 pl-8 pr-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                />
-              </div>
-            </div>
-
-            {monthlyLoading && monthlyHasLoaded && (
-              <div
-                aria-label="Refreshing monthly attendance"
-                className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
-              >
-                <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
-              </div>
-            )}
-
-            {monthlyError && (
-              <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
-                  <span>{monthlyError}</span>
-                </div>
-                <Button size="sm" variant="outline" onClick={() => void loadMonthly()}>
-                  Retry
-                </Button>
-              </div>
-            )}
-
-            {!(monthlyError && !monthlyHasLoaded) &&
-              (monthlyLoading && !monthlyHasLoaded ? (
-                <div className="p-4 space-y-2.5">
-                  <Skeleton className="h-9 w-full" />
-                  <Skeleton className="h-9 w-full" />
-                  <Skeleton className="h-9 w-full" />
-                </div>
-              ) : monthlyItems.length === 0 ? (
-                <div className="py-12 px-4 text-center text-sm font-medium text-[var(--text-secondary)]">
-                  No employees found for this month.
-                </div>
-              ) : (
-                <div
-                  className={`overflow-x-auto transition-opacity ${monthlyLoading ? 'opacity-65' : ''}`}
-                >
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                        <th className="py-2.5 px-4 font-semibold">Employee</th>
-                        <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                          Working days
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                          Days present
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                          Late days
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                          Early departures
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                          Absences
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                          Incomplete
-                        </th>
-                        <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
-                          Total hours
-                        </th>
-                        <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">
-                          Overtime hours
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-                      {monthlyItems.map((row) => (
-                        <tr
-                          key={row.user_id}
-                          className="hover:bg-[var(--bg-row-hover)] transition-colors"
-                        >
-                          <td className="py-2.5 px-4 max-w-[220px]">
-                            <div
-                              className="font-medium text-sm text-[var(--text-primary)] truncate"
-                              title={row.user_name}
-                            >
-                              {row.user_name}
-                            </div>
-                            <div
-                              className="text-[11px] text-[var(--text-secondary)] truncate"
-                              title={row.user_email}
-                            >
-                              {row.user_email}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
-                            {row.working_days}
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
-                            {row.days_present}
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
-                            {row.late_days}
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
-                            {row.early_departures}
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
-                            {row.absences}
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
-                            {row.incomplete_days}
-                          </td>
-                          <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
-                            {formatAttendanceDuration(row.total_duration_ms)}
-                          </td>
-                          <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
-                            {row.overtime_ms > 0 ? formatAttendanceDuration(row.overtime_ms) : '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
-
-            <Pagination
-              total={monthlyTotal}
-              limit={PAGE_SIZE}
-              offset={monthlyOffset}
-              disabled={monthlyLoading}
-              onPageChange={setMonthlyOffset}
-            />
-          </CardContent>
-        </Card>
-      )}
-
-      {/* ALERTS TAB */}
-      {subTab === 'alerts' && (
-        <Card>
-          <CardContent className="p-0">
-            <div className="p-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-                <Bell className="w-4 h-4 text-[var(--color-warning)]" />
-                <span>
-                  Missing-attendance alerts for{' '}
-                  <strong className="text-[var(--text-primary)]">
-                    {dailyDate || maxTodayDate}
-                  </strong>
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor="attendance-alerts-date"
-                  className="text-xs font-medium text-[var(--text-secondary)]"
-                >
-                  Date (shared with Daily)
-                </label>
-                <input
-                  id="attendance-alerts-date"
-                  type="date"
-                  aria-label="Date (shared with Daily)"
-                  value={dailyDate || maxTodayDate}
-                  max={maxTodayDate}
-                  onChange={(e) => {
-                    dailyDateTouchedRef.current = true
-                    setDailyDate(e.target.value)
-                    setAlertsOffset(0)
-                    setDailyOffset(0)
-                  }}
-                  className="px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                />
-              </div>
-            </div>
-
-            {alertsLoading && alertsHasLoaded && (
-              <div
-                aria-label="Refreshing attendance alerts"
-                className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
-              >
-                <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
-              </div>
-            )}
-
-            {alertsError && (
-              <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
-                  <span>{alertsError}</span>
-                </div>
-                <Button size="sm" variant="outline" onClick={() => void loadAlerts()}>
-                  Retry
-                </Button>
-              </div>
-            )}
-
-            {!(alertsError && !alertsHasLoaded) &&
-              (alertsLoading && !alertsHasLoaded ? (
-                <div className="p-4 space-y-2.5">
-                  <Skeleton className="h-9 w-full" />
-                  <Skeleton className="h-9 w-full" />
-                </div>
-              ) : alertsItems.length === 0 ? (
-                <div className="py-12 px-4 text-center text-sm font-medium text-[var(--text-secondary)]">
-                  No attendance alerts for this date.
-                </div>
-              ) : (
-                <div
-                  className={`overflow-x-auto transition-opacity ${alertsLoading ? 'opacity-65' : ''}`}
-                >
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                        <th className="py-2.5 px-4 font-semibold">Employee</th>
-                        <th className="py-2.5 px-4 font-semibold">Reason</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
-                      {alertsItems.map((item) => {
-                        const meta = getAlertReasonMeta(item.reason)
-                        return (
-                          <tr
-                            key={item.user_id}
-                            className="hover:bg-[var(--bg-row-hover)] transition-colors"
-                          >
-                            <td className="py-2.5 px-4">
-                              <div className="font-medium text-sm text-[var(--text-primary)]">
-                                {item.user_name}
-                              </div>
-                              <div className="text-[11px] text-[var(--text-secondary)]">
-                                {item.user_email}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <Badge variant={meta.variant}>{meta.label}</Badge>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
-
-            <Pagination
-              total={alertsTotal}
-              limit={PAGE_SIZE}
-              offset={alertsOffset}
-              disabled={alertsLoading}
-              onPageChange={setAlertsOffset}
-            />
-          </CardContent>
-        </Card>
-      )}
-
-      {/* SCHEDULE TAB */}
-      {subTab === 'schedule' && (
-        <Card>
-          <CardContent className="p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <Settings2 className="w-4 h-4 text-[var(--accent-text)]" />
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-                Work Schedule Configuration
-              </h3>
-            </div>
-
-            {scheduleLoadError && (
-              <div className="mb-4 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
-                  <span>{scheduleLoadError}</span>
-                </div>
-                <Button size="sm" variant="outline" onClick={() => void loadSchedule()}>
-                  Retry
-                </Button>
-              </div>
-            )}
-
-            {scheduleLoading ? (
-              <div className="space-y-3">
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-9 w-full" />
-              </div>
-            ) : (
-              <form onSubmit={handleRequestSaveSchedule} className="space-y-4 max-w-2xl">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Start time
-                    </label>
-                    <input
-                      type="time"
-                      value={formStartTime}
-                      disabled={savingSchedule}
-                      onChange={(e) => {
-                        setFormStartTime(e.target.value)
-                        setConfirmSaveOpen(false)
-                        setScheduleSaveSuccess(null)
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      End time
-                    </label>
-                    <input
-                      type="time"
-                      value={formEndTime}
-                      disabled={savingSchedule}
-                      onChange={(e) => {
-                        setFormEndTime(e.target.value)
-                        setConfirmSaveOpen(false)
-                        setScheduleSaveSuccess(null)
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Grace period (minutes)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={120}
-                      step={1}
-                      value={formGraceMinutes}
-                      disabled={savingSchedule}
-                      onChange={(e) => {
-                        setFormGraceMinutes(e.target.value)
-                        setConfirmSaveOpen(false)
-                        setScheduleSaveSuccess(null)
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
-                    Working days
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {ISO_WEEKDAYS.map((day) => {
-                      const active = formWorkingDays.includes(day.iso)
-                      return (
-                        <button
-                          key={day.iso}
-                          type="button"
-                          disabled={savingSchedule}
-                          onClick={() => toggleWorkingDay(day.iso)}
-                          aria-pressed={active}
-                          className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold border cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                            active
-                              ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border-[var(--accent-primary)]/40'
-                              : 'bg-[var(--bg-app)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                          }`}
-                        >
-                          {day.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                      Schedule timezone
-                    </label>
-                    <div className="space-y-1.5">
-                      <input
-                        type="text"
-                        value={timezoneSearch}
-                        disabled={savingSchedule}
-                        onChange={(e) => setTimezoneSearch(e.target.value)}
-                        placeholder="Search timezones..."
-                        aria-label="Search timezones"
-                        className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] disabled:opacity-60"
-                      />
-                      <select
-                        aria-label="Schedule timezone"
-                        value={formTimezone}
-                        disabled={savingSchedule}
-                        onChange={(e) => {
-                          setFormTimezone(e.target.value)
-                          setConfirmSaveOpen(false)
-                          setScheduleSaveSuccess(null)
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
-                      >
-                        {filteredTimezones.map((tz) => (
-                          <option key={tz} value={tz}>
-                            {tz}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div>
-                      <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                        Standard daily hours
-                      </label>
-                      <input
-                        type="number"
-                        min={0.5}
-                        max={24}
-                        step={0.5}
-                        value={formStandardHours}
-                        disabled={savingSchedule}
-                        onChange={(e) => {
-                          setFormStandardHours(e.target.value)
-                          setConfirmSaveOpen(false)
-                          setScheduleSaveSuccess(null)
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                        Minimum timer length (seconds)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={3600}
-                        step={1}
-                        value={formMinEntrySeconds}
-                        disabled={savingSchedule}
-                        onChange={(e) => {
-                          setFormMinEntrySeconds(e.target.value)
-                          setConfirmSaveOpen(false)
-                          setScheduleSaveSuccess(null)
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {scheduleFormError && (
-                  <div className="px-3.5 py-2 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-xs text-[var(--text-primary)] flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
-                    <span>{scheduleFormError}</span>
-                  </div>
-                )}
-
-                {scheduleSaveSuccess && (
-                  <div className="px-3.5 py-2 rounded-[var(--radius-sm)] border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>{scheduleSaveSuccess}</span>
-                  </div>
-                )}
-
-                {confirmSaveOpen ? (
-                  <div className="px-3.5 py-3 rounded-[var(--radius-sm)] border border-[var(--color-warning)]/30 bg-[var(--color-warning-bg)] text-xs text-[var(--text-primary)] space-y-2">
-                    <p>
-                      Changing the schedule recalculates past attendance reports using the new
-                      rules. Confirm saving these changes?
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={savingSchedule}
-                        onClick={() => void handleConfirmSaveSchedule()}
-                      >
-                        {savingSchedule ? 'Saving...' : 'Confirm & Save'}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={savingSchedule}
-                        onClick={() => setConfirmSaveOpen(false)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-3 pt-1">
-                    <Button type="submit" size="sm" disabled={savingSchedule}>
-                      Save Schedule
-                    </Button>
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      Changing the schedule recalculates past attendance reports.
+          {/* ALERTS TAB */}
+          {subTab === 'alerts' && (
+            <Card>
+              <CardContent className="p-0">
+                <div className="p-4 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                    <Bell className="w-4 h-4 text-[var(--color-warning)]" />
+                    <span>
+                      Missing-attendance alerts for{' '}
+                      <strong className="text-[var(--text-primary)]">
+                        {dailyDate || maxTodayDate}
+                      </strong>
                     </span>
                   </div>
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="attendance-alerts-date"
+                      className="text-xs font-medium text-[var(--text-secondary)]"
+                    >
+                      Date (shared with Daily)
+                    </label>
+                    <input
+                      id="attendance-alerts-date"
+                      type="date"
+                      aria-label="Date (shared with Daily)"
+                      value={dailyDate || maxTodayDate}
+                      max={maxTodayDate}
+                      onChange={(e) => {
+                        dailyDateTouchedRef.current = true
+                        setDailyDate(e.target.value)
+                        setAlertsOffset(0)
+                        setDailyOffset(0)
+                      }}
+                      className="px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                    />
+                  </div>
+                </div>
+
+                {alertsLoading && alertsHasLoaded && (
+                  <div
+                    aria-label="Refreshing attendance alerts"
+                    className="h-0.5 w-full bg-[var(--accent-primary)]/20 overflow-hidden"
+                  >
+                    <div className="h-full w-1/3 bg-[var(--accent-primary)] animate-pulse" />
+                  </div>
                 )}
-              </form>
-            )}
-          </CardContent>
-        </Card>
-      )}
+
+                {alertsError && (
+                  <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
+                      <span>{alertsError}</span>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => void loadAlerts()}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+
+                {!(alertsError && !alertsHasLoaded) &&
+                  (alertsLoading && !alertsHasLoaded ? (
+                    <div className="p-4 space-y-2.5">
+                      <Skeleton className="h-9 w-full" />
+                      <Skeleton className="h-9 w-full" />
+                    </div>
+                  ) : alertsItems.length === 0 ? (
+                    <div className="py-12 px-4 text-center text-sm font-medium text-[var(--text-secondary)]">
+                      No attendance alerts for this date.
+                    </div>
+                  ) : (
+                    <div
+                      className={`overflow-x-auto transition-opacity ${alertsLoading ? 'opacity-65' : ''}`}
+                    >
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-app)]/40 text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
+                            <th className="py-2.5 px-4 font-semibold">Employee</th>
+                            <th className="py-2.5 px-4 font-semibold">Reason</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
+                          {alertsItems.map((item) => {
+                            const meta = getAlertReasonMeta(item.reason)
+                            return (
+                              <tr
+                                key={item.user_id}
+                                className="hover:bg-[var(--bg-row-hover)] transition-colors"
+                              >
+                                <td className="py-2.5 px-4">
+                                  <div className="font-medium text-sm text-[var(--text-primary)]">
+                                    {item.user_name}
+                                  </div>
+                                  <div className="text-[11px] text-[var(--text-secondary)]">
+                                    {item.user_email}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-4">
+                                  <Badge variant={meta.variant}>{meta.label}</Badge>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+
+                <Pagination
+                  total={alertsTotal}
+                  limit={PAGE_SIZE}
+                  offset={alertsOffset}
+                  disabled={alertsLoading}
+                  onPageChange={setAlertsOffset}
+                />
+              </CardContent>
+            </Card>
+          )}
+
+          {/* SCHEDULE TAB */}
+          {subTab === 'schedule' && (
+            <Card>
+              <CardContent className="p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <Settings2 className="w-4 h-4 text-[var(--accent-text)]" />
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                    Work Schedule Configuration
+                  </h3>
+                </div>
+
+                {scheduleLoadError && (
+                  <div className="mb-4 px-3.5 py-2.5 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
+                      <span>{scheduleLoadError}</span>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => void loadSchedule()}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+
+                {scheduleLoading ? (
+                  <div className="space-y-3">
+                    <Skeleton className="h-9 w-full" />
+                    <Skeleton className="h-9 w-full" />
+                    <Skeleton className="h-9 w-full" />
+                  </div>
+                ) : (
+                  <form onSubmit={handleRequestSaveSchedule} className="space-y-4 max-w-2xl">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                          Start time
+                        </label>
+                        <input
+                          type="time"
+                          value={formStartTime}
+                          disabled={savingSchedule}
+                          onChange={(e) => {
+                            setFormStartTime(e.target.value)
+                            setConfirmSaveOpen(false)
+                            setScheduleSaveSuccess(null)
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                          End time
+                        </label>
+                        <input
+                          type="time"
+                          value={formEndTime}
+                          disabled={savingSchedule}
+                          onChange={(e) => {
+                            setFormEndTime(e.target.value)
+                            setConfirmSaveOpen(false)
+                            setScheduleSaveSuccess(null)
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                          Grace period (minutes)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={120}
+                          step={1}
+                          value={formGraceMinutes}
+                          disabled={savingSchedule}
+                          onChange={(e) => {
+                            setFormGraceMinutes(e.target.value)
+                            setConfirmSaveOpen(false)
+                            setScheduleSaveSuccess(null)
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+                        Working days
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ISO_WEEKDAYS.map((day) => {
+                          const active = formWorkingDays.includes(day.iso)
+                          return (
+                            <button
+                              key={day.iso}
+                              type="button"
+                              disabled={savingSchedule}
+                              onClick={() => toggleWorkingDay(day.iso)}
+                              aria-pressed={active}
+                              className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold border cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                                active
+                                  ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border-[var(--accent-primary)]/40'
+                                  : 'bg-[var(--bg-app)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {day.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                          Schedule timezone
+                        </label>
+                        <select
+                          aria-label="Schedule timezone"
+                          value={formTimezone}
+                          disabled={savingSchedule}
+                          onChange={(e) => {
+                            setFormTimezone(e.target.value)
+                            setConfirmSaveOpen(false)
+                            setScheduleSaveSuccess(null)
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
+                        >
+                          {timezoneOptions.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                            Standard daily hours
+                          </label>
+                          <input
+                            type="number"
+                            min={0.5}
+                            max={24}
+                            step={0.5}
+                            value={formStandardHours}
+                            disabled={savingSchedule}
+                            onChange={(e) => {
+                              setFormStandardHours(e.target.value)
+                              setConfirmSaveOpen(false)
+                              setScheduleSaveSuccess(null)
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                            Minimum timer length (seconds)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={3600}
+                            step={1}
+                            value={formMinEntrySeconds}
+                            disabled={savingSchedule}
+                            onChange={(e) => {
+                              setFormMinEntrySeconds(e.target.value)
+                              setConfirmSaveOpen(false)
+                              setScheduleSaveSuccess(null)
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-input)] text-xs text-[var(--text-primary)] disabled:opacity-60"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {scheduleFormError && (
+                      <div className="px-3.5 py-2 rounded-[var(--radius-sm)] border border-[var(--color-danger)]/30 bg-[var(--color-danger-bg)] text-xs text-[var(--text-primary)] flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4 text-[var(--color-danger)] shrink-0" />
+                        <span>{scheduleFormError}</span>
+                      </div>
+                    )}
+
+                    {scheduleSaveSuccess && (
+                      <div className="px-3.5 py-2 rounded-[var(--radius-sm)] border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-300 flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>{scheduleSaveSuccess}</span>
+                      </div>
+                    )}
+
+                    {confirmSaveOpen ? (
+                      <div className="px-3.5 py-3 rounded-[var(--radius-sm)] border border-[var(--color-warning)]/30 bg-[var(--color-warning-bg)] text-xs text-[var(--text-primary)] space-y-2">
+                        <p>
+                          Changing the schedule recalculates past attendance reports using the new
+                          rules. Confirm saving these changes?
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={savingSchedule}
+                            onClick={() => void handleConfirmSaveSchedule()}
+                          >
+                            {savingSchedule ? 'Saving...' : 'Confirm & Save'}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={savingSchedule}
+                            onClick={() => setConfirmSaveOpen(false)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-3 pt-1">
+                        <Button type="submit" size="sm" disabled={savingSchedule}>
+                          Save Schedule
+                        </Button>
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          Changing the schedule recalculates past attendance reports.
+                        </span>
+                      </div>
+                    )}
+                  </form>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </>
       )}
     </div>

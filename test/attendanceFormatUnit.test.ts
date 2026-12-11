@@ -6,7 +6,10 @@ import {
   getAttendanceStatusMeta,
   getCurrentMonthInTimezone,
   getSupportedTimezones,
-  getTodayInTimezone
+  getTimezoneSelectOptions,
+  getTodayInTimezone,
+  INDIA_TIMEZONE_LABEL,
+  normalizeAttendanceTimezone
 } from '../src/shared/attendanceFormat'
 
 describe('attendanceFormat helpers', () => {
@@ -84,5 +87,32 @@ describe('attendanceFormat helpers', () => {
     expect(getAlertReasonMeta('incomplete').label).toBe('Incomplete')
     expect(getAlertReasonMeta('not_checked_in').label).toBe('Not checked in')
     expect(getSupportedTimezones().length).toBeGreaterThan(0)
+  })
+
+  it('builds timezone select options with Asia/Kolkata first, UTC kept, Asia/Calcutta normalized, and missing saved/current values included', () => {
+    expect(normalizeAttendanceTimezone('Asia/Calcutta')).toBe('Asia/Kolkata')
+    expect(normalizeAttendanceTimezone('  Asia/Kolkata  ')).toBe('Asia/Kolkata')
+
+    const opts = getTimezoneSelectOptions('Asia/Kolkata', 'Asia/Kolkata', [
+      'Asia/Calcutta',
+      'UTC',
+      'America/New_York',
+      'Asia/Kolkata'
+    ])
+    expect(opts[0]).toEqual({ value: 'Asia/Kolkata', label: INDIA_TIMEZONE_LABEL })
+    expect(opts.filter((o) => o.value === 'Asia/Kolkata')).toHaveLength(1)
+    expect(opts.some((o) => o.value === 'Asia/Calcutta')).toBe(false)
+    expect(opts.some((o) => o.value === 'UTC')).toBe(true)
+
+    // Saved value missing from the supported list is still included
+    const withCustom = getTimezoneSelectOptions('Custom/SavedZone', 'Custom/PickedZone', [
+      'UTC',
+      'America/New_York'
+    ])
+    expect(withCustom.some((o) => o.value === 'Custom/SavedZone')).toBe(true)
+    expect(withCustom.some((o) => o.value === 'Custom/PickedZone')).toBe(true)
+
+    // Normalized saved Asia/Calcutta selects Asia/Kolkata
+    expect(normalizeAttendanceTimezone('Asia/Calcutta')).toBe(opts[0].value)
   })
 })
