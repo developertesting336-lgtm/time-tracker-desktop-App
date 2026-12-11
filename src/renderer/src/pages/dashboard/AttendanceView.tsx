@@ -74,6 +74,7 @@ const EMPTY_SUMMARY: DailyAttendanceSummary = {
   incomplete: 0,
   off_day: 0,
   early_arrival: 0,
+  checked_in: 0,
   total: 0
 }
 
@@ -600,7 +601,7 @@ export function AttendanceView(): React.JSX.Element {
                       Present
                     </div>
                     <div className="text-lg font-bold text-emerald-300 mt-1 tabular-nums">
-                      {dailySummary.present}
+                      {dailySummary.checked_in ?? dailySummary.present}
                     </div>
                   </CardContent>
                 </Card>

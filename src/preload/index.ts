@@ -677,6 +677,7 @@ export interface DailyAttendanceSummary {
   incomplete: number
   off_day: number
   early_arrival?: number
+  checked_in?: number
   total: number
 }
 
