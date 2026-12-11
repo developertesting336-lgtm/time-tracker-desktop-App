@@ -819,6 +819,13 @@ if (!gotSingleInstanceLock) {
       if (typeof s.start_time !== 'string' || typeof s.end_time !== 'string') {
         throw new Error('start_time and end_time are required')
       }
+      const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/
+      if (!TIME_REGEX.test(s.start_time) || !TIME_REGEX.test(s.end_time)) {
+        throw new Error('start_time and end_time must be in HH:MM format')
+      }
+      if (s.start_time >= s.end_time) {
+        throw new Error('start_time must be earlier than end_time')
+      }
       if (typeof s.grace_minutes !== 'number' || !Number.isFinite(s.grace_minutes)) {
         throw new Error('grace_minutes must be a finite number')
       }
