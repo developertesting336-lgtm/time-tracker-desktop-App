@@ -1,5 +1,9 @@
 import React from 'react'
-import { getPaginationRange, PAGE_SIZE } from '../../../../shared/paginationUtils'
+import {
+  getPaginationButtonStates,
+  getPaginationRange,
+  PAGE_SIZE
+} from '../../../../shared/paginationUtils'
 import { Button } from './Button'
 
 interface PaginationProps {
@@ -20,8 +24,7 @@ export function Pagination({
   if (total <= limit) return null
 
   const { start, end, currentPage, totalPages } = getPaginationRange(total, limit, offset)
-  const canPrev = !disabled && offset > 0
-  const canNext = !disabled && offset + limit < total
+  const { canPrev, canNext } = getPaginationButtonStates(total, limit, offset, disabled)
 
   return (
     <div className="border-t border-[var(--border-subtle)] px-4 py-3 flex flex-wrap items-center justify-between gap-3">

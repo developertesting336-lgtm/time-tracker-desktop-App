@@ -29,9 +29,10 @@ import { AccountBlockedPage } from './pages/AccountBlockedPage'
 import { OverviewView } from './pages/dashboard/OverviewView'
 import { TasksView } from './pages/dashboard/TasksView'
 import { ProjectsManageView } from './pages/dashboard/ProjectsManageView'
+import { AttendanceView } from './pages/dashboard/AttendanceView'
 import { SuperAdminDashboard } from './pages/superadmin/SuperAdminDashboard'
 
-type AdminSubSection = 'overview' | 'projects' | 'tasks'
+type AdminSubSection = 'overview' | 'projects' | 'tasks' | 'attendance'
 
 function App(): React.JSX.Element {
   // 1. Navigation state
@@ -671,6 +672,9 @@ function App(): React.JSX.Element {
     (authStatus.user?.role === 'admin' || authStatus.user?.role === 'manager')
   const isSuperAdmin =
     Boolean(authStatus.authenticated) && authStatus.user?.role === 'super_admin'
+  const canViewAttendance =
+    Boolean(authStatus.authenticated) &&
+    (authStatus.user?.role === 'admin' || authStatus.user?.role === 'super_admin')
   const effectiveTab: NavTab =
     (currentTab === 'admin' && !isAdminOrManager) ||
     (currentTab === 'superadmin' && !isSuperAdmin)
@@ -734,8 +738,9 @@ function App(): React.JSX.Element {
               [
                 { id: 'overview', label: 'Overview & Activity' },
                 { id: 'projects', label: 'Projects' },
-                { id: 'tasks', label: 'Tasks' }
-              ] as const
+                { id: 'tasks', label: 'Tasks' },
+                ...(canViewAttendance ? [{ id: 'attendance', label: 'Attendance' }] : [])
+              ] as Array<{ id: AdminSubSection; label: string }>
             ).map((s) => (
               <button
                 key={s.id}
@@ -755,6 +760,7 @@ function App(): React.JSX.Element {
           {adminSection === 'overview' && <OverviewView authStatus={authStatus} />}
           {adminSection === 'projects' && <ProjectsManageView authStatus={authStatus} />}
           {adminSection === 'tasks' && <TasksView authStatus={authStatus} />}
+          {adminSection === 'attendance' && canViewAttendance && <AttendanceView />}
         </div>
       )}
 

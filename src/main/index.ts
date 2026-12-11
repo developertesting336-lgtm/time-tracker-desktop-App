@@ -58,6 +58,17 @@ import {
   getMyProjectSummary
 } from './services/projectsAdminService'
 import {
+  assertAttendanceRole,
+  getAttendanceAlerts,
+  getAttendanceAlertsSummary,
+  getAttendanceSchedule,
+  getDailyAttendance,
+  getMonthlyAttendance,
+  updateAttendanceSchedule,
+  type AttendanceStatus,
+  type UpdateAttendanceScheduleInput
+} from './services/attendanceService'
+import {
   initInputTracker,
   shutdownInputTracker,
   getInputStatus,
@@ -774,6 +785,154 @@ if (!gotSingleInstanceLock) {
         throw new Error('userId is required')
       }
       return adminRemoveProjectMember(projectId, userId)
+    })
+
+    // -----------------------------------------------------------
+    // Attendance Management IPC Handlers
+    // -----------------------------------------------------------
+    const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/
+    const MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/
+    const ATTENDANCE_STATUSES = new Set<AttendanceStatus>([
+      'off_day',
+      'future',
+      'absent',
+      'not_checked_in',
+      'in_progress',
+      'incomplete',
+      'present',
+      'late',
+      'early_departure',
+      'late_early'
+    ])
+
+    handleIpc('attendance:getSchedule', async () => {
+      assertAttendanceRole(getAuthStatus(), ['super_admin', 'admin'])
+      return getAttendanceSchedule()
+    })
+
+    handleIpc('attendance:updateSchedule', async (_event, input: unknown) => {
+      assertAttendanceRole(getAuthStatus(), ['super_admin', 'admin'])
+      if (!input || typeof input !== 'object') {
+        throw new Error('Schedule payload is required')
+      }
+      const s = input as Record<string, unknown>
+      if (typeof s.start_time !== 'string' || typeof s.end_time !== 'string') {
+        throw new Error('start_time and end_time are required')
+      }
+      const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/
+      if (!TIME_REGEX.test(s.start_time) || !TIME_REGEX.test(s.end_time)) {
+        throw new Error('start_time and end_time must be in HH:MM format')
+      }
+      if (s.start_time >= s.end_time) {
+        throw new Error('start_time must be earlier than end_time')
+      }
+      if (typeof s.grace_minutes !== 'number' || !Number.isFinite(s.grace_minutes)) {
+        throw new Error('grace_minutes must be a finite number')
+      }
+      if (
+        !Array.isArray(s.working_days) ||
+        s.working_days.some((d) => typeof d !== 'number' || !Number.isInteger(d))
+      ) {
+        throw new Error('working_days must be an array of integers')
+      }
+      if (typeof s.timezone !== 'string' || s.timezone.trim().length === 0) {
+        throw new Error('timezone is required')
+      }
+      if (typeof s.standard_daily_minutes !== 'number' || !Number.isFinite(s.standard_daily_minutes)) {
+        throw new Error('standard_daily_minutes must be a finite number')
+      }
+      if (typeof s.min_entry_seconds !== 'number' || !Number.isFinite(s.min_entry_seconds)) {
+        throw new Error('min_entry_seconds must be a finite number')
+      }
+      return updateAttendanceSchedule({
+        start_time: s.start_time,
+        end_time: s.end_time,
+        grace_minutes: s.grace_minutes,
+        working_days: s.working_days as number[],
+        timezone: s.timezone,
+        standard_daily_minutes: s.standard_daily_minutes,
+        min_entry_seconds: s.min_entry_seconds
+      } as UpdateAttendanceScheduleInput)
+    })
+
+    handleIpc('attendance:daily', async (_event, filter: unknown) => {
+      assertAttendanceRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      if (f.date !== undefined && f.date !== '' && (typeof f.date !== 'string' || !DATE_REGEX.test(f.date))) {
+        throw new Error('Invalid date (expected YYYY-MM-DD)')
+      }
+      if (f.status !== undefined && (typeof f.status !== 'string' || !ATTENDANCE_STATUSES.has(f.status as AttendanceStatus))) {
+        throw new Error('Invalid attendance status')
+      }
+      if (f.q !== undefined && typeof f.q !== 'string') {
+        throw new Error('Invalid search query')
+      }
+      if (f.limit !== undefined && (typeof f.limit !== 'number' || !Number.isFinite(f.limit))) {
+        throw new Error('Invalid limit')
+      }
+      if (f.offset !== undefined && (typeof f.offset !== 'number' || !Number.isFinite(f.offset))) {
+        throw new Error('Invalid offset')
+      }
+      return getDailyAttendance({
+        date: typeof f.date === 'string' && f.date !== '' ? f.date : undefined,
+        status: typeof f.status === 'string' ? (f.status as AttendanceStatus) : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('attendance:monthly', async (_event, filter: unknown) => {
+      assertAttendanceRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      if (f.month !== undefined && f.month !== '' && (typeof f.month !== 'string' || !MONTH_REGEX.test(f.month))) {
+        throw new Error('Invalid month (expected YYYY-MM)')
+      }
+      if (f.q !== undefined && typeof f.q !== 'string') {
+        throw new Error('Invalid search query')
+      }
+      if (f.limit !== undefined && (typeof f.limit !== 'number' || !Number.isFinite(f.limit))) {
+        throw new Error('Invalid limit')
+      }
+      if (f.offset !== undefined && (typeof f.offset !== 'number' || !Number.isFinite(f.offset))) {
+        throw new Error('Invalid offset')
+      }
+      return getMonthlyAttendance({
+        month: typeof f.month === 'string' && f.month !== '' ? f.month : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('attendance:alerts', async (_event, filter: unknown) => {
+      assertAttendanceRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      if (f.date !== undefined && f.date !== '' && (typeof f.date !== 'string' || !DATE_REGEX.test(f.date))) {
+        throw new Error('Invalid date (expected YYYY-MM-DD)')
+      }
+      if (f.limit !== undefined && (typeof f.limit !== 'number' || !Number.isFinite(f.limit))) {
+        throw new Error('Invalid limit')
+      }
+      if (f.offset !== undefined && (typeof f.offset !== 'number' || !Number.isFinite(f.offset))) {
+        throw new Error('Invalid offset')
+      }
+      return getAttendanceAlerts({
+        date: typeof f.date === 'string' && f.date !== '' ? f.date : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('attendance:alertsSummary', async (_event, filter: unknown) => {
+      assertAttendanceRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      if (f.date !== undefined && f.date !== '' && (typeof f.date !== 'string' || !DATE_REGEX.test(f.date))) {
+        throw new Error('Invalid date (expected YYYY-MM-DD)')
+      }
+      return getAttendanceAlertsSummary({
+        date: typeof f.date === 'string' && f.date !== '' ? f.date : undefined
+      })
     })
 
     // Hook blocked & re-login lifecycle across timer, sync, and screenshot services
