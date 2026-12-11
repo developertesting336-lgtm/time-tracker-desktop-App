@@ -780,6 +780,12 @@ export function AttendanceView(): React.JSX.Element {
                                         early
                                       </div>
                                     )}
+                                    {(row.late_minutes ?? 0) > 0 && (
+                                      <div className="text-[11px] text-amber-300">
+                                        {formatAttendanceDuration((row.late_minutes ?? 0) * 60_000)}{' '}
+                                        late
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-3 tabular-nums whitespace-nowrap text-[var(--text-primary)]">
                                     {formatTimeInTimezone(row.last_check_out, scheduleTz)}
