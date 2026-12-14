@@ -770,6 +770,200 @@ export interface AttendanceAlertsSummaryResponse {
   count: number
 }
 
+export interface AnalyticsProductivityFilter {
+  from?: string
+  to?: string
+  q?: string
+  sort?: 'duration_desc' | 'duration_asc' | 'name_asc'
+  limit?: number
+  offset?: number
+}
+
+export interface AnalyticsProductivityItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  total_duration_ms: number
+  entries_count: number
+  active_days: number
+  overtime_ms: number
+  has_input_data: boolean
+  activity_score: number | null
+}
+
+export interface AnalyticsProductivityResponse {
+  from: string
+  to: string
+  timezone: string
+  activity_score_label: string
+  total: number
+  limit: number
+  offset: number
+  summary: {
+    total_duration_ms: number
+    overtime_ms: number
+    avg_activity_score: number | null
+  }
+  items: AnalyticsProductivityItem[]
+}
+
+export interface AnalyticsCompareFilter {
+  user_ids: string[]
+  from?: string
+  to?: string
+}
+
+export interface AnalyticsCompareUser {
+  user_id: string
+  user_name: string
+  user_email: string
+  total_duration_ms: number
+  overtime_ms: number
+  days_present: number
+  late_days: number
+  absences: number
+  has_input_data: boolean
+  activity_score: number | null
+}
+
+export interface AnalyticsCompareResponse {
+  from: string
+  to: string
+  timezone: string
+  activity_score_label: string
+  users: AnalyticsCompareUser[]
+}
+
+export interface AnalyticsBaseFilter {
+  from?: string
+  to?: string
+  q?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AnalyticsWorkloadItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  total_duration_ms: number
+  expected_ms: number
+  utilization_pct: number
+  status: 'overloaded' | 'normal'
+}
+
+export interface AnalyticsWorkloadResponse {
+  from: string
+  to: string
+  timezone: string
+  overload_threshold_pct: number
+  total: number
+  limit: number
+  offset: number
+  summary: {
+    total_users: number
+    overloaded_count: number
+    normal_count: number
+    avg_utilization: number
+  }
+  items: AnalyticsWorkloadItem[]
+}
+
+export interface AnalyticsOvertimeItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  total_duration_ms: number
+  regular_ms: number
+  overtime_ms: number
+  overtime_days: number
+}
+
+export interface AnalyticsOvertimeResponse {
+  from: string
+  to: string
+  timezone: string
+  total: number
+  limit: number
+  offset: number
+  summary: {
+    total_overtime_ms: number
+    users_with_overtime: number
+  }
+  items: AnalyticsOvertimeItem[]
+}
+
+export interface AnalyticsWeeklyFilter {
+  from?: string
+  to?: string
+  user_id?: string
+  limit?: number
+  offset?: number
+}
+
+export interface AnalyticsWeeklyItem {
+  week_start: string
+  week_end: string
+  partial: boolean
+  total_duration_ms: number
+  entries_count: number
+  active_users: number
+  has_input_data: boolean
+  activity_score: number | null
+}
+
+export interface AnalyticsWeeklyResponse {
+  from: string
+  to: string
+  timezone: string
+  activity_score_label: string
+  total: number
+  limit: number
+  offset: number
+  weeks: AnalyticsWeeklyItem[]
+}
+
+export interface AnalyticsMonthlyMonth {
+  month: string
+  from: string
+  to: string
+  partial: boolean
+  total_duration_ms: number
+  overtime_ms: number
+  days_present: number
+  late_days: number
+  absences: number
+}
+
+export interface AnalyticsMonthlyItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  total_duration_ms: number
+  overtime_ms: number
+  days_present: number
+  late_days: number
+  absences: number
+}
+
+export interface AnalyticsMonthlyResponse {
+  from: string
+  to: string
+  timezone: string
+  total: number
+  limit: number
+  offset: number
+  months: AnalyticsMonthlyMonth[]
+  items: AnalyticsMonthlyItem[]
+  summary: {
+    total_duration_ms: number
+    overtime_ms: number
+    days_present: number
+    late_days: number
+    absences: number
+  }
+}
+
 export interface CreateTaskInput {
   project_id: string
   assignee_id: string
@@ -1044,6 +1238,17 @@ export interface Api {
     alertsSummary: (
       filter?: AttendanceAlertsSummaryFilter
     ) => Promise<AttendanceAlertsSummaryResponse>
+  }
+
+  analytics: {
+    productivity: (
+      filter?: AnalyticsProductivityFilter
+    ) => Promise<AnalyticsProductivityResponse>
+    compare: (filter: AnalyticsCompareFilter) => Promise<AnalyticsCompareResponse>
+    workload: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsWorkloadResponse>
+    overtime: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsOvertimeResponse>
+    weekly: (filter?: AnalyticsWeeklyFilter) => Promise<AnalyticsWeeklyResponse>
+    monthly: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsMonthlyResponse>
   }
 
   diagnostics: {

@@ -69,6 +69,15 @@ import {
   type UpdateAttendanceScheduleInput
 } from './services/attendanceService'
 import {
+  assertAnalyticsRole,
+  getAnalyticsCompare,
+  getAnalyticsMonthly,
+  getAnalyticsOvertime,
+  getAnalyticsProductivity,
+  getAnalyticsWeekly,
+  getAnalyticsWorkload
+} from './services/analyticsService'
+import {
   initInputTracker,
   shutdownInputTracker,
   getInputStatus,
@@ -932,6 +941,107 @@ if (!gotSingleInstanceLock) {
       }
       return getAttendanceAlertsSummary({
         date: typeof f.date === 'string' && f.date !== '' ? f.date : undefined
+      })
+    })
+
+    // --- Advanced Admin Analytics ---
+    const validateAnalyticsDateRange = (f: Record<string, unknown>): void => {
+      if (f.from !== undefined && f.from !== '' && (typeof f.from !== 'string' || !DATE_REGEX.test(f.from))) {
+        throw new Error('Invalid from date (expected YYYY-MM-DD)')
+      }
+      if (f.to !== undefined && f.to !== '' && (typeof f.to !== 'string' || !DATE_REGEX.test(f.to))) {
+        throw new Error('Invalid to date (expected YYYY-MM-DD)')
+      }
+      if (f.limit !== undefined && (typeof f.limit !== 'number' || !Number.isFinite(f.limit))) {
+        throw new Error('Invalid limit')
+      }
+      if (f.offset !== undefined && (typeof f.offset !== 'number' || !Number.isFinite(f.offset))) {
+        throw new Error('Invalid offset')
+      }
+    }
+
+    handleIpc('analytics:productivity', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      const sort =
+        f.sort === 'duration_desc' || f.sort === 'duration_asc' || f.sort === 'name_asc'
+          ? f.sort
+          : undefined
+      return getAnalyticsProductivity({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        sort,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('analytics:compare', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      if (!Array.isArray(f.user_ids) || f.user_ids.length < 2) {
+        throw new Error('Select at least 2 users to compare')
+      }
+      const userIds = f.user_ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      return getAnalyticsCompare({
+        user_ids: userIds,
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined
+      })
+    })
+
+    handleIpc('analytics:workload', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      return getAnalyticsWorkload({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('analytics:overtime', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      return getAnalyticsOvertime({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('analytics:weekly', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      return getAnalyticsWeekly({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined,
+        user_id: typeof f.user_id === 'string' && f.user_id !== '' ? f.user_id : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    handleIpc('analytics:monthly', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      return getAnalyticsMonthly({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
       })
     })
 
