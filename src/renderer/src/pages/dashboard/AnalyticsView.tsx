@@ -8,7 +8,8 @@ import {
   RefreshCw,
   Search,
   TrendingUp,
-  Users
+  Users,
+  X
 } from 'lucide-react'
 import type {
   AnalyticsCompareUser,
@@ -20,12 +21,18 @@ import type {
   AnalyticsWorkloadItem
 } from '../../../../preload'
 import {
+  MAX_COMPARE_USERS,
+  addCompareSelection,
+  filterCompareCandidates,
   formatActivityScore,
   formatAnalyticsDuration,
   getAnalyticsDateRangeForPreset,
+  getNextHighlightIndex,
   getWorkloadStatusMeta,
+  removeCompareSelection,
   validateAnalyticsCustomRange,
-  type AnalyticsDatePreset
+  type AnalyticsDatePreset,
+  type CompareUserOption
 } from '../../../../shared/analyticsUtils'
 import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import { PAGE_SIZE } from '../../../../shared/paginationUtils'
@@ -70,11 +77,25 @@ export function AnalyticsView(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const reqIdRef = useRef(0)
 
-  // User directory for Comparison & Weekly filter
-  const [directoryUsers, setDirectoryUsers] = useState<
-    Array<{ user_id: string; user_name: string; user_email: string }>
-  >([])
-  const [compareIds, setCompareIds] = useState<string[]>([])
+  // User directory for Weekly filter (lazy-loaded only when Weekly tab opens)
+  const [directoryUsers, setDirectoryUsers] = useState<CompareUserOption[]>([])
+  const weeklyDirLoadedRef = useRef(false)
+
+  // Searchable multi-select picker state for Comparison
+  const [selectedCompareUsers, setSelectedCompareUsers] = useState<CompareUserOption[]>([])
+  const compareIds = useMemo(
+    () => selectedCompareUsers.map((u) => u.user_id),
+    [selectedCompareUsers]
+  )
+  const [compareSearchInput, setCompareSearchInput] = useState('')
+  const [debouncedCompareSearch, setDebouncedCompareSearch] = useState('')
+  const [compareDropdownOpen, setCompareDropdownOpen] = useState(false)
+  const [compareCandidatesRaw, setCompareCandidatesRaw] = useState<CompareUserOption[]>([])
+  const [compareSearching, setCompareSearching] = useState(false)
+  const [compareHighlightIndex, setCompareHighlightIndex] = useState(-1)
+  const compareSearchReqRef = useRef(0)
+  const comparePickerRef = useRef<HTMLDivElement | null>(null)
+
   const [weeklyUserId, setWeeklyUserId] = useState<string>('')
 
   // Productivity state
@@ -144,22 +165,42 @@ export function AnalyticsView(): React.JSX.Element {
     return { valid: true as const, error: null, from: r.from, to: r.to }
   }, [preset, customFrom, customTo])
 
-  // Load user directory once for Comparison and Weekly filters
+  // Debounce comparison picker search (~300ms)
   useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedCompareSearch(compareSearchInput.trim())
+    }, 300)
+    return () => clearTimeout(t)
+  }, [compareSearchInput])
+
+  // Close comparison dropdown on outside click
+  useEffect(() => {
+    if (!compareDropdownOpen) return
+    const handlePointerDown = (e: MouseEvent): void => {
+      if (comparePickerRef.current && !comparePickerRef.current.contains(e.target as Node)) {
+        setCompareDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [compareDropdownOpen])
+
+  // Lazy-load Weekly employee filter only when Weekly tab is opened (never on mount)
+  useEffect(() => {
+    if (subTab !== 'weekly' || weeklyDirLoadedRef.current) return
     let active = true
     window.api.analytics
-      .productivity({ limit: 100, offset: 0 })
+      .productivity({ sort: 'name_asc', limit: 100, offset: 0 })
       .then((res) => {
         if (!active) return
-        const users = res.items.map((u) => ({
-          user_id: u.user_id,
-          user_name: u.user_name,
-          user_email: u.user_email
-        }))
-        setDirectoryUsers(users)
-        if (users.length >= 2) {
-          setCompareIds((prev) => (prev.length >= 2 ? prev : [users[0].user_id, users[1].user_id]))
-        }
+        weeklyDirLoadedRef.current = true
+        setDirectoryUsers(
+          res.items.map((u) => ({
+            user_id: u.user_id,
+            user_name: u.user_name,
+            user_email: u.user_email
+          }))
+        )
       })
       .catch(() => {
         // Non-blocking directory load
@@ -167,7 +208,48 @@ export function AnalyticsView(): React.JSX.Element {
     return () => {
       active = false
     }
-  }, [])
+  }, [subTab])
+
+  // Fetch comparison picker options ONLY when dropdown is open or debounced search changes while open
+  useEffect(() => {
+    if (subTab !== 'comparison' || !compareDropdownOpen) return
+    const myReq = ++compareSearchReqRef.current
+    let cancelled = false
+
+    void Promise.resolve().then(async () => {
+      if (cancelled || compareSearchReqRef.current !== myReq) return
+      setCompareSearching(true)
+      try {
+        // Omit from/to so the server's default 30-day window is used; date preset changes do not clear selected users.
+        const res = await window.api.analytics.productivity({
+          q: debouncedCompareSearch || undefined,
+          sort: 'name_asc',
+          limit: 20,
+          offset: 0
+        })
+        if (cancelled || compareSearchReqRef.current !== myReq) return
+        setCompareCandidatesRaw(
+          res.items.map((u) => ({
+            user_id: u.user_id,
+            user_name: u.user_name,
+            user_email: u.user_email
+          }))
+        )
+        setCompareHighlightIndex(0)
+      } catch {
+        if (cancelled || compareSearchReqRef.current !== myReq) return
+        setCompareCandidatesRaw([])
+      } finally {
+        if (!cancelled && compareSearchReqRef.current === myReq) {
+          setCompareSearching(false)
+        }
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [subTab, compareDropdownOpen, debouncedCompareSearch])
 
   const loadCurrentTab = useCallback(async () => {
     const myReq = ++reqIdRef.current
@@ -294,14 +376,52 @@ export function AnalyticsView(): React.JSX.Element {
     }
   }
 
-  const toggleCompareUser = (userId: string): void => {
-    setCompareIds((prev) => {
-      if (prev.includes(userId)) {
-        return prev.filter((id) => id !== userId)
+  const isAtMaxCompare = selectedCompareUsers.length >= MAX_COMPARE_USERS
+  const compareDropdownOptions = useMemo(
+    () =>
+      filterCompareCandidates(
+        compareCandidatesRaw,
+        compareIds,
+        debouncedCompareSearch ? 15 : 10
+      ),
+    [compareCandidatesRaw, compareIds, debouncedCompareSearch]
+  )
+
+  const handleAddCompareUser = (candidate: CompareUserOption): void => {
+    setSelectedCompareUsers((prev) => addCompareSelection(prev, candidate, MAX_COMPARE_USERS))
+    setCompareHighlightIndex(0)
+  }
+
+  const handleRemoveCompareUser = (userId: string): void => {
+    setSelectedCompareUsers((prev) => removeCompareSelection(prev, userId))
+  }
+
+  const handleCompareKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.key === 'Escape') {
+      setCompareDropdownOpen(false)
+      return
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (!compareDropdownOpen) {
+        setCompareDropdownOpen(true)
+        return
       }
-      if (prev.length >= 10) return prev
-      return [...prev, userId]
-    })
+      setCompareHighlightIndex((prev) =>
+        getNextHighlightIndex(prev, compareDropdownOptions.length, e.key as 'ArrowDown' | 'ArrowUp')
+      )
+      return
+    }
+    if (e.key === 'Enter' && compareDropdownOpen && !isAtMaxCompare) {
+      const target =
+        compareHighlightIndex >= 0 && compareHighlightIndex < compareDropdownOptions.length
+          ? compareDropdownOptions[compareHighlightIndex]
+          : compareDropdownOptions[0]
+      if (target) {
+        e.preventDefault()
+        handleAddCompareUser(target)
+      }
+    }
   }
 
   const activeTotal =
@@ -755,33 +875,117 @@ export function AnalyticsView(): React.JSX.Element {
       {!loading && !error && subTab === 'comparison' && (
         <div className="space-y-4">
           <Card>
-            <CardContent className="p-3 space-y-2">
+            <CardContent className="p-3 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[var(--text-primary)] flex items-center gap-1.5">
                   <GitCompare className="w-3.5 h-3.5" /> Select 2 to 10 Employees to Compare
                 </span>
-                <span className="text-[var(--text-muted)]">{compareIds.length} selected</span>
+                <span className="text-[var(--text-muted)]">
+                  {selectedCompareUsers.length} of {MAX_COMPARE_USERS} selected
+                </span>
               </div>
-              <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-                {directoryUsers.map((u) => {
-                  const selected = compareIds.includes(u.user_id)
-                  return (
-                    <button
+
+              {/* Selected removable chips (names kept in state across searches) */}
+              {selectedCompareUsers.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedCompareUsers.map((u) => (
+                    <span
                       key={u.user_id}
-                      type="button"
-                      onClick={() => toggleCompareUser(u.user_id)}
-                      className={`px-2.5 py-1 rounded-[var(--radius-sm)] text-xs cursor-pointer border transition-colors ${
-                        selected
-                          ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border-[var(--accent-primary)]/40 font-medium'
-                          : 'bg-[var(--bg-app)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
-                      }`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] text-xs bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40 font-medium"
                     >
-                      {u.user_name}
-                    </button>
-                  )
-                })}
+                      <span>{u.user_name}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCompareUser(u.user_id)}
+                        aria-label={`Remove ${u.user_name}`}
+                        className="p-0.5 rounded hover:bg-[var(--accent-primary)]/20 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Searchable dropdown picker */}
+              <div ref={comparePickerRef} className="relative max-w-md">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={compareSearchInput}
+                    disabled={isAtMaxCompare}
+                    onFocus={() => {
+                      if (!isAtMaxCompare) setCompareDropdownOpen(true)
+                    }}
+                    onClick={() => {
+                      if (!isAtMaxCompare) setCompareDropdownOpen(true)
+                    }}
+                    onChange={(e) => {
+                      setCompareSearchInput(e.target.value)
+                      if (!compareDropdownOpen) setCompareDropdownOpen(true)
+                    }}
+                    onKeyDown={handleCompareKeyDown}
+                    placeholder={
+                      isAtMaxCompare
+                        ? 'Maximum 10 employees selected'
+                        : 'Search employee by name or email...'
+                    }
+                    aria-label="Search employees to compare"
+                    aria-expanded={compareDropdownOpen}
+                    role="combobox"
+                    aria-autocomplete="list"
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded-[var(--radius-sm)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent-primary)] disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                </div>
+
+                {compareDropdownOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Employee search results"
+                    className="absolute z-20 mt-1 w-full max-h-60 overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-lg py-1"
+                  >
+                    {compareSearching ? (
+                      <div className="px-3 py-2 text-xs text-[var(--text-muted)]">
+                        Searching employees...
+                      </div>
+                    ) : compareDropdownOptions.length === 0 ? (
+                      <div className="px-3 py-2 text-xs text-[var(--text-muted)]">
+                        No matching unselected employees.
+                      </div>
+                    ) : (
+                      compareDropdownOptions.map((u, idx) => {
+                        const highlighted = idx === compareHighlightIndex
+                        return (
+                          <button
+                            key={u.user_id}
+                            type="button"
+                            role="option"
+                            aria-selected={highlighted}
+                            disabled={isAtMaxCompare}
+                            onMouseEnter={() => setCompareHighlightIndex(idx)}
+                            onClick={() => handleAddCompareUser(u)}
+                            className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                              highlighted
+                                ? 'bg-[var(--bg-hover)] text-[var(--text-primary)]'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <span className="font-medium text-[var(--text-primary)] truncate">
+                              {u.user_name}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-muted)] truncate">
+                              {u.user_email}
+                            </span>
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
+                )}
               </div>
-              {compareIds.length < 2 && (
+
+              {selectedCompareUsers.length < 2 && (
                 <p className="text-xs text-[var(--warning-text)]">
                   Select at least 2 employees to run a comparison.
                 </p>

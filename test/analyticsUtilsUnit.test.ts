@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   ANALYTICS_MAX_RANGE_DAYS,
+  MAX_COMPARE_USERS,
+  addCompareSelection,
+  filterCompareCandidates,
   formatActivityScore,
   formatAnalyticsDuration,
   getAnalyticsDateRangeForPreset,
+  getNextHighlightIndex,
   getWorkloadStatusMeta,
-  validateAnalyticsCustomRange
+  removeCompareSelection,
+  validateAnalyticsCustomRange,
+  type CompareUserOption
 } from '../src/shared/analyticsUtils'
 
 describe('analyticsUtils unit', () => {
@@ -47,5 +53,44 @@ describe('analyticsUtils unit', () => {
 
     expect(getWorkloadStatusMeta('overloaded')).toEqual({ label: 'Overloaded', variant: 'danger' })
     expect(getWorkloadStatusMeta('normal')).toEqual({ label: 'Normal', variant: 'success' })
+  })
+
+  it('filters compare candidates, enforces max 10, removes selections, and computes keyboard highlight', () => {
+    const all: CompareUserOption[] = Array.from({ length: 15 }, (_, i) => ({
+      user_id: `u-${i}`,
+      user_name: `User ${i}`,
+      user_email: `u${i}@example.com`
+    }))
+
+    // Excludes already selected and caps at 10 for empty search
+    const filtered10 = filterCompareCandidates(all, ['u-0', 'u-2'], 10)
+    expect(filtered10).toHaveLength(10)
+    expect(filtered10.some((u) => u.user_id === 'u-0' || u.user_id === 'u-2')).toBe(false)
+
+    // Non-empty search cap (e.g. 15)
+    const filtered15 = filterCompareCandidates(all, ['u-1'], 15)
+    expect(filtered15).toHaveLength(14)
+
+    // Add up to MAX_COMPARE_USERS (10) without duplicates
+    let selected: CompareUserOption[] = []
+    for (let i = 0; i < 12; i += 1) {
+      selected = addCompareSelection(selected, all[i], MAX_COMPARE_USERS)
+    }
+    expect(selected).toHaveLength(10)
+    // Duplicate ignored
+    selected = addCompareSelection(selected, all[0], MAX_COMPARE_USERS)
+    expect(selected).toHaveLength(10)
+
+    // Remove keeps others intact
+    selected = removeCompareSelection(selected, 'u-3')
+    expect(selected).toHaveLength(9)
+    expect(selected.some((u) => u.user_id === 'u-3')).toBe(false)
+
+    // Keyboard highlight navigation
+    expect(getNextHighlightIndex(-1, 0, 'ArrowDown')).toBe(-1)
+    expect(getNextHighlightIndex(-1, 3, 'ArrowDown')).toBe(0)
+    expect(getNextHighlightIndex(2, 3, 'ArrowDown')).toBe(0)
+    expect(getNextHighlightIndex(-1, 3, 'ArrowUp')).toBe(2)
+    expect(getNextHighlightIndex(0, 3, 'ArrowUp')).toBe(2)
   })
 })

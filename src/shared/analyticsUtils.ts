@@ -3,7 +3,52 @@ import { formatLocalYyyyMmDd } from './breakdownDateUtils'
 export type AnalyticsDatePreset = '7d' | '30d' | 'this_month' | 'custom'
 
 export const ANALYTICS_MAX_RANGE_DAYS = 92
+export const MAX_COMPARE_USERS = 10
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/
+
+export interface CompareUserOption {
+  user_id: string
+  user_name: string
+  user_email: string
+}
+
+export function filterCompareCandidates(
+  candidates: CompareUserOption[],
+  selectedIds: string[],
+  limit: number = 10
+): CompareUserOption[] {
+  const selectedSet = new Set(selectedIds)
+  return candidates.filter((u) => !selectedSet.has(u.user_id)).slice(0, Math.max(0, limit))
+}
+
+export function addCompareSelection(
+  selected: CompareUserOption[],
+  candidate: CompareUserOption,
+  max: number = MAX_COMPARE_USERS
+): CompareUserOption[] {
+  if (selected.length >= max) return selected
+  if (selected.some((u) => u.user_id === candidate.user_id)) return selected
+  return [...selected, candidate]
+}
+
+export function removeCompareSelection(
+  selected: CompareUserOption[],
+  userId: string
+): CompareUserOption[] {
+  return selected.filter((u) => u.user_id !== userId)
+}
+
+export function getNextHighlightIndex(
+  currentIndex: number,
+  itemCount: number,
+  key: 'ArrowDown' | 'ArrowUp'
+): number {
+  if (itemCount <= 0) return -1
+  if (key === 'ArrowDown') {
+    return currentIndex < 0 ? 0 : (currentIndex + 1) % itemCount
+  }
+  return currentIndex <= 0 ? itemCount - 1 : currentIndex - 1
+}
 
 export function getAnalyticsDateRangeForPreset(
   preset: Exclude<AnalyticsDatePreset, 'custom'>,
