@@ -70,6 +70,7 @@ import {
 } from './services/attendanceService'
 import {
   assertAnalyticsRole,
+  getAnalyticsAnomalies,
   getAnalyticsApps,
   getAnalyticsCompare,
   getAnalyticsMonthly,
@@ -86,8 +87,11 @@ import {
 } from './services/activityCategoryService'
 import {
   assertAiRole,
+  explainAnomaly,
   getAiDailySummary,
-  suggestAppCategories
+  queryNlAnalytics,
+  suggestAppCategories,
+  type AiAnomalyType
 } from './services/aiService'
 import {
   initInputTracker,
@@ -1070,6 +1074,19 @@ if (!gotSingleInstanceLock) {
       })
     })
 
+    handleIpc('analytics:anomalies', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      return getAnalyticsAnomalies({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
     // --- Activity Categories ---
     handleIpc('activity:listCategories', async () => {
       assertActivityCategoryRole(getAuthStatus(), ['super_admin', 'admin'])
@@ -1117,6 +1134,45 @@ if (!gotSingleInstanceLock) {
     handleIpc('ai:suggestAppCategories', async () => {
       assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
       return suggestAppCategories()
+    })
+
+    const ANOMALY_TYPES = new Set<AiAnomalyType>([
+      'hours_spike',
+      'hours_drop',
+      'after_hours_burst',
+      'low_input_long_session',
+      'unproductive_spike'
+    ])
+    handleIpc('ai:explainAnomaly', async (_event, input: unknown) => {
+      assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
+      const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+      if (typeof payload.user_id !== 'string' || !UUID_REGEX.test(payload.user_id.trim())) {
+        throw new Error('Invalid user_id (expected UUID)')
+      }
+      if (typeof payload.date !== 'string' || !DATE_REGEX.test(payload.date.trim())) {
+        throw new Error('Invalid date (expected YYYY-MM-DD)')
+      }
+      if (
+        typeof payload.anomaly_type !== 'string' ||
+        !ANOMALY_TYPES.has(payload.anomaly_type as AiAnomalyType)
+      ) {
+        throw new Error('Invalid anomaly_type')
+      }
+      return explainAnomaly({
+        user_id: payload.user_id.trim(),
+        date: payload.date.trim(),
+        anomaly_type: payload.anomaly_type as AiAnomalyType
+      })
+    })
+
+    handleIpc('ai:nlAnalyticsQuery', async (_event, input: unknown) => {
+      assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
+      const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+      const question = typeof payload.question === 'string' ? payload.question.trim() : ''
+      if (!question || question.length > 300) {
+        throw new Error('Question is required (1-300 characters)')
+      }
+      return queryNlAnalytics({ question })
     })
 
     // Hook blocked & re-login lifecycle across timer, sync, and screenshot services

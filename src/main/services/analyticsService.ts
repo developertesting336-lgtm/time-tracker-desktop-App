@@ -220,6 +220,38 @@ export interface AnalyticsAppsResponse {
   items: AnalyticsAppsItem[]
 }
 
+export type AnomalyType =
+  | 'hours_spike'
+  | 'hours_drop'
+  | 'after_hours_burst'
+  | 'low_input_long_session'
+  | 'unproductive_spike'
+
+export interface AnalyticsAnomalyItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  date: string
+  anomaly_type: AnomalyType
+  z_score: number
+  baseline_value: number
+  observed_value: number
+  unit: 'minutes' | 'events_per_min'
+  description: string
+}
+
+export interface AnalyticsAnomaliesResponse {
+  from: string
+  to: string
+  timezone: string
+  label: string
+  disclaimer: string
+  total: number
+  limit: number
+  offset: number
+  items: AnalyticsAnomalyItem[]
+}
+
 export class AnalyticsApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -383,4 +415,17 @@ export async function getAnalyticsApps(
     offset: filter.offset
   })
   return fetchAnalyticsApi<AnalyticsAppsResponse>(`/api/analytics/apps${query}`)
+}
+
+export async function getAnalyticsAnomalies(
+  filter: AnalyticsBaseFilter = {}
+): Promise<AnalyticsAnomaliesResponse> {
+  const query = buildQuery({
+    from: filter.from,
+    to: filter.to,
+    q: filter.q,
+    limit: filter.limit,
+    offset: filter.offset
+  })
+  return fetchAnalyticsApi<AnalyticsAnomaliesResponse>(`/api/analytics/anomalies${query}`)
 }

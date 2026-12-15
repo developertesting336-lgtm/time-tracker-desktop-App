@@ -24,7 +24,9 @@ vi.mock('../src/main/auth', () => ({
 import {
   AiApiError,
   assertAiRole,
+  explainAnomaly,
   getAiDailySummary,
+  queryNlAnalytics,
   suggestAppCategories
 } from '../src/main/services/aiService'
 
@@ -191,6 +193,116 @@ describe('aiService unit (desktop main)', () => {
       text: async () => JSON.stringify({ error: 'Daily AI quota reached' })
     })
     await expect(suggestAppCategories()).rejects.toMatchObject({
+      status: 503,
+      message: 'Daily AI quota reached'
+    })
+  })
+
+  it('explainAnomaly posts to /api/ai/anomalies/explain, handles 401 retry and 403/503 errors', async () => {
+    mockGetAuthStatus.mockReturnValueOnce({ authenticated: false, user: null as never })
+    await expect(
+      explainAnomaly({
+        user_id: '11111111-1111-4111-8111-111111111111',
+        date: '2026-12-10',
+        anomaly_type: 'hours_spike'
+      })
+    ).rejects.toThrow('Authentication required')
+    expect(mockNetFetch).not.toHaveBeenCalled()
+
+    const mockExplainResponse = {
+      explanation: 'The employee logged more hours than baseline.',
+      label: 'AI-generated suggestion, not proof of productivity',
+      disclaimer: 'Anomalies are statistical signals, not proof of misconduct.',
+      model: 'gemini-2.5-flash',
+      generated_at: '2026-12-15T00:00:00.000Z',
+      cached: false
+    }
+    mockGetAccessToken.mockResolvedValueOnce('expired').mockResolvedValueOnce('fresh')
+    mockForceRefresh.mockResolvedValueOnce(true)
+    mockNetFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, text: async () => '{}' })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(mockExplainResponse)
+      })
+
+    const res = await explainAnomaly({
+      user_id: '11111111-1111-4111-8111-111111111111',
+      date: '2026-12-10',
+      anomaly_type: 'hours_spike'
+    })
+    expect(res).toEqual(mockExplainResponse)
+    expect(mockNetFetch).toHaveBeenLastCalledWith(
+      'http://localhost:3001/api/ai/anomalies/explain',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          user_id: '11111111-1111-4111-8111-111111111111',
+          date: '2026-12-10',
+          anomaly_type: 'hours_spike'
+        })
+      })
+    )
+
+    mockNetFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ error: 'Forbidden' })
+    })
+    await expect(
+      explainAnomaly({
+        user_id: '11111111-1111-4111-8111-111111111111',
+        date: '2026-12-10',
+        anomaly_type: 'hours_spike'
+      })
+    ).rejects.toMatchObject({ status: 403, message: 'Forbidden' })
+  })
+
+  it('queryNlAnalytics posts to /api/ai/analytics/query, handles 401 retry and 400/503 errors', async () => {
+    mockGetAuthStatus.mockReturnValueOnce({ authenticated: false, user: null as never })
+    await expect(queryNlAnalytics({ question: 'Who worked the most overtime?' })).rejects.toThrow(
+      'Authentication required'
+    )
+    expect(mockNetFetch).not.toHaveBeenCalled()
+
+    const mockNlResponse = {
+      answer: 'Top overtime for this month: 1. Alice 4h 20m.',
+      label: 'AI-generated suggestion, not proof of productivity',
+      intent: 'top_overtime',
+      period: 'this_month',
+      from: '2026-12-01',
+      to: '2026-12-15',
+      model: 'gemini-2.5-flash',
+      cached: false,
+      rows: [{ user_name: 'Alice', overtime_ms: 15_600_000 }]
+    }
+    mockGetAccessToken.mockResolvedValueOnce('expired').mockResolvedValueOnce('fresh')
+    mockForceRefresh.mockResolvedValueOnce(true)
+    mockNetFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, text: async () => '{}' })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(mockNlResponse)
+      })
+
+    const res = await queryNlAnalytics({ question: 'Who worked the most overtime?' })
+    expect(res).toEqual(mockNlResponse)
+    expect(mockNetFetch).toHaveBeenLastCalledWith(
+      'http://localhost:3001/api/ai/analytics/query',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ question: 'Who worked the most overtime?' })
+      })
+    )
+
+    mockNetFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      text: async () => JSON.stringify({ error: 'Daily AI quota reached' })
+    })
+    await expect(queryNlAnalytics({ question: 'top overtime' })).rejects.toMatchObject({
       status: 503,
       message: 'Daily AI quota reached'
     })

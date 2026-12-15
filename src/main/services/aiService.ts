@@ -61,6 +61,62 @@ export interface AiSuggestAppCategoriesResponse {
   model: string | null
 }
 
+export type AiAnomalyType =
+  | 'hours_spike'
+  | 'hours_drop'
+  | 'after_hours_burst'
+  | 'low_input_long_session'
+  | 'unproductive_spike'
+
+export interface AiExplainAnomalyRequest {
+  user_id: string
+  date: string
+  anomaly_type: AiAnomalyType
+}
+
+export interface AiExplainAnomalyResponse {
+  explanation: string
+  label: string
+  disclaimer: string
+  model: string
+  generated_at: string
+  cached: boolean
+}
+
+export type NlIntentType =
+  | 'top_overtime'
+  | 'productivity_ranking'
+  | 'workload_overloaded'
+  | 'attendance_summary'
+  | 'app_categories'
+  | 'unsupported'
+
+export type NlPeriod =
+  | 'today'
+  | 'yesterday'
+  | 'this_week'
+  | 'last_week'
+  | 'this_month'
+  | 'last_month'
+  | 'last_7_days'
+  | 'last_30_days'
+
+export interface NlAnalyticsQueryRequest {
+  question: string
+}
+
+export interface NlAnalyticsQueryResponse {
+  answer: string
+  label: string
+  intent: NlIntentType
+  period: NlPeriod
+  from: string
+  to: string
+  model: string | null
+  cached: boolean
+  rows: Array<Record<string, unknown>>
+}
+
 export class AiApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -122,4 +178,14 @@ export function getAiDailySummary(req: AiDailySummaryRequest): Promise<AiDailySu
 
 export function suggestAppCategories(): Promise<AiSuggestAppCategoriesResponse> {
   return postAiApi<AiSuggestAppCategoriesResponse>('/api/ai/app-category-suggestions', {})
+}
+
+export function explainAnomaly(req: AiExplainAnomalyRequest): Promise<AiExplainAnomalyResponse> {
+  return postAiApi<AiExplainAnomalyResponse>('/api/ai/anomalies/explain', req)
+}
+
+export function queryNlAnalytics(
+  req: NlAnalyticsQueryRequest
+): Promise<NlAnalyticsQueryResponse> {
+  return postAiApi<NlAnalyticsQueryResponse>('/api/ai/analytics/query', req)
 }
