@@ -986,6 +986,38 @@ export interface AnalyticsAppsResponse {
   items: AnalyticsAppsItem[]
 }
 
+export type AnomalyType =
+  | 'hours_spike'
+  | 'hours_drop'
+  | 'after_hours_burst'
+  | 'low_input_long_session'
+  | 'unproductive_spike'
+
+export interface AnalyticsAnomalyItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  date: string
+  anomaly_type: AnomalyType
+  z_score: number
+  baseline_value: number
+  observed_value: number
+  unit: 'minutes' | 'events_per_min'
+  description: string
+}
+
+export interface AnalyticsAnomaliesResponse {
+  from: string
+  to: string
+  timezone: string
+  label: string
+  disclaimer: string
+  total: number
+  limit: number
+  offset: number
+  items: AnalyticsAnomalyItem[]
+}
+
 export type ActivityCategory = 'productive' | 'neutral' | 'unproductive'
 
 export interface AppCategoryListItem {
@@ -1074,6 +1106,55 @@ export interface AiSuggestAppCategoriesResponse {
   }
   cached: boolean
   model: string | null
+}
+
+export interface AiExplainAnomalyRequest {
+  user_id: string
+  date: string
+  anomaly_type: AnomalyType
+}
+
+export interface AiExplainAnomalyResponse {
+  explanation: string
+  label: string
+  disclaimer: string
+  model: string
+  generated_at: string
+  cached: boolean
+}
+
+export type NlIntentType =
+  | 'top_overtime'
+  | 'productivity_ranking'
+  | 'workload_overloaded'
+  | 'attendance_summary'
+  | 'app_categories'
+  | 'unsupported'
+
+export type NlPeriod =
+  | 'today'
+  | 'yesterday'
+  | 'this_week'
+  | 'last_week'
+  | 'this_month'
+  | 'last_month'
+  | 'last_7_days'
+  | 'last_30_days'
+
+export interface NlAnalyticsQueryRequest {
+  question: string
+}
+
+export interface NlAnalyticsQueryResponse {
+  answer: string
+  label: string
+  intent: NlIntentType
+  period: NlPeriod
+  from: string
+  to: string
+  model: string | null
+  cached: boolean
+  rows: Array<Record<string, unknown>>
 }
 
 export interface CreateTaskInput {
@@ -1364,11 +1445,14 @@ export interface Api {
     weekly: (filter?: AnalyticsWeeklyFilter) => Promise<AnalyticsWeeklyResponse>
     monthly: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsMonthlyResponse>
     apps: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsAppsResponse>
+    anomalies: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsAnomaliesResponse>
   }
 
   ai: {
     dailySummary: (input: AiDailySummaryRequest) => Promise<AiDailySummaryResponse>
     suggestAppCategories: () => Promise<AiSuggestAppCategoriesResponse>
+    explainAnomaly: (input: AiExplainAnomalyRequest) => Promise<AiExplainAnomalyResponse>
+    nlAnalyticsQuery: (input: NlAnalyticsQueryRequest) => Promise<NlAnalyticsQueryResponse>
   }
 
   diagnostics: {

@@ -15,6 +15,8 @@ import {
 } from 'lucide-react'
 import type {
   ActivityCategory,
+  AiExplainAnomalyResponse,
+  AnalyticsAnomalyItem,
   AnalyticsAppsItem,
   AnalyticsCompareUser,
   AnalyticsMonthlyItem,
@@ -23,7 +25,8 @@ import type {
   AnalyticsProductivityItem,
   AnalyticsWeeklyItem,
   AnalyticsWorkloadItem,
-  AppCategoryListItem
+  AppCategoryListItem,
+  NlAnalyticsQueryResponse
 } from '../../../../preload'
 import {
   MAX_COMPARE_USERS,
@@ -56,7 +59,27 @@ type AnalyticsSubTab =
   | 'weekly'
   | 'monthly'
   | 'apps'
+  | 'anomalies'
 type ProductivitySort = 'duration_desc' | 'duration_asc' | 'name_asc'
+
+// Session-scoped privacy consent for anomaly AI explanation (reset on app restart)
+let sessionAnomalyExplainConsent = false
+
+const NL_EXAMPLE_QUESTIONS = [
+  'Who worked the most overtime this month?',
+  'Who is overloaded this week?',
+  'Top productivity this week',
+  'Attendance summary today'
+]
+
+function formatNlCellValue(key: string, value: unknown): string {
+  if (value === null || value === undefined) return '—'
+  if (typeof value === 'number' && key.endsWith('_ms')) {
+    return formatAnalyticsDuration(value)
+  }
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  return String(value)
+}
 
 const PRESET_OPTIONS: Array<{ id: AnalyticsDatePreset; label: string }> = [
   { id: '7d', label: 'Last 7 days' },
@@ -72,7 +95,8 @@ const SUB_TABS: Array<{ id: AnalyticsSubTab; label: string }> = [
   { id: 'comparison', label: 'Comparison' },
   { id: 'weekly', label: 'Weekly' },
   { id: 'monthly', label: 'Monthly' },
-  { id: 'apps', label: 'Apps' }
+  { id: 'apps', label: 'Apps' },
+  { id: 'anomalies', label: 'Anomalies' }
 ]
 
 export function AnalyticsView(): React.JSX.Element {
@@ -171,6 +195,28 @@ export function AnalyticsView(): React.JSX.Element {
   const [autoClassifying, setAutoClassifying] = useState(false)
   const [confirmAutoClassifyOpen, setConfirmAutoClassifyOpen] = useState(false)
   const [autoClassifyNote, setAutoClassifyNote] = useState<string | null>(null)
+
+  // Anomalies & Explain state
+  const [anomaliesItems, setAnomaliesItems] = useState<AnalyticsAnomalyItem[]>([])
+  const [anomaliesTotal, setAnomaliesTotal] = useState(0)
+  const [anomaliesLabel, setAnomaliesLabel] = useState(
+    'AI-generated suggestion, not proof of productivity'
+  )
+  const [anomaliesDisclaimer, setAnomaliesDisclaimer] = useState(
+    'Anomalies are statistical signals, not proof of misconduct.'
+  )
+  const [anomalyConsentGranted, setAnomalyConsentGranted] = useState(sessionAnomalyExplainConsent)
+  const [confirmExplainKey, setConfirmExplainKey] = useState<string | null>(null)
+  const [explainingKey, setExplainingKey] = useState<string | null>(null)
+  const [explainResults, setExplainResults] = useState<Record<string, AiExplainAnomalyResponse>>({})
+  const [explainErrors, setExplainErrors] = useState<Record<string, string>>({})
+
+  // Natural Language Analytics state
+  const [nlQuestion, setNlQuestion] = useState('')
+  const [nlLoading, setNlLoading] = useState(false)
+  const [nlError, setNlError] = useState<string | null>(null)
+  const [nlResult, setNlResult] = useState<NlAnalyticsQueryResponse | null>(null)
+  const nlReqIdRef = useRef(0)
 
   useEffect(() => {
     let mounted = true
@@ -394,6 +440,21 @@ export function AnalyticsView(): React.JSX.Element {
         setAppsItems(res.items)
         setAppsTotal(res.total)
         setAppsLabel(res.label || 'Suggested categories, not proof of productivity')
+      } else if (subTab === 'anomalies') {
+        const res = await window.api.analytics.anomalies({
+          from,
+          to,
+          q: searchQuery || undefined,
+          limit: PAGE_SIZE,
+          offset
+        })
+        if (reqIdRef.current !== myReq) return
+        setAnomaliesItems(res.items)
+        setAnomaliesTotal(res.total)
+        setAnomaliesLabel(res.label || 'AI-generated suggestion, not proof of productivity')
+        setAnomaliesDisclaimer(
+          res.disclaimer || 'Anomalies are statistical signals, not proof of misconduct.'
+        )
       }
     } catch (err) {
       if (reqIdRef.current !== myReq) return
@@ -541,6 +602,64 @@ export function AnalyticsView(): React.JSX.Element {
     }
   }
 
+  const runExplainAnomaly = async (row: AnalyticsAnomalyItem): Promise<void> => {
+    const key = `${row.user_id}|${row.date}|${row.anomaly_type}`
+    setConfirmExplainKey(null)
+    setExplainingKey(key)
+    setExplainErrors((prev) => {
+      const next = { ...prev }
+      delete next[key]
+      return next
+    })
+    try {
+      const res = await window.api.ai.explainAnomaly({
+        user_id: row.user_id,
+        date: row.date,
+        anomaly_type: row.anomaly_type
+      })
+      setExplainResults((prev) => ({ ...prev, [key]: res }))
+    } catch (err) {
+      setExplainErrors((prev) => ({
+        ...prev,
+        [key]: getIpcErrorMessage(err, 'Failed to explain anomaly')
+      }))
+    } finally {
+      setExplainingKey((prev) => (prev === key ? null : prev))
+    }
+  }
+
+  const handleExplainClick = (row: AnalyticsAnomalyItem): void => {
+    const key = `${row.user_id}|${row.date}|${row.anomaly_type}`
+    if (!anomalyConsentGranted) {
+      setConfirmExplainKey(key)
+      return
+    }
+    void runExplainAnomaly(row)
+  }
+
+  const handleAskQuestion = async (overrideQuestion?: string): Promise<void> => {
+    const q = (overrideQuestion ?? nlQuestion).trim()
+    if (!q) return
+    if (overrideQuestion !== undefined) {
+      setNlQuestion(overrideQuestion)
+    }
+    const myReq = ++nlReqIdRef.current
+    setNlLoading(true)
+    setNlError(null)
+    try {
+      const res = await window.api.ai.nlAnalyticsQuery({ question: q })
+      if (nlReqIdRef.current !== myReq) return
+      setNlResult(res)
+    } catch (err) {
+      if (nlReqIdRef.current !== myReq) return
+      setNlError(getIpcErrorMessage(err, 'Failed to answer analytics question'))
+    } finally {
+      if (nlReqIdRef.current === myReq) {
+        setNlLoading(false)
+      }
+    }
+  }
+
   const activeTotal =
     subTab === 'productivity'
       ? prodTotal
@@ -554,7 +673,9 @@ export function AnalyticsView(): React.JSX.Element {
               ? monthlyTotal
               : subTab === 'apps'
                 ? appsTotal
-                : 0
+                : subTab === 'anomalies'
+                  ? anomaliesTotal
+                  : 0
 
   const maxCompareDuration = Math.max(
     1,
@@ -588,6 +709,131 @@ export function AnalyticsView(): React.JSX.Element {
           Refresh
         </Button>
       </div>
+
+      {/* Ask a question (NL Analytics) */}
+      <Card>
+        <CardContent className="p-3.5 space-y-2.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void handleAskQuestion()
+            }}
+            className="flex flex-wrap items-center gap-2"
+          >
+            <div className="relative flex-1 min-w-[240px]">
+              <Sparkles className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={nlQuestion}
+                maxLength={300}
+                onChange={(e) => setNlQuestion(e.target.value)}
+                placeholder="Ask a question about overtime, productivity, workload, attendance, or apps…"
+                aria-label="Ask an analytics question"
+                className="w-full bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded-[var(--radius-sm)] pl-8 pr-3 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              />
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={nlLoading || nlQuestion.trim().length === 0}
+            >
+              {nlLoading ? 'Asking…' : 'Ask'}
+            </Button>
+          </form>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {NL_EXAMPLE_QUESTIONS.map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  disabled={nlLoading}
+                  onClick={() => void handleAskQuestion(ex)}
+                  className="text-[11px] px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent-primary)]/40 cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] text-[var(--text-muted)]">
+              Your question is sent to an AI service. Avoid typing sensitive details.
+            </span>
+          </div>
+
+          {nlError && (
+            <div className="text-xs px-3 py-2 rounded-[var(--radius-sm)] bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 flex items-center gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{nlError}</span>
+            </div>
+          )}
+
+          {nlResult && !nlLoading && (
+            <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-app)] border border-[var(--border-subtle)] space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                <span>
+                  {nlResult.label} · Period: {nlResult.period.replace(/_/g, ' ')} ({nlResult.from} –{' '}
+                  {nlResult.to})
+                </span>
+                <div className="flex items-center gap-2">
+                  {nlResult.model && (
+                    <span>
+                      {nlResult.model}
+                      {nlResult.cached ? ' (cached)' : ''}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setNlResult(null)}
+                    className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    aria-label="Dismiss answer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <p className="text-[var(--text-primary)] font-medium leading-relaxed">
+                {nlResult.answer}
+              </p>
+
+              {nlResult.rows.length > 0 && (
+                <div className="overflow-x-auto border border-[var(--border-subtle)] rounded-[var(--radius-sm)]">
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead>
+                      <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)] bg-[var(--bg-surface)]">
+                        {Object.keys(nlResult.rows[0])
+                          .filter((k) => k !== 'user_id')
+                          .map((col) => (
+                            <th key={col} className="py-1.5 px-2.5 font-medium whitespace-nowrap">
+                              {col.replace(/_/g, ' ')}
+                            </th>
+                          ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {nlResult.rows.map((row, idx) => (
+                        <tr
+                          key={typeof row.user_id === 'string' ? row.user_id : idx}
+                          className="border-b border-[var(--border-subtle)] last:border-b-0"
+                        >
+                          {Object.keys(nlResult.rows[0])
+                            .filter((k) => k !== 'user_id')
+                            .map((col) => (
+                              <td key={col} className="py-1.5 px-2.5 tabular-nums whitespace-nowrap">
+                                {formatNlCellValue(col, row[col])}
+                              </td>
+                            ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Sub-navigation pills */}
       <div className="flex flex-wrap items-center gap-1.5 bg-[var(--bg-surface)] p-1 rounded-[var(--radius-md)] border border-[var(--border-subtle)] w-fit">
@@ -1437,6 +1683,121 @@ export function AnalyticsView(): React.JSX.Element {
               </table>
             </CardContent>
           </Card>
+        </div>
+      )}
+
+      {/* Anomalies */}
+      {!loading && !error && subTab === 'anomalies' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+            <span>{anomaliesLabel}</span>
+            <span>{anomaliesDisclaimer}</span>
+          </div>
+
+          {anomaliesItems.length === 0 ? (
+            <Card>
+              <CardContent className="py-8 text-center text-xs text-[var(--text-muted)]">
+                No anomalies found for the users on this page.
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-2.5">
+              {anomaliesItems.map((row) => {
+                const key = `${row.user_id}|${row.date}|${row.anomaly_type}`
+                const explained = explainResults[key]
+                const explainErr = explainErrors[key]
+                const isExplaining = explainingKey === key
+                const isConfirming = confirmExplainKey === key
+                return (
+                  <Card key={key}>
+                    <CardContent className="p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-[var(--text-primary)]">
+                              {row.user_name}
+                            </span>
+                            <span className="text-xs text-[var(--text-muted)]">
+                              {row.user_email}
+                            </span>
+                            <Badge variant="default">{row.date}</Badge>
+                            <Badge variant="warning">{row.anomaly_type.replace(/_/g, ' ')}</Badge>
+                            <Badge variant={Math.abs(row.z_score) >= 3 ? 'danger' : 'warning'}>
+                              z = {row.z_score}
+                            </Badge>
+                          </div>
+                          <p className="text-xs text-[var(--text-secondary)]">{row.description}</p>
+                        </div>
+
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleExplainClick(row)}
+                          disabled={isExplaining}
+                        >
+                          <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                          {isExplaining ? 'Explaining…' : explained ? 'Re-Explain' : 'Explain'}
+                        </Button>
+                      </div>
+
+                      {isConfirming && (
+                        <div className="text-xs px-3 py-2 rounded-[var(--radius-sm)] bg-amber-500/10 text-amber-800 dark:text-amber-200 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Send anonymized aggregate numbers only (no name, email, or user ID) to
+                            AI for an explanation?
+                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setConfirmExplainKey(null)}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => {
+                                sessionAnomalyExplainConsent = true
+                                setAnomalyConsentGranted(true)
+                                void runExplainAnomaly(row)
+                              }}
+                            >
+                              Continue
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {explainErr && (
+                        <div className="text-xs px-3 py-2 rounded-[var(--radius-sm)] bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 flex items-center gap-2">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{explainErr}</span>
+                        </div>
+                      )}
+
+                      {explained && (
+                        <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-app)] border border-[var(--border-subtle)] space-y-1.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                            <span>
+                              {explained.label} · {explained.disclaimer}
+                            </span>
+                            <span>
+                              {explained.model}
+                              {explained.cached ? ' (cached)' : ''}
+                            </span>
+                          </div>
+                          <p className="text-[var(--text-primary)] leading-relaxed">
+                            {explained.explanation}
+                          </p>
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 
