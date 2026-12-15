@@ -41,6 +41,12 @@ import {
   type AnalyticsDatePreset,
   type CompareUserOption
 } from '../../../../shared/analyticsUtils'
+import {
+  formatAnomalyComparisonText,
+  formatAnomalyDate,
+  getAnomalySeverityMeta,
+  getAnomalyTypeMeta
+} from '../../../../shared/anomalyFormatUtils'
 import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import { PAGE_SIZE } from '../../../../shared/paginationUtils'
 import { Badge } from '../../components/ui/Badge'
@@ -182,6 +188,7 @@ export function AnalyticsView(): React.JSX.Element {
   // Anomalies & Explain state
   const [anomaliesItems, setAnomaliesItems] = useState<AnalyticsAnomalyItem[]>([])
   const [anomaliesTotal, setAnomaliesTotal] = useState(0)
+  const [anomaliesTimezone, setAnomaliesTimezone] = useState<string | null>(null)
   const [anomaliesLabel, setAnomaliesLabel] = useState(
     'AI-generated suggestion, not proof of productivity'
   )
@@ -425,8 +432,16 @@ export function AnalyticsView(): React.JSX.Element {
           offset
         })
         if (reqIdRef.current !== myReq) return
+        if (res.total > 0 && offset >= res.total) {
+          const maxOffset = Math.max(0, Math.floor((res.total - 1) / PAGE_SIZE) * PAGE_SIZE)
+          if (maxOffset !== offset) {
+            setOffset(maxOffset)
+            return
+          }
+        }
         setAnomaliesItems(res.items)
         setAnomaliesTotal(res.total)
+        setAnomaliesTimezone(res.timezone || null)
         setAnomaliesLabel(res.label || 'AI-generated suggestion, not proof of productivity')
         setAnomaliesDisclaimer(
           res.disclaimer || 'Anomalies are statistical signals, not proof of misconduct.'
@@ -1521,11 +1536,15 @@ export function AnalyticsView(): React.JSX.Element {
             <span>{anomaliesLabel}</span>
             <span>{anomaliesDisclaimer}</span>
           </div>
+          <p className="text-xs text-[var(--text-secondary)]">
+            How to read this: Each day is compared with that person&apos;s own previous 28 days.
+            These are statistical signals, not proof of misconduct.
+          </p>
 
           {anomaliesItems.length === 0 ? (
             <Card>
               <CardContent className="py-8 text-center text-xs text-[var(--text-muted)]">
-                No anomalies found for the users on this page.
+                No anomalies found for this period.
               </CardContent>
             </Card>
           ) : (
@@ -1536,6 +1555,10 @@ export function AnalyticsView(): React.JSX.Element {
                 const explainErr = explainErrors[key]
                 const isExplaining = explainingKey === key
                 const isConfirming = confirmExplainKey === key
+                const typeMeta = getAnomalyTypeMeta(row.anomaly_type)
+                const severity = getAnomalySeverityMeta(row.z_score)
+                const formattedDate = formatAnomalyDate(row.date, anomaliesTimezone)
+                const comparisonText = formatAnomalyComparisonText(row)
                 return (
                   <Card key={key}>
                     <CardContent className="p-4 space-y-2.5">
@@ -1548,13 +1571,14 @@ export function AnalyticsView(): React.JSX.Element {
                             <span className="text-xs text-[var(--text-muted)]">
                               {row.user_email}
                             </span>
-                            <Badge variant="default">{row.date}</Badge>
-                            <Badge variant="warning">{row.anomaly_type.replace(/_/g, ' ')}</Badge>
-                            <Badge variant={Math.abs(row.z_score) >= 3 ? 'danger' : 'warning'}>
-                              z = {row.z_score}
+                            <Badge variant="default">{formattedDate}</Badge>
+                            <Badge variant="warning">{typeMeta.title}</Badge>
+                            <Badge variant={severity.variant} title={severity.tooltip}>
+                              {severity.label}
                             </Badge>
                           </div>
-                          <p className="text-xs text-[var(--text-secondary)]">{row.description}</p>
+                          <p className="text-xs text-[var(--text-primary)]">{comparisonText}</p>
+                          <p className="text-[11px] text-[var(--text-muted)]">{typeMeta.meaning}</p>
                         </div>
 
                         <Button
