@@ -81,6 +81,7 @@ import {
 } from './services/analyticsService'
 import {
   assertActivityCategoryRole,
+  getUserActivitySummary,
   listAppCategories,
   upsertAppCategory,
   type ActivityCategory
@@ -1110,9 +1111,27 @@ if (!gotSingleInstanceLock) {
     })
 
     // --- Activity Categories ---
+    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     handleIpc('activity:listCategories', async () => {
       assertActivityCategoryRole(getAuthStatus(), ['super_admin', 'admin'])
       return listAppCategories()
+    })
+
+    handleIpc('activity:userSummary', async (_event, input: unknown) => {
+      assertActivityCategoryRole(getAuthStatus(), ['super_admin', 'admin'])
+      const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+      if (typeof payload.userId !== 'string' || !UUID_REGEX.test(payload.userId.trim())) {
+        throw new Error('Invalid userId (expected UUID)')
+      }
+      validateAnalyticsDateRange({
+        from: payload.from,
+        to: payload.to
+      })
+      return getUserActivitySummary({
+        userId: payload.userId.trim(),
+        from: typeof payload.from === 'string' && payload.from !== '' ? payload.from : undefined,
+        to: typeof payload.to === 'string' && payload.to !== '' ? payload.to : undefined
+      })
     })
 
     handleIpc('activity:upsertCategory', async (_event, input: unknown) => {
@@ -1137,7 +1156,6 @@ if (!gotSingleInstanceLock) {
     })
 
     // --- AI Daily Summary & App Classification ---
-    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     handleIpc('ai:dailySummary', async (_event, input: unknown) => {
       assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
       const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>

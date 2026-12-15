@@ -55,6 +55,7 @@ import { Card, CardContent } from '../../components/ui/Card'
 import { Modal } from '../../components/ui/Modal'
 import { Pagination } from '../../components/ui/Pagination'
 import { Skeleton } from '../../components/ui/Skeleton'
+import { UserAppUsage } from './UserAppUsage'
 
 type AnalyticsSubTab =
   | 'productivity'
@@ -183,6 +184,11 @@ export function AnalyticsView(): React.JSX.Element {
   const [savingAppName, setSavingAppName] = useState<string | null>(null)
   const [autoClassifying, setAutoClassifying] = useState(false)
   const [confirmAutoClassifyOpen, setConfirmAutoClassifyOpen] = useState(false)
+  const [selectedAppsUser, setSelectedAppsUser] = useState<{
+    user_id: string
+    user_name: string
+    user_email: string
+  } | null>(null)
   const [autoClassifyNote, setAutoClassifyNote] = useState<string | null>(null)
 
   // Anomalies & Explain state
@@ -896,8 +902,22 @@ export function AnalyticsView(): React.JSX.Element {
                         className="border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--bg-hover)]/40"
                       >
                         <td className="py-2.5 px-4">
-                          <div className="font-medium text-[var(--text-primary)]">{row.user_name}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedAppsUser({
+                                user_id: row.user_id,
+                                user_name: row.user_name,
+                                user_email: row.user_email
+                              })
+                            }
+                            className="text-left group cursor-pointer focus:outline-none"
+                          >
+                            <div className="font-medium text-[var(--text-primary)] group-hover:underline group-focus-visible:underline">
+                              {row.user_name}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          </button>
                         </td>
                         <td className="py-2.5 px-4 text-right font-medium tabular-nums">
                           {formatAnalyticsDuration(row.total_duration_ms)}
@@ -1067,8 +1087,22 @@ export function AnalyticsView(): React.JSX.Element {
                         className="border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--bg-hover)]/40"
                       >
                         <td className="py-2.5 px-4">
-                          <div className="font-medium text-[var(--text-primary)]">{row.user_name}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedAppsUser({
+                                user_id: row.user_id,
+                                user_name: row.user_name,
+                                user_email: row.user_email
+                              })
+                            }
+                            className="text-left group cursor-pointer focus:outline-none"
+                          >
+                            <div className="font-medium text-[var(--text-primary)] group-hover:underline group-focus-visible:underline">
+                              {row.user_name}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          </button>
                         </td>
                         <td className="py-2.5 px-4 text-right font-medium tabular-nums">
                           {formatAnalyticsDuration(row.total_duration_ms)}
@@ -1436,8 +1470,22 @@ export function AnalyticsView(): React.JSX.Element {
                         className="border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--bg-hover)]/40"
                       >
                         <td className="py-2.5 px-4">
-                          <div className="font-medium text-[var(--text-primary)]">{row.user_name}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedAppsUser({
+                                user_id: row.user_id,
+                                user_name: row.user_name,
+                                user_email: row.user_email
+                              })
+                            }
+                            className="text-left group cursor-pointer focus:outline-none"
+                          >
+                            <div className="font-medium text-[var(--text-primary)] group-hover:underline group-focus-visible:underline">
+                              {row.user_name}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          </button>
                         </td>
                         <td className="py-2.5 px-4 text-right font-medium tabular-nums">
                           {formatAnalyticsDuration(row.total_duration_ms)}
@@ -1495,8 +1543,22 @@ export function AnalyticsView(): React.JSX.Element {
                         className="border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--bg-hover)]/40"
                       >
                         <td className="py-2.5 px-4">
-                          <div className="font-medium text-[var(--text-primary)]">{row.user_name}</div>
-                          <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedAppsUser({
+                                user_id: row.user_id,
+                                user_name: row.user_name,
+                                user_email: row.user_email
+                              })
+                            }
+                            className="text-left group cursor-pointer focus:outline-none"
+                          >
+                            <div className="font-medium text-[var(--text-primary)] group-hover:underline group-focus-visible:underline">
+                              {row.user_name}
+                            </div>
+                            <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                          </button>
                         </td>
                         <td className="py-2.5 px-4 text-right tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
                           {formatAnalyticsDuration(row.productive_ms)}
@@ -1652,6 +1714,41 @@ export function AnalyticsView(): React.JSX.Element {
           )}
         </div>
       )}
+
+      {/* User App Usage Modal (Apps tab) */}
+      <Modal
+        open={Boolean(selectedAppsUser)}
+        onClose={() => setSelectedAppsUser(null)}
+        ariaLabel={
+          selectedAppsUser ? `App usage for ${selectedAppsUser.user_name}` : 'User app usage'
+        }
+        maxWidthClass="max-w-3xl"
+      >
+        {selectedAppsUser && (
+          <div className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                  {selectedAppsUser.user_name}
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">{selectedAppsUser.user_email}</p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSelectedAppsUser(null)}
+              >
+                Close
+              </Button>
+            </div>
+            <UserAppUsage
+              userId={selectedAppsUser.user_id}
+              from={resolvedRange.from}
+              to={resolvedRange.to}
+            />
+          </div>
+        )}
+      </Modal>
 
       {/* App Categories Modal */}
       <Modal

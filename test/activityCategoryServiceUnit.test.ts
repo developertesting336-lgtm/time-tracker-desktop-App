@@ -24,6 +24,7 @@ vi.mock('../src/main/auth', () => ({
 import {
   ActivityCategoryApiError,
   assertActivityCategoryRole,
+  getUserActivitySummary,
   listAppCategories,
   upsertAppCategory
 } from '../src/main/services/activityCategoryService'
@@ -143,5 +144,55 @@ describe('activityCategoryService unit (desktop main)', () => {
     )
     expect(err).toBeInstanceOf(ActivityCategoryApiError)
     expect(err).toMatchObject({ status: 403, message: 'Forbidden' })
+  })
+
+  it('getUserActivitySummary requests /api/activity/users/:id/summary with from/to and maps errors', async () => {
+    const payload = {
+      user_id: 'u-2',
+      from: '2026-12-01',
+      to: '2026-12-10',
+      timezone: 'Asia/Kolkata',
+      category_totals: {
+        productive_ms: 120000,
+        neutral_ms: 60000,
+        unclassified_ms: 0,
+        unproductive_ms: 0
+      },
+      apps: [
+        {
+          app_name: 'Code',
+          normalized_app: 'code',
+          category: 'productive',
+          rule_exists: true,
+          total_ms: 120000
+        }
+      ]
+    }
+    mockNetFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(payload)
+    })
+
+    const res = await getUserActivitySummary({
+      userId: 'u-2',
+      from: '2026-12-01',
+      to: '2026-12-10'
+    })
+    expect(res).toEqual(payload)
+    expect(mockNetFetch).toHaveBeenCalledWith(
+      'http://localhost:3001/api/activity/users/u-2/summary?from=2026-12-01&to=2026-12-10',
+      expect.objectContaining({ method: 'GET' })
+    )
+
+    mockNetFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      text: async () => JSON.stringify({ error: 'Forbidden: user is outside your admin scope' })
+    })
+    await expect(getUserActivitySummary({ userId: 'u-2' })).rejects.toMatchObject({
+      status: 403,
+      message: 'Forbidden: user is outside your admin scope'
+    })
   })
 })

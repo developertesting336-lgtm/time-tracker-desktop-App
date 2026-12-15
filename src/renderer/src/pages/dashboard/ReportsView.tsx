@@ -11,7 +11,9 @@ import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardContent } from '../../components/ui/Card'
+import { Modal } from '../../components/ui/Modal'
 import { Skeleton } from '../../components/ui/Skeleton'
+import { UserAppUsage } from './UserAppUsage'
 
 const PRESET_OPTIONS: Array<{ id: AnalyticsDatePreset; label: string }> = [
   { id: '7d', label: 'Last 7 days' },
@@ -79,6 +81,11 @@ export function ReportsView(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null)
   const [exportingPdf, setExportingPdf] = useState(false)
   const [exportNote, setExportNote] = useState<string | null>(null)
+  const [selectedWorkloadUser, setSelectedWorkloadUser] = useState<{
+    user_id: string
+    user_name: string
+    user_email: string
+  } | null>(null)
   const reqIdRef = useRef(0)
 
   const resolvedRange = useMemo(() => {
@@ -350,7 +357,26 @@ export function ReportsView(): React.JSX.Element {
                       report.workload.top_by_hours.map((u) => (
                         <tr
                           key={u.user_id}
-                          className="border-b border-[var(--border-subtle)] last:border-b-0"
+                          role="button"
+                          tabIndex={0}
+                          onClick={() =>
+                            setSelectedWorkloadUser({
+                              user_id: u.user_id,
+                              user_name: u.user_name,
+                              user_email: u.user_email
+                            })
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setSelectedWorkloadUser({
+                                user_id: u.user_id,
+                                user_name: u.user_name,
+                                user_email: u.user_email
+                              })
+                            }
+                          }}
+                          className="border-b border-[var(--border-subtle)] last:border-b-0 cursor-pointer hover:bg-[var(--bg-hover)]/40 focus-visible:outline-none focus-visible:bg-[var(--bg-hover)]/40"
                         >
                           <td className="py-2 pr-3">
                             <div className="font-medium text-[var(--text-primary)]">
@@ -490,6 +516,44 @@ export function ReportsView(): React.JSX.Element {
           </Card>
         </div>
       )}
+
+      <Modal
+        open={Boolean(selectedWorkloadUser && report)}
+        onClose={() => setSelectedWorkloadUser(null)}
+        ariaLabel={
+          selectedWorkloadUser
+            ? `App usage for ${selectedWorkloadUser.user_name}`
+            : 'User app usage'
+        }
+        maxWidthClass="max-w-3xl"
+      >
+        {selectedWorkloadUser && report && (
+          <div className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                  {selectedWorkloadUser.user_name}
+                </h3>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {selectedWorkloadUser.user_email}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSelectedWorkloadUser(null)}
+              >
+                Close
+              </Button>
+            </div>
+            <UserAppUsage
+              userId={selectedWorkloadUser.user_id}
+              from={report.from}
+              to={report.to}
+            />
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }

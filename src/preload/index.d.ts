@@ -1049,6 +1049,28 @@ export interface UpsertAppCategoryResponse {
   }
 }
 
+export interface UserActivityAppItem {
+  app_name: string
+  normalized_app: string
+  category: ActivityCategory | null
+  rule_exists: boolean
+  total_ms: number
+}
+
+export interface UserActivitySummaryResponse {
+  user_id: string
+  from: string
+  to: string
+  timezone: string
+  category_totals: {
+    productive_ms: number
+    neutral_ms: number
+    unclassified_ms: number
+    unproductive_ms: number
+  }
+  apps: UserActivityAppItem[]
+}
+
 export interface AiDailySummaryRequest {
   user_id: string
   date: string
@@ -1268,6 +1290,11 @@ export interface Api {
     onSegmentsChanged: (callback: () => void) => () => void
     listCategories: () => Promise<ListAppCategoriesResponse>
     upsertCategory: (input: UpsertAppCategoryRequest) => Promise<UpsertAppCategoryResponse>
+    userSummary: (input: {
+      userId: string
+      from?: string
+      to?: string
+    }) => Promise<UserActivitySummaryResponse>
   }
   system: {
     openSettings: () => Promise<void>

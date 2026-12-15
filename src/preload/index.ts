@@ -1051,6 +1051,28 @@ export interface UpsertAppCategoryResponse {
   }
 }
 
+export interface UserActivityAppItem {
+  app_name: string
+  normalized_app: string
+  category: ActivityCategory | null
+  rule_exists: boolean
+  total_ms: number
+}
+
+export interface UserActivitySummaryResponse {
+  user_id: string
+  from: string
+  to: string
+  timezone: string
+  category_totals: {
+    productive_ms: number
+    neutral_ms: number
+    unclassified_ms: number
+    unproductive_ms: number
+  }
+  apps: UserActivityAppItem[]
+}
+
 export interface AiDailySummaryRequest {
   user_id: string
   date: string
@@ -1297,7 +1319,13 @@ const api = {
     listCategories: (): Promise<ListAppCategoriesResponse> =>
       ipcRenderer.invoke('activity:listCategories'),
     upsertCategory: (input: UpsertAppCategoryRequest): Promise<UpsertAppCategoryResponse> =>
-      ipcRenderer.invoke('activity:upsertCategory', input)
+      ipcRenderer.invoke('activity:upsertCategory', input),
+    userSummary: (input: {
+      userId: string
+      from?: string
+      to?: string
+    }): Promise<UserActivitySummaryResponse> =>
+      ipcRenderer.invoke('activity:userSummary', input)
   },
 
   // System actions

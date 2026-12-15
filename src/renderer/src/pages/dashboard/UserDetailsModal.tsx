@@ -5,6 +5,7 @@ import { formatDuration, getSessionDurationDisplay } from '../../../../shared/ti
 import { Modal } from '../../components/ui/Modal'
 import { Button } from '../../components/ui/Button'
 import { AppIcon } from '../../components/ui/AppIcon'
+import { UserAppUsage } from './UserAppUsage'
 
 export interface UserDetailsTarget {
   id: string | null
@@ -15,6 +16,8 @@ export interface UserDetailsTarget {
 
 interface UserDetailsModalProps {
   user: UserDetailsTarget | null
+  from?: string
+  to?: string
   onClose: () => void
 }
 
@@ -84,6 +87,8 @@ function RunningDurationCell({ session }: { session: UserSessionItem }): React.J
 
 export function UserDetailsModal({
   user,
+  from,
+  to,
   onClose
 }: UserDetailsModalProps): React.JSX.Element {
   return (
@@ -93,16 +98,28 @@ export function UserDetailsModal({
       ariaLabel={user ? `Details for ${user.name}` : 'User details'}
       maxWidthClass="max-w-4xl"
     >
-      {user ? <UserDetailsContent key={user.id ?? user.handle} user={user} onClose={onClose} /> : null}
+      {user ? (
+        <UserDetailsContent
+          key={user.id ?? user.handle}
+          user={user}
+          from={from}
+          to={to}
+          onClose={onClose}
+        />
+      ) : null}
     </Modal>
   )
 }
 
 function UserDetailsContent({
   user,
+  from,
+  to,
   onClose
 }: {
   user: UserDetailsTarget
+  from?: string
+  to?: string
   onClose: () => void
 }): React.JSX.Element {
   const [data, setData] = useState<UserDetailsResponse | null>(null)
@@ -286,6 +303,16 @@ function UserDetailsContent({
             </div>
           </section>
         ) : (
+          <>
+            {user.id && (
+              <section className="space-y-2.5">
+                <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                  APP USAGE BREAKDOWN
+                </div>
+                <UserAppUsage userId={user.id} from={from} to={to} />
+              </section>
+            )}
+
             <section className="space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 <Clock className="w-3.5 h-3.5 text-[var(--color-info)]" />
@@ -357,6 +384,7 @@ function UserDetailsContent({
                 )}
               </div>
             </section>
+          </>
         )}
       </div>
 

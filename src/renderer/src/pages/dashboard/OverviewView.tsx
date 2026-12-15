@@ -1163,6 +1163,8 @@ export function OverviewView({
       />
       <UserDetailsModal
         user={detailsUser}
+        from={fromDate}
+        to={toDate}
         onClose={() => setDetailsUser(null)}
       />
     </div>

@@ -33,6 +33,28 @@ export interface UpsertAppCategoryResponse {
   }
 }
 
+export interface UserActivityAppItem {
+  app_name: string
+  normalized_app: string
+  category: ActivityCategory | null
+  rule_exists: boolean
+  total_ms: number
+}
+
+export interface UserActivitySummaryResponse {
+  user_id: string
+  from: string
+  to: string
+  timezone: string
+  category_totals: {
+    productive_ms: number
+    neutral_ms: number
+    unclassified_ms: number
+    unproductive_ms: number
+  }
+  apps: UserActivityAppItem[]
+}
+
 export class ActivityCategoryApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -110,4 +132,19 @@ export function upsertAppCategory(
     target_value: req.target_value,
     category: req.category
   })
+}
+
+export function getUserActivitySummary(input: {
+  userId: string
+  from?: string
+  to?: string
+}): Promise<UserActivitySummaryResponse> {
+  const params = new URLSearchParams()
+  if (input.from) params.set('from', input.from)
+  if (input.to) params.set('to', input.to)
+  const qs = params.toString()
+  return requestActivityApi<UserActivitySummaryResponse>(
+    'GET',
+    `/api/activity/users/${encodeURIComponent(input.userId)}/summary${qs ? `?${qs}` : ''}`
+  )
 }
