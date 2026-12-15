@@ -1123,6 +1123,65 @@ export interface AiExplainAnomalyResponse {
   cached: boolean
 }
 
+export interface ManagementReportWorkloadUser {
+  user_id: string
+  user_name: string
+  user_email: string
+  total_duration_ms: number
+  expected_ms: number
+  utilization_pct: number
+  status: 'overloaded' | 'normal'
+}
+
+export interface ManagementReportProjectItem {
+  project_id: string
+  project_name: string
+  total_duration_ms: number
+  entry_count: number
+}
+
+export interface ManagementReportResponse {
+  from: string
+  to: string
+  timezone: string
+  generated_at: string
+  labels: {
+    app_categories: string
+    anomalies: string
+  }
+  totals: {
+    active_users: number
+    total_duration_ms: number
+    overtime_ms: number
+    entries_count: number
+  }
+  attendance: {
+    days_present: number
+    late_days: number
+    absences: number
+  }
+  workload: {
+    overloaded_count: number
+    normal_count: number
+    avg_utilization_pct: number
+    top_by_hours: ManagementReportWorkloadUser[]
+  }
+  app_categories: {
+    label: string
+    productive_ms: number
+    neutral_ms: number
+    unproductive_ms: number
+    unclassified_ms: number
+    total_segment_ms: number
+  }
+  top_projects: ManagementReportProjectItem[]
+  anomalies: {
+    disclaimer: string
+    total_flagged: number
+    by_type: Record<string, number>
+  }
+}
+
 export type NlIntentType =
   | 'top_overtime'
   | 'productivity_ranking'
@@ -1262,6 +1321,13 @@ export interface Api {
       params: ReportsQueryParams
     ) => Promise<ReportResult<PaginatedReportResponse<ReportByDayItem>>>
     userDetails: (userId: string) => Promise<ReportResult<UserDetailsResponse>>
+    managementReport: (filter?: {
+      from?: string
+      to?: string
+    }) => Promise<ManagementReportResponse>
+    exportPdf: (
+      report: ManagementReportResponse
+    ) => Promise<{ saved: boolean; filePath?: string }>
   }
   admins: {
     listUsers: (query?: AdminUsersListQuery) => Promise<UsersResult<AdminUsersListResponse>>

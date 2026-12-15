@@ -94,6 +94,12 @@ import {
   type AiAnomalyType
 } from './services/aiService'
 import {
+  assertManagementReportRole,
+  exportManagementReportPdf,
+  getManagementReport,
+  type ManagementReportResponse
+} from './services/managementReportService'
+import {
   initInputTracker,
   shutdownInputTracker,
   getInputStatus,
@@ -408,6 +414,22 @@ if (!gotSingleInstanceLock) {
     })
     handleIpc('reports:userDetails', async (_event, userId: string) => {
       return fetchUserDetails(userId)
+    })
+    handleIpc('reports:managementReport', async (_event, filter: unknown) => {
+      assertManagementReportRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      return getManagementReport({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined
+      })
+    })
+    handleIpc('reports:exportPdf', async (_event, report: unknown) => {
+      assertManagementReportRole(getAuthStatus(), ['super_admin', 'admin'])
+      if (!report || typeof report !== 'object') {
+        throw new Error('Invalid management report payload')
+      }
+      return exportManagementReportPdf(report as ManagementReportResponse)
     })
 
     // Admin User Management IPC Handlers
