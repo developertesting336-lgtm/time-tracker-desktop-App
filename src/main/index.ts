@@ -70,6 +70,7 @@ import {
 } from './services/attendanceService'
 import {
   assertAnalyticsRole,
+  getAnalyticsApps,
   getAnalyticsCompare,
   getAnalyticsMonthly,
   getAnalyticsOvertime,
@@ -78,8 +79,15 @@ import {
   getAnalyticsWorkload
 } from './services/analyticsService'
 import {
+  assertActivityCategoryRole,
+  listAppCategories,
+  upsertAppCategory,
+  type ActivityCategory
+} from './services/activityCategoryService'
+import {
   assertAiRole,
-  getAiDailySummary
+  getAiDailySummary,
+  suggestAppCategories
 } from './services/aiService'
 import {
   initInputTracker,
@@ -1049,7 +1057,47 @@ if (!gotSingleInstanceLock) {
       })
     })
 
-    // --- AI Daily Summary ---
+    handleIpc('analytics:apps', async (_event, filter: unknown) => {
+      assertAnalyticsRole(getAuthStatus(), ['super_admin', 'admin'])
+      const f = (filter && typeof filter === 'object' ? filter : {}) as Record<string, unknown>
+      validateAnalyticsDateRange(f)
+      return getAnalyticsApps({
+        from: typeof f.from === 'string' && f.from !== '' ? f.from : undefined,
+        to: typeof f.to === 'string' && f.to !== '' ? f.to : undefined,
+        q: typeof f.q === 'string' ? f.q : undefined,
+        limit: typeof f.limit === 'number' ? f.limit : undefined,
+        offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    // --- Activity Categories ---
+    handleIpc('activity:listCategories', async () => {
+      assertActivityCategoryRole(getAuthStatus(), ['super_admin', 'admin'])
+      return listAppCategories()
+    })
+
+    handleIpc('activity:upsertCategory', async (_event, input: unknown) => {
+      assertActivityCategoryRole(getAuthStatus(), ['super_admin'])
+      const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+      const targetValue = typeof payload.target_value === 'string' ? payload.target_value.trim() : ''
+      if (!targetValue || targetValue.length > 255) {
+        throw new Error('App name is required (1-255 characters)')
+      }
+      if (
+        payload.category !== 'productive' &&
+        payload.category !== 'neutral' &&
+        payload.category !== 'unproductive'
+      ) {
+        throw new Error('Invalid category (expected productive, neutral, or unproductive)')
+      }
+      return upsertAppCategory({
+        target_type: 'app',
+        target_value: targetValue,
+        category: payload.category as ActivityCategory
+      })
+    })
+
+    // --- AI Daily Summary & App Classification ---
     const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
     handleIpc('ai:dailySummary', async (_event, input: unknown) => {
       assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
@@ -1064,6 +1112,11 @@ if (!gotSingleInstanceLock) {
         user_id: payload.user_id.trim(),
         date: payload.date.trim()
       })
+    })
+
+    handleIpc('ai:suggestAppCategories', async () => {
+      assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
+      return suggestAppCategories()
     })
 
     // Hook blocked & re-login lifecycle across timer, sync, and screenshot services

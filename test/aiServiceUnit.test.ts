@@ -21,7 +21,12 @@ vi.mock('../src/main/auth', () => ({
   getAuthStatus: () => mockGetAuthStatus()
 }))
 
-import { AiApiError, assertAiRole, getAiDailySummary } from '../src/main/services/aiService'
+import {
+  AiApiError,
+  assertAiRole,
+  getAiDailySummary,
+  suggestAppCategories
+} from '../src/main/services/aiService'
 
 describe('aiService unit (desktop main)', () => {
   beforeEach(() => {
@@ -131,5 +136,63 @@ describe('aiService unit (desktop main)', () => {
     }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(AiApiError)
     expect(err).toMatchObject({ status: 502, message: 'Request failed (502)' })
+  })
+
+  it('suggestAppCategories posts to /api/ai/app-category-suggestions, handles 401 retry and 503', async () => {
+    mockGetAuthStatus.mockReturnValueOnce({ authenticated: false, user: null as never })
+    await expect(suggestAppCategories()).rejects.toThrow('Authentication required')
+    expect(mockNetFetch).not.toHaveBeenCalled()
+
+    const mockSuggestionResponse = {
+      saved: [
+        { app_name: 'Code', category: 'productive', source: 'ai_auto', confidence: 0.95 }
+      ],
+      unclassified: [],
+      skipped_existing_count: 1,
+      counts: {
+        discovered: 2,
+        skipped_existing: 1,
+        saved_browsers: 0,
+        saved_ai: 1,
+        unclassified: 0
+      },
+      cached: false,
+      model: 'gemini-2.5-flash'
+    }
+
+    mockGetAccessToken.mockResolvedValueOnce('expired').mockResolvedValueOnce('fresh')
+    mockForceRefresh.mockResolvedValueOnce(true)
+    mockNetFetch
+      .mockResolvedValueOnce({ ok: false, status: 401, text: async () => '{}' })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(mockSuggestionResponse)
+      })
+
+    const res = await suggestAppCategories()
+    expect(res).toEqual(mockSuggestionResponse)
+    expect(mockForceRefresh).toHaveBeenCalledTimes(1)
+    expect(mockNetFetch).toHaveBeenLastCalledWith(
+      'http://localhost:3001/api/ai/app-category-suggestions',
+      expect.objectContaining({
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer fresh',
+          'Content-Type': 'application/json'
+        },
+        body: '{}'
+      })
+    )
+
+    mockNetFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      text: async () => JSON.stringify({ error: 'Daily AI quota reached' })
+    })
+    await expect(suggestAppCategories()).rejects.toMatchObject({
+      status: 503,
+      message: 'Daily AI quota reached'
+    })
   })
 })

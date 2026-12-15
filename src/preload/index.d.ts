@@ -964,6 +964,59 @@ export interface AnalyticsMonthlyResponse {
   }
 }
 
+export interface AnalyticsAppsItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  productive_ms: number
+  neutral_ms: number
+  unproductive_ms: number
+  unclassified_ms: number
+  total_segment_ms: number
+}
+
+export interface AnalyticsAppsResponse {
+  from: string
+  to: string
+  timezone: string
+  label: string
+  total: number
+  limit: number
+  offset: number
+  items: AnalyticsAppsItem[]
+}
+
+export type ActivityCategory = 'productive' | 'neutral' | 'unproductive'
+
+export interface AppCategoryListItem {
+  app_name: string
+  normalized_app: string
+  category: ActivityCategory | null
+  rule_exists: boolean
+  total_ms: number
+  updated_at: string | null
+}
+
+export interface ListAppCategoriesResponse {
+  items: AppCategoryListItem[]
+}
+
+export interface UpsertAppCategoryRequest {
+  target_type?: 'app'
+  target_value: string
+  category: ActivityCategory
+}
+
+export interface UpsertAppCategoryResponse {
+  rule: {
+    id: string
+    target_type: 'app'
+    target_value: string
+    category: ActivityCategory
+    updated_at: string
+  }
+}
+
 export interface AiDailySummaryRequest {
   user_id: string
   date: string
@@ -993,6 +1046,34 @@ export interface AiDailySummaryResponse {
   generated_at: string
   cached: boolean
   data_basis: AiDailySummaryDataBasis
+}
+
+export interface AiSavedClassificationItem {
+  app_name: string
+  category: ActivityCategory
+  source: 'browser_rule' | 'ai_auto'
+  confidence: number | null
+}
+
+export interface AiUnclassifiedAppItem {
+  app_name: string
+  reason: 'unclassified' | 'low_confidence' | 'missing_prediction'
+  confidence: number | null
+}
+
+export interface AiSuggestAppCategoriesResponse {
+  saved: AiSavedClassificationItem[]
+  unclassified: AiUnclassifiedAppItem[]
+  skipped_existing_count: number
+  counts: {
+    discovered: number
+    skipped_existing: number
+    saved_browsers: number
+    saved_ai: number
+    unclassified: number
+  }
+  cached: boolean
+  model: string | null
 }
 
 export interface CreateTaskInput {
@@ -1045,6 +1126,8 @@ export interface Api {
     getTodaySegments: () => Promise<ActivitySegment[]>
     onStateChange: (callback: (state: ActivityState) => void) => () => void
     onSegmentsChanged: (callback: () => void) => () => void
+    listCategories: () => Promise<ListAppCategoriesResponse>
+    upsertCategory: (input: UpsertAppCategoryRequest) => Promise<UpsertAppCategoryResponse>
   }
   system: {
     openSettings: () => Promise<void>
@@ -1280,10 +1363,12 @@ export interface Api {
     overtime: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsOvertimeResponse>
     weekly: (filter?: AnalyticsWeeklyFilter) => Promise<AnalyticsWeeklyResponse>
     monthly: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsMonthlyResponse>
+    apps: (filter?: AnalyticsBaseFilter) => Promise<AnalyticsAppsResponse>
   }
 
   ai: {
     dailySummary: (input: AiDailySummaryRequest) => Promise<AiDailySummaryResponse>
+    suggestAppCategories: () => Promise<AiSuggestAppCategoriesResponse>
   }
 
   diagnostics: {

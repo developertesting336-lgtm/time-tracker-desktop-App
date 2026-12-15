@@ -33,6 +33,34 @@ export interface AiDailySummaryResponse {
   data_basis: AiDailySummaryDataBasis
 }
 
+export interface AiSavedClassificationItem {
+  app_name: string
+  category: 'productive' | 'neutral' | 'unproductive'
+  source: 'browser_rule' | 'ai_auto'
+  confidence: number | null
+}
+
+export interface AiUnclassifiedAppItem {
+  app_name: string
+  reason: 'unclassified' | 'low_confidence' | 'missing_prediction'
+  confidence: number | null
+}
+
+export interface AiSuggestAppCategoriesResponse {
+  saved: AiSavedClassificationItem[]
+  unclassified: AiUnclassifiedAppItem[]
+  skipped_existing_count: number
+  counts: {
+    discovered: number
+    skipped_existing: number
+    saved_browsers: number
+    saved_ai: number
+    unclassified: number
+  }
+  cached: boolean
+  model: string | null
+}
+
 export class AiApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -90,4 +118,8 @@ async function postAiApi<T>(path: string, body: unknown): Promise<T> {
 
 export function getAiDailySummary(req: AiDailySummaryRequest): Promise<AiDailySummaryResponse> {
   return postAiApi<AiDailySummaryResponse>('/api/ai/daily-summary', req)
+}
+
+export function suggestAppCategories(): Promise<AiSuggestAppCategoriesResponse> {
+  return postAiApi<AiSuggestAppCategoriesResponse>('/api/ai/app-category-suggestions', {})
 }

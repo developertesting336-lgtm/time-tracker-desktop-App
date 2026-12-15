@@ -198,6 +198,28 @@ export interface AnalyticsMonthlyResponse {
   }
 }
 
+export interface AnalyticsAppsItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  productive_ms: number
+  neutral_ms: number
+  unproductive_ms: number
+  unclassified_ms: number
+  total_segment_ms: number
+}
+
+export interface AnalyticsAppsResponse {
+  from: string
+  to: string
+  timezone: string
+  label: string
+  total: number
+  limit: number
+  offset: number
+  items: AnalyticsAppsItem[]
+}
+
 export class AnalyticsApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -348,4 +370,17 @@ export async function getAnalyticsMonthly(
     offset: filter.offset
   })
   return fetchAnalyticsApi<AnalyticsMonthlyResponse>(`/api/analytics/monthly${query}`)
+}
+
+export async function getAnalyticsApps(
+  filter: AnalyticsBaseFilter = {}
+): Promise<AnalyticsAppsResponse> {
+  const query = buildQuery({
+    from: filter.from,
+    to: filter.to,
+    q: filter.q,
+    limit: filter.limit,
+    offset: filter.offset
+  })
+  return fetchAnalyticsApi<AnalyticsAppsResponse>(`/api/analytics/apps${query}`)
 }
