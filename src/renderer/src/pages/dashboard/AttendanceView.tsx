@@ -35,6 +35,7 @@ import { Button } from '../../components/ui/Button'
 import { Card, CardContent } from '../../components/ui/Card'
 import { Pagination } from '../../components/ui/Pagination'
 import { Skeleton } from '../../components/ui/Skeleton'
+import { AttendanceDetailDrawer } from './AttendanceDetailDrawer'
 
 type AttendanceSubTab = 'daily' | 'monthly' | 'alerts' | 'schedule'
 
@@ -116,6 +117,20 @@ export function AttendanceView(): React.JSX.Element {
   const [dailyLoading, setDailyLoading] = useState(true)
   const [dailyError, setDailyError] = useState<string | null>(null)
   const dailyReqIdRef = useRef(0)
+  const [selectedDailyUserId, setSelectedDailyUserId] = useState<string | null>(null)
+  const selectedDailyRow = useMemo(
+    () =>
+      selectedDailyUserId
+        ? (dailyItems.find((r) => r.user_id === selectedDailyUserId) ?? null)
+        : null,
+    [dailyItems, selectedDailyUserId]
+  )
+  const handleCloseDailyDrawer = useCallback(() => {
+    setSelectedDailyUserId(null)
+  }, [])
+  useEffect(() => {
+    void Promise.resolve().then(() => setSelectedDailyUserId(null))
+  }, [dailyDate, dailyOffset, dailyStatus, dailySearchInput])
 
   // Monthly tab state
   const [monthlyMonth, setMonthlyMonth] = useState('')
@@ -756,12 +771,14 @@ export function AttendanceView(): React.JSX.Element {
                                   className="hover:bg-[var(--bg-row-hover)] transition-colors"
                                 >
                                   <td className="py-2.5 px-4 max-w-[240px]">
-                                    <div
-                                      className="font-medium text-sm text-[var(--text-primary)] truncate"
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedDailyUserId(row.user_id)}
+                                      className="font-medium text-sm text-[var(--text-primary)] hover:text-[var(--accent-text)] hover:underline truncate block max-w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] rounded-[var(--radius-xs)]"
                                       title={row.user_name}
                                     >
                                       {row.user_name}
-                                    </div>
+                                    </button>
                                     <div
                                       className="text-[11px] text-[var(--text-secondary)] truncate"
                                       title={row.user_email}
@@ -1349,6 +1366,13 @@ export function AttendanceView(): React.JSX.Element {
           )}
         </>
       )}
+
+      <AttendanceDetailDrawer
+        row={selectedDailyRow}
+        date={dailyDate}
+        timezone={scheduleTz}
+        onClose={handleCloseDailyDrawer}
+      />
     </div>
   )
 }
