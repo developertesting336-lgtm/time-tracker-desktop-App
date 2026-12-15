@@ -7,18 +7,23 @@ import {
   GitCompare,
   RefreshCw,
   Search,
+  Sparkles,
+  Tags,
   TrendingUp,
   Users,
   X
 } from 'lucide-react'
 import type {
+  ActivityCategory,
+  AnalyticsAppsItem,
   AnalyticsCompareUser,
   AnalyticsMonthlyItem,
   AnalyticsMonthlyMonth,
   AnalyticsOvertimeItem,
   AnalyticsProductivityItem,
   AnalyticsWeeklyItem,
-  AnalyticsWorkloadItem
+  AnalyticsWorkloadItem,
+  AppCategoryListItem
 } from '../../../../preload'
 import {
   MAX_COMPARE_USERS,
@@ -39,10 +44,18 @@ import { PAGE_SIZE } from '../../../../shared/paginationUtils'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, CardContent } from '../../components/ui/Card'
+import { Modal } from '../../components/ui/Modal'
 import { Pagination } from '../../components/ui/Pagination'
 import { Skeleton } from '../../components/ui/Skeleton'
 
-type AnalyticsSubTab = 'productivity' | 'workload' | 'overtime' | 'comparison' | 'weekly' | 'monthly'
+type AnalyticsSubTab =
+  | 'productivity'
+  | 'workload'
+  | 'overtime'
+  | 'comparison'
+  | 'weekly'
+  | 'monthly'
+  | 'apps'
 type ProductivitySort = 'duration_desc' | 'duration_asc' | 'name_asc'
 
 const PRESET_OPTIONS: Array<{ id: AnalyticsDatePreset; label: string }> = [
@@ -58,7 +71,8 @@ const SUB_TABS: Array<{ id: AnalyticsSubTab; label: string }> = [
   { id: 'overtime', label: 'Overtime' },
   { id: 'comparison', label: 'Comparison' },
   { id: 'weekly', label: 'Weekly' },
-  { id: 'monthly', label: 'Monthly' }
+  { id: 'monthly', label: 'Monthly' },
+  { id: 'apps', label: 'Apps' }
 ]
 
 export function AnalyticsView(): React.JSX.Element {
@@ -143,6 +157,37 @@ export function AnalyticsView(): React.JSX.Element {
     late_days: 0,
     absences: 0
   })
+
+  // Apps & Categories state
+  const [appsItems, setAppsItems] = useState<AnalyticsAppsItem[]>([])
+  const [appsTotal, setAppsTotal] = useState(0)
+  const [appsLabel, setAppsLabel] = useState('Suggested categories, not proof of productivity')
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false)
+  const [categoriesModalOpen, setCategoriesModalOpen] = useState(false)
+  const [categoriesItems, setCategoriesItems] = useState<AppCategoryListItem[]>([])
+  const [categoriesLoading, setCategoriesLoading] = useState(false)
+  const [categoriesError, setCategoriesError] = useState<string | null>(null)
+  const [savingAppName, setSavingAppName] = useState<string | null>(null)
+  const [autoClassifying, setAutoClassifying] = useState(false)
+  const [confirmAutoClassifyOpen, setConfirmAutoClassifyOpen] = useState(false)
+  const [autoClassifyNote, setAutoClassifyNote] = useState<string | null>(null)
+
+  useEffect(() => {
+    let mounted = true
+    void window.api.auth
+      .getStatus()
+      .then((status) => {
+        if (mounted) {
+          setIsSuperAdmin(status.user?.role === 'super_admin')
+        }
+      })
+      .catch(() => {
+        if (mounted) setIsSuperAdmin(false)
+      })
+    return () => {
+      mounted = false
+    }
+  }, [])
 
   // Debounce search
   useEffect(() => {
@@ -337,6 +382,18 @@ export function AnalyticsView(): React.JSX.Element {
         setMonthlyItems(res.items)
         setMonthlyTotal(res.total)
         setMonthlySummary(res.summary)
+      } else if (subTab === 'apps') {
+        const res = await window.api.analytics.apps({
+          from,
+          to,
+          q: searchQuery || undefined,
+          limit: PAGE_SIZE,
+          offset
+        })
+        if (reqIdRef.current !== myReq) return
+        setAppsItems(res.items)
+        setAppsTotal(res.total)
+        setAppsLabel(res.label || 'Suggested categories, not proof of productivity')
       }
     } catch (err) {
       if (reqIdRef.current !== myReq) return
@@ -424,6 +481,66 @@ export function AnalyticsView(): React.JSX.Element {
     }
   }
 
+  const loadCategories = useCallback(async () => {
+    setCategoriesLoading(true)
+    setCategoriesError(null)
+    try {
+      const res = await window.api.activity.listCategories()
+      const sorted = [...res.items].sort((a, b) => b.total_ms - a.total_ms)
+      setCategoriesItems(sorted)
+    } catch (err) {
+      setCategoriesError(getIpcErrorMessage(err, 'Failed to load app categories'))
+    } finally {
+      setCategoriesLoading(false)
+    }
+  }, [])
+
+  const handleOpenCategoriesModal = (): void => {
+    setCategoriesModalOpen(true)
+    setConfirmAutoClassifyOpen(false)
+    setAutoClassifyNote(null)
+    void loadCategories()
+  }
+
+  const handleCategoryChange = async (
+    targetValue: string,
+    category: ActivityCategory
+  ): Promise<void> => {
+    setSavingAppName(targetValue)
+    setCategoriesError(null)
+    try {
+      await window.api.activity.upsertCategory({
+        target_type: 'app',
+        target_value: targetValue,
+        category
+      })
+      await Promise.all([loadCategories(), loadCurrentTab()])
+    } catch (err) {
+      setCategoriesError(getIpcErrorMessage(err, 'Failed to update app category'))
+    } finally {
+      setSavingAppName(null)
+    }
+  }
+
+  const handleAutoClassify = async (): Promise<void> => {
+    setConfirmAutoClassifyOpen(false)
+    setAutoClassifying(true)
+    setCategoriesError(null)
+    setAutoClassifyNote(null)
+    try {
+      const res = await window.api.ai.suggestAppCategories()
+      const totalSaved = res.counts.saved_browsers + res.counts.saved_ai
+      setAutoClassifyNote(
+        `Classified ${totalSaved} app${totalSaved === 1 ? '' : 's'} (${res.counts.unclassified} left unclassified).`
+      )
+      await Promise.all([loadCategories(), loadCurrentTab()])
+    } catch (err) {
+      setCategoriesError(getIpcErrorMessage(err, 'Failed to auto-classify apps'))
+    } finally {
+      setAutoClassifying(false)
+    }
+  }
+
   const activeTotal =
     subTab === 'productivity'
       ? prodTotal
@@ -435,7 +552,9 @@ export function AnalyticsView(): React.JSX.Element {
             ? weeklyTotal
             : subTab === 'monthly'
               ? monthlyTotal
-              : 0
+              : subTab === 'apps'
+                ? appsTotal
+                : 0
 
   const maxCompareDuration = Math.max(
     1,
@@ -588,6 +707,17 @@ export function AnalyticsView(): React.JSX.Element {
                 </option>
               ))}
             </select>
+          )}
+          {subTab === 'apps' && (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="ml-auto"
+              onClick={handleOpenCategoriesModal}
+            >
+              <Tags className="w-3.5 h-3.5 mr-1.5" />
+              App Categories
+            </Button>
           )}
         </CardContent>
       </Card>
@@ -1238,6 +1368,245 @@ export function AnalyticsView(): React.JSX.Element {
           </Card>
         </div>
       )}
+
+      {/* Apps */}
+      {!loading && !error && subTab === 'apps' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+            <span>{appsLabel}</span>
+            <span>
+              Unclassified time has no category rule yet and is tracked separately from Neutral.
+            </span>
+          </div>
+
+          <Card>
+            <CardContent className="p-0 overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
+                    <th className="py-2.5 px-4 font-medium">Employee</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Productive</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Neutral</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Unproductive</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Unclassified</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Total App Time</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {appsItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-[var(--text-muted)]">
+                        No app activity records match these filters.
+                      </td>
+                    </tr>
+                  ) : (
+                    appsItems.map((row) => (
+                      <tr
+                        key={row.user_id}
+                        className="border-b border-[var(--border-subtle)] last:border-b-0 hover:bg-[var(--bg-hover)]/40"
+                      >
+                        <td className="py-2.5 px-4">
+                          <div className="font-medium text-[var(--text-primary)]">{row.user_name}</div>
+                          <div className="text-[11px] text-[var(--text-muted)]">{row.user_email}</div>
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
+                          {formatAnalyticsDuration(row.productive_ms)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums text-[var(--text-secondary)]">
+                          {formatAnalyticsDuration(row.neutral_ms)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums text-rose-600 dark:text-rose-400">
+                          {formatAnalyticsDuration(row.unproductive_ms)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">
+                          {row.unclassified_ms > 0 ? (
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-medium">
+                              {formatAnalyticsDuration(row.unclassified_ms)}
+                            </span>
+                          ) : (
+                            <span className="text-[var(--text-muted)]">0m</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-medium tabular-nums">
+                          {formatAnalyticsDuration(row.total_segment_ms)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* App Categories Modal */}
+      <Modal
+        open={categoriesModalOpen}
+        onClose={() => {
+          setConfirmAutoClassifyOpen(false)
+          setCategoriesModalOpen(false)
+        }}
+        ariaLabel="App Categories"
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-[var(--text-primary)]">
+                App Categories
+              </h3>
+              <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                Suggested categories, not proof of productivity.
+                {!isSuperAdmin && ' Only super admins can edit category rules.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => setConfirmAutoClassifyOpen(true)}
+                disabled={autoClassifying || categoriesLoading || confirmAutoClassifyOpen}
+              >
+                <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                {autoClassifying ? 'Classifying…' : 'Auto-Classify New Apps'}
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmAutoClassifyOpen(false)
+                  setCategoriesModalOpen(false)
+                }}
+                className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                aria-label="Close app categories"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {confirmAutoClassifyOpen && (
+            <div className="text-xs px-3 py-2.5 rounded-[var(--radius-sm)] bg-amber-500/10 text-amber-800 dark:text-amber-200 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                New classification rules apply organization-wide and are visible to all admins.
+                Continue?
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setConfirmAutoClassifyOpen(false)}
+                  disabled={autoClassifying}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void handleAutoClassify()}
+                  disabled={autoClassifying}
+                >
+                  Confirm Auto-Classify
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {autoClassifyNote && (
+            <div className="text-xs px-3 py-2 rounded-[var(--radius-sm)] bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+              {autoClassifyNote}
+            </div>
+          )}
+
+          {categoriesError && (
+            <div className="text-xs px-3 py-2 rounded-[var(--radius-sm)] bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 flex items-center gap-2">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{categoriesError}</span>
+            </div>
+          )}
+
+          <div className="max-h-96 overflow-y-auto border border-[var(--border-subtle)] rounded-[var(--radius-sm)]">
+            {categoriesLoading ? (
+              <div className="p-4 space-y-2">
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-8 w-full" />
+                <Skeleton className="h-8 w-full" />
+              </div>
+            ) : categoriesItems.length === 0 ? (
+              <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                No applications recorded in the last 90 days.
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)] bg-[var(--bg-app)]">
+                    <th className="py-2 px-3 font-medium">Application</th>
+                    <th className="py-2 px-3 font-medium text-right">Total Time</th>
+                    <th className="py-2 px-3 font-medium text-right">Category</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categoriesItems.map((item) => (
+                    <tr
+                      key={item.normalized_app}
+                      className="border-b border-[var(--border-subtle)] last:border-b-0"
+                    >
+                      <td className="py-2 px-3">
+                        <div className="font-medium text-[var(--text-primary)]">{item.app_name}</div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {item.normalized_app}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-right tabular-nums text-[var(--text-secondary)]">
+                        {formatAnalyticsDuration(item.total_ms)}
+                      </td>
+                      <td className="py-2 px-3 text-right">
+                        {isSuperAdmin ? (
+                          <select
+                            value={item.category ?? ''}
+                            disabled={savingAppName === item.normalized_app}
+                            aria-label={`Category for ${item.app_name}`}
+                            onChange={(e) => {
+                              const val = e.target.value as ActivityCategory | ''
+                              if (val) {
+                                void handleCategoryChange(item.normalized_app, val)
+                              }
+                            }}
+                            className="bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded-[var(--radius-sm)] px-2 py-1 text-xs text-[var(--text-primary)]"
+                          >
+                            {item.category === null && (
+                              <option value="" disabled>
+                                Unclassified
+                              </option>
+                            )}
+                            <option value="productive">Productive</option>
+                            <option value="neutral">Neutral</option>
+                            <option value="unproductive">Unproductive</option>
+                          </select>
+                        ) : item.category === null ? (
+                          <Badge variant="warning">Unclassified</Badge>
+                        ) : (
+                          <Badge
+                            variant={
+                              item.category === 'productive'
+                                ? 'success'
+                                : item.category === 'unproductive'
+                                  ? 'danger'
+                                  : 'default'
+                            }
+                          >
+                            {item.category}
+                          </Badge>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </Modal>
 
       {/* Pagination for paged tabs */}
       {!loading && !error && subTab !== 'comparison' && activeTotal > 0 && (

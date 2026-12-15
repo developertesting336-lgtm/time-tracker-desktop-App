@@ -24,6 +24,7 @@ vi.mock('../src/main/auth', () => ({
 import {
   AnalyticsApiError,
   assertAnalyticsRole,
+  getAnalyticsApps,
   getAnalyticsCompare,
   getAnalyticsMonthly,
   getAnalyticsOvertime,
@@ -105,6 +106,17 @@ describe('analyticsService unit (desktop main)', () => {
     await getAnalyticsMonthly({ q: 'bob' })
     expect(mockNetFetch.mock.calls[5][0]).toBe(
       'http://localhost:3001/api/analytics/monthly?q=bob'
+    )
+
+    await getAnalyticsApps({
+      from: '2026-04-01',
+      to: '2026-04-10',
+      q: 'carol',
+      limit: 10,
+      offset: 0
+    })
+    expect(mockNetFetch.mock.calls[6][0]).toBe(
+      'http://localhost:3001/api/analytics/apps?from=2026-04-01&to=2026-04-10&q=carol&limit=10&offset=0'
     )
   })
 

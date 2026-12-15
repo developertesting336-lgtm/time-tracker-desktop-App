@@ -966,6 +966,59 @@ export interface AnalyticsMonthlyResponse {
   }
 }
 
+export interface AnalyticsAppsItem {
+  user_id: string
+  user_name: string
+  user_email: string
+  productive_ms: number
+  neutral_ms: number
+  unproductive_ms: number
+  unclassified_ms: number
+  total_segment_ms: number
+}
+
+export interface AnalyticsAppsResponse {
+  from: string
+  to: string
+  timezone: string
+  label: string
+  total: number
+  limit: number
+  offset: number
+  items: AnalyticsAppsItem[]
+}
+
+export type ActivityCategory = 'productive' | 'neutral' | 'unproductive'
+
+export interface AppCategoryListItem {
+  app_name: string
+  normalized_app: string
+  category: ActivityCategory | null
+  rule_exists: boolean
+  total_ms: number
+  updated_at: string | null
+}
+
+export interface ListAppCategoriesResponse {
+  items: AppCategoryListItem[]
+}
+
+export interface UpsertAppCategoryRequest {
+  target_type?: 'app'
+  target_value: string
+  category: ActivityCategory
+}
+
+export interface UpsertAppCategoryResponse {
+  rule: {
+    id: string
+    target_type: 'app'
+    target_value: string
+    category: ActivityCategory
+    updated_at: string
+  }
+}
+
 export interface AiDailySummaryRequest {
   user_id: string
   date: string
@@ -995,6 +1048,34 @@ export interface AiDailySummaryResponse {
   generated_at: string
   cached: boolean
   data_basis: AiDailySummaryDataBasis
+}
+
+export interface AiSavedClassificationItem {
+  app_name: string
+  category: ActivityCategory
+  source: 'browser_rule' | 'ai_auto'
+  confidence: number | null
+}
+
+export interface AiUnclassifiedAppItem {
+  app_name: string
+  reason: 'unclassified' | 'low_confidence' | 'missing_prediction'
+  confidence: number | null
+}
+
+export interface AiSuggestAppCategoriesResponse {
+  saved: AiSavedClassificationItem[]
+  unclassified: AiUnclassifiedAppItem[]
+  skipped_existing_count: number
+  counts: {
+    discovered: number
+    skipped_existing: number
+    saved_browsers: number
+    saved_ai: number
+    unclassified: number
+  }
+  cached: boolean
+  model: string | null
 }
 
 export interface CreateTaskInput {
@@ -1072,7 +1153,11 @@ const api = {
       return () => {
         ipcRenderer.removeListener('activity:segmentsChanged', listener)
       }
-    }
+    },
+    listCategories: (): Promise<ListAppCategoriesResponse> =>
+      ipcRenderer.invoke('activity:listCategories'),
+    upsertCategory: (input: UpsertAppCategoryRequest): Promise<UpsertAppCategoryResponse> =>
+      ipcRenderer.invoke('activity:upsertCategory', input)
   },
 
   // System actions
@@ -1435,12 +1520,16 @@ const api = {
     weekly: (filter?: AnalyticsWeeklyFilter): Promise<AnalyticsWeeklyResponse> =>
       ipcRenderer.invoke('analytics:weekly', filter),
     monthly: (filter?: AnalyticsBaseFilter): Promise<AnalyticsMonthlyResponse> =>
-      ipcRenderer.invoke('analytics:monthly', filter)
+      ipcRenderer.invoke('analytics:monthly', filter),
+    apps: (filter?: AnalyticsBaseFilter): Promise<AnalyticsAppsResponse> =>
+      ipcRenderer.invoke('analytics:apps', filter)
   },
 
   ai: {
     dailySummary: (input: AiDailySummaryRequest): Promise<AiDailySummaryResponse> =>
-      ipcRenderer.invoke('ai:dailySummary', input)
+      ipcRenderer.invoke('ai:dailySummary', input),
+    suggestAppCategories: (): Promise<AiSuggestAppCategoriesResponse> =>
+      ipcRenderer.invoke('ai:suggestAppCategories')
   },
 
   diagnostics: {
