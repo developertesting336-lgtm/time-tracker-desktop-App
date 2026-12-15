@@ -31,9 +31,10 @@ import { TasksView } from './pages/dashboard/TasksView'
 import { ProjectsManageView } from './pages/dashboard/ProjectsManageView'
 import { AttendanceView } from './pages/dashboard/AttendanceView'
 import { AnalyticsView } from './pages/dashboard/AnalyticsView'
+import { AskAiView } from './pages/dashboard/AskAiView'
 import { SuperAdminDashboard } from './pages/superadmin/SuperAdminDashboard'
 
-type AdminSubSection = 'overview' | 'projects' | 'tasks' | 'attendance' | 'analytics'
+type AdminSubSection = 'overview' | 'projects' | 'tasks' | 'attendance' | 'analytics' | 'ask_ai'
 
 function App(): React.JSX.Element {
   // 1. Navigation state
@@ -741,7 +742,8 @@ function App(): React.JSX.Element {
                 { id: 'projects', label: 'Projects' },
                 { id: 'tasks', label: 'Tasks' },
                 ...(canViewAttendance ? [{ id: 'attendance', label: 'Attendance' }] : []),
-                ...(canViewAttendance ? [{ id: 'analytics', label: 'Analytics' }] : [])
+                ...(canViewAttendance ? [{ id: 'analytics', label: 'Analytics' }] : []),
+                ...(canViewAttendance ? [{ id: 'ask_ai', label: 'Ask AI' }] : [])
               ] as Array<{ id: AdminSubSection; label: string }>
             ).map((s) => (
               <button
@@ -764,6 +766,7 @@ function App(): React.JSX.Element {
           {adminSection === 'tasks' && <TasksView authStatus={authStatus} />}
           {adminSection === 'attendance' && canViewAttendance && <AttendanceView />}
           {adminSection === 'analytics' && canViewAttendance && <AnalyticsView />}
+          {adminSection === 'ask_ai' && canViewAttendance && <AskAiView />}
         </div>
       )}
 
