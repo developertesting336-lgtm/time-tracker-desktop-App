@@ -966,6 +966,37 @@ export interface AnalyticsMonthlyResponse {
   }
 }
 
+export interface AiDailySummaryRequest {
+  user_id: string
+  date: string
+}
+
+export interface AiDailySummaryDataBasis {
+  date: string
+  timezone: string
+  is_working_day: boolean
+  status: string
+  first_check_in: string | null
+  last_check_out: string | null
+  late_minutes: number
+  early_arrival_minutes: number
+  total_tracked_minutes: number
+  overtime_minutes: number
+  running_timer_excluded: boolean
+  activity_score_informational: number | null
+  has_input_data: boolean
+  projects: Array<{ name: string; tracked_minutes: number }>
+}
+
+export interface AiDailySummaryResponse {
+  summary: string
+  label: string
+  model: string
+  generated_at: string
+  cached: boolean
+  data_basis: AiDailySummaryDataBasis
+}
+
 export interface CreateTaskInput {
   project_id: string
   assignee_id: string
@@ -1405,6 +1436,11 @@ const api = {
       ipcRenderer.invoke('analytics:weekly', filter),
     monthly: (filter?: AnalyticsBaseFilter): Promise<AnalyticsMonthlyResponse> =>
       ipcRenderer.invoke('analytics:monthly', filter)
+  },
+
+  ai: {
+    dailySummary: (input: AiDailySummaryRequest): Promise<AiDailySummaryResponse> =>
+      ipcRenderer.invoke('ai:dailySummary', input)
   },
 
   diagnostics: {

@@ -78,6 +78,10 @@ import {
   getAnalyticsWorkload
 } from './services/analyticsService'
 import {
+  assertAiRole,
+  getAiDailySummary
+} from './services/aiService'
+import {
   initInputTracker,
   shutdownInputTracker,
   getInputStatus,
@@ -1042,6 +1046,23 @@ if (!gotSingleInstanceLock) {
         q: typeof f.q === 'string' ? f.q : undefined,
         limit: typeof f.limit === 'number' ? f.limit : undefined,
         offset: typeof f.offset === 'number' ? f.offset : undefined
+      })
+    })
+
+    // --- AI Daily Summary ---
+    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    handleIpc('ai:dailySummary', async (_event, input: unknown) => {
+      assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
+      const payload = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+      if (typeof payload.user_id !== 'string' || !UUID_REGEX.test(payload.user_id.trim())) {
+        throw new Error('Invalid user_id (expected UUID)')
+      }
+      if (typeof payload.date !== 'string' || !DATE_REGEX.test(payload.date.trim())) {
+        throw new Error('Invalid date (expected YYYY-MM-DD)')
+      }
+      return getAiDailySummary({
+        user_id: payload.user_id.trim(),
+        date: payload.date.trim()
       })
     })
 
