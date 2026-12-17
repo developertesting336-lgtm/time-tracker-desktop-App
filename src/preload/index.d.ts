@@ -1451,9 +1451,41 @@ export interface ApplyLeaveInput {
   reason?: string
 }
 
-export interface CreateHolidayInput {
+export type CreateHolidayInput =
+  | {
+      holiday_date: string
+      name: string
+    }
+  | {
+      start_date: string
+      end_date: string
+      name: string
+    }
+
+export interface UpdateHolidayInput {
   holiday_date: string
   name: string
+  dry_run?: boolean
+}
+
+export interface UpdateHolidayResult {
+  dry_run?: boolean
+  id?: string
+  holiday?: HolidayItem
+  affected_leave_requests: number
+  affected_users: number
+  old_date_affected_leave_requests: number
+  old_date_affected_users: number
+  new_date_affected_leave_requests: number
+  new_date_affected_users: number
+}
+
+export interface DeleteHolidayResult {
+  dry_run?: boolean
+  deleted?: boolean
+  id: string
+  affected_leave_requests: number
+  affected_users: number
 }
 
 export interface LeaveYearBalanceImpact {
@@ -1795,8 +1827,9 @@ export interface Api {
 
   holidays: {
     list: (year?: number) => Promise<{ items: HolidayItem[] }>
-    create: (input: CreateHolidayInput) => Promise<{ holiday: HolidayItem }>
-    delete: (holidayId: string) => Promise<{ deleted: boolean }>
+    create: (input: CreateHolidayInput) => Promise<{ holiday?: HolidayItem; holidays?: HolidayItem[] }>
+    update: (holidayId: string, input: UpdateHolidayInput) => Promise<UpdateHolidayResult>
+    delete: (holidayId: string, options?: { dry_run?: boolean }) => Promise<DeleteHolidayResult>
   }
 
   diagnostics: {

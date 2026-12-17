@@ -1453,9 +1453,41 @@ export interface ApplyLeaveInput {
   reason?: string
 }
 
-export interface CreateHolidayInput {
+export type CreateHolidayInput =
+  | {
+      holiday_date: string
+      name: string
+    }
+  | {
+      start_date: string
+      end_date: string
+      name: string
+    }
+
+export interface UpdateHolidayInput {
   holiday_date: string
   name: string
+  dry_run?: boolean
+}
+
+export interface UpdateHolidayResult {
+  dry_run?: boolean
+  id?: string
+  holiday?: HolidayItem
+  affected_leave_requests: number
+  affected_users: number
+  old_date_affected_leave_requests: number
+  old_date_affected_users: number
+  new_date_affected_leave_requests: number
+  new_date_affected_users: number
+}
+
+export interface DeleteHolidayResult {
+  dry_run?: boolean
+  deleted?: boolean
+  id: string
+  affected_leave_requests: number
+  affected_users: number
 }
 
 export interface LeaveYearBalanceImpact {
@@ -1985,10 +2017,12 @@ const api = {
   holidays: {
     list: (year?: number): Promise<{ items: HolidayItem[] }> =>
       ipcRenderer.invoke('holidays:list', year),
-    create: (input: CreateHolidayInput): Promise<{ holiday: HolidayItem }> =>
+    create: (input: CreateHolidayInput): Promise<{ holiday?: HolidayItem; holidays?: HolidayItem[] }> =>
       ipcRenderer.invoke('holidays:create', input),
-    delete: (holidayId: string): Promise<{ deleted: boolean }> =>
-      ipcRenderer.invoke('holidays:delete', holidayId)
+    update: (holidayId: string, input: UpdateHolidayInput): Promise<UpdateHolidayResult> =>
+      ipcRenderer.invoke('holidays:update', holidayId, input),
+    delete: (holidayId: string, options?: { dry_run?: boolean }): Promise<DeleteHolidayResult> =>
+      ipcRenderer.invoke('holidays:delete', holidayId, options)
   },
 
   diagnostics: {

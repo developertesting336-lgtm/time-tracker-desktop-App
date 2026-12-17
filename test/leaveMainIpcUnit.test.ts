@@ -91,6 +91,7 @@ const CHANNEL_ARGS: Record<LeaveIpcChannel, unknown[]> = {
   'leave:getCalendar': [{ from: '2026-12-01', to: '2026-12-31' }],
   'holidays:list': [2026],
   'holidays:create': [{ holiday_date: '2026-12-25', name: 'Christmas' }],
+  'holidays:update': [HOL_UUID, { holiday_date: '2026-12-25', name: 'Christmas' }],
   'holidays:delete': [HOL_UUID]
 }
 
@@ -104,6 +105,7 @@ const MUTATING_CHANNELS = new Set<LeaveIpcChannel>([
   'leave:reject',
   'leave:cancel',
   'holidays:create',
+  'holidays:update',
   'holidays:delete'
 ])
 
@@ -292,6 +294,46 @@ describe('leave Main IPC role matrix & service behavior', () => {
     await expect(
       handlers.get('leave:teamBalances')!({}, { year: 2026, search: 'a'.repeat(101) })
     ).rejects.toThrow(/Invalid search/)
+    expect(mockNetFetch).not.toHaveBeenCalled()
+  })
+
+  it('validates holidays:create range, holidays:update, and holidays:delete before HTTP call', async () => {
+    mockGetAuthStatus.mockReturnValue({ authenticated: true, user: { id: 'u-1', role: 'admin' } })
+
+    await expect(
+      handlers.get('holidays:create')!({}, {
+        holiday_date: '2026-12-25',
+        start_date: '2026-12-25',
+        end_date: '2026-12-26',
+        name: 'Both'
+      })
+    ).rejects.toThrow(/not both/)
+    await expect(
+      handlers.get('holidays:create')!({}, { name: 'Neither' })
+    ).rejects.toThrow(/Provide holiday_date/)
+    await expect(
+      handlers.get('holidays:create')!({}, {
+        start_date: '2026-12-26',
+        end_date: '2026-12-25',
+        name: 'Inverted'
+      })
+    ).rejects.toThrow(/on or after start_date/)
+    await expect(
+      handlers.get('holidays:create')!({}, {
+        start_date: '2026-01-01',
+        end_date: '2026-02-05',
+        name: 'Too long'
+      })
+    ).rejects.toThrow(/exceed 31 days/)
+    await expect(
+      handlers.get('holidays:update')!({}, 'not-a-uuid', {
+        holiday_date: '2026-12-25',
+        name: 'Holiday'
+      })
+    ).rejects.toThrow(/Invalid holiday ID/)
+    await expect(
+      handlers.get('holidays:delete')!({}, HOL_UUID, { dry_run: 'yes' })
+    ).rejects.toThrow(/Invalid dry_run/)
     expect(mockNetFetch).not.toHaveBeenCalled()
   })
 })

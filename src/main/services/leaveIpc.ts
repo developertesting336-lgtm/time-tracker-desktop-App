@@ -7,11 +7,11 @@ import {
   AdjustLeaveBalanceInput,
   AllocateYearlyLeaveInput,
   ApplyLeaveInput,
-  CreateHolidayInput,
   LeaveRequestStatus,
   LeaveTeamRequestsFilter,
   LeaveUserRole,
   RolloverLeaveYearInput,
+  UpdateHolidayInput,
   UpdateLeavePolicyInput,
   adjustLeaveBalance,
   allocateYearlyLeave,
@@ -33,6 +33,7 @@ import {
   previewLeave,
   rejectLeaveRequest,
   rolloverLeaveYear,
+  updateHoliday,
   updateLeavePolicy
 } from './leaveService'
 
@@ -89,6 +90,7 @@ export const LEAVE_CHANNEL_ROLES = {
   'leave:getCalendar': MANAGEMENT_READ_ROLES,
   'holidays:list': ALL_AUTHENTICATED_ROLES,
   'holidays:create': ADMIN_MUTATE_ROLES,
+  'holidays:update': ADMIN_MUTATE_ROLES,
   'holidays:delete': ADMIN_MUTATE_ROLES
 } as const satisfies Record<string, readonly LeaveUserRole[]>
 
@@ -327,14 +329,69 @@ export function registerLeaveIpcHandlers(handleIpc: HandleIpcFn): void {
     if (!input || typeof input !== 'object') {
       throw new Error('Holiday payload is required')
     }
-    const body = input as CreateHolidayInput
-    assertDate(body.holiday_date, 'holiday_date')
-    return createHoliday(body)
+    const raw = input as Record<string, unknown>
+    if (typeof raw.name !== 'string' || raw.name.trim().length === 0 || raw.name.trim().length > 120) {
+      throw new Error('Invalid name: expected 1..120 characters')
+    }
+    const hasSingle = raw.holiday_date !== undefined
+    const hasRange = raw.start_date !== undefined || raw.end_date !== undefined
+    if (hasSingle && hasRange) {
+      throw new Error('Provide either holiday_date or start_date/end_date, not both')
+    }
+    if (!hasSingle && (raw.start_date === undefined || raw.end_date === undefined)) {
+      throw new Error('Provide holiday_date or both start_date and end_date')
+    }
+    if (hasSingle) {
+      const holidayDate = assertDate(raw.holiday_date, 'holiday_date')
+      return createHoliday({ holiday_date: holidayDate, name: raw.name.trim() })
+    }
+    const startDate = assertDate(raw.start_date, 'start_date')
+    const endDate = assertDate(raw.end_date, 'end_date')
+    if (endDate < startDate) {
+      throw new Error('end_date must be on or after start_date')
+    }
+    const days = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000) + 1
+    if (days > 31) {
+      throw new Error('Holiday range cannot exceed 31 days')
+    }
+    return createHoliday({ start_date: startDate, end_date: endDate, name: raw.name.trim() })
   })
 
-  handleIpc('holidays:delete', async (_event, holidayId: unknown) => {
+  handleIpc('holidays:update', async (_event, holidayId: unknown, input: unknown) => {
+    assertLeaveRole(LEAVE_CHANNEL_ROLES['holidays:update'])
+    const cleanId = assertUuid(holidayId, 'holiday ID')
+    if (!input || typeof input !== 'object') {
+      throw new Error('Holiday payload is required')
+    }
+    const body = input as UpdateHolidayInput
+    const holidayDate = assertDate(body.holiday_date, 'holiday_date')
+    if (typeof body.name !== 'string' || body.name.trim().length === 0 || body.name.trim().length > 120) {
+      throw new Error('Invalid name: expected 1..120 characters')
+    }
+    if (body.dry_run !== undefined && typeof body.dry_run !== 'boolean') {
+      throw new Error('Invalid dry_run: expected boolean')
+    }
+    return updateHoliday(cleanId, {
+      holiday_date: holidayDate,
+      name: body.name.trim(),
+      dry_run: body.dry_run
+    })
+  })
+
+  handleIpc('holidays:delete', async (_event, holidayId: unknown, options?: unknown) => {
     assertLeaveRole(LEAVE_CHANNEL_ROLES['holidays:delete'])
     const cleanId = assertUuid(holidayId, 'holiday ID')
-    return deleteHoliday(cleanId)
+    let dryRun: boolean | undefined
+    if (options !== undefined) {
+      if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+        throw new Error('Invalid delete options')
+      }
+      const opt = options as Record<string, unknown>
+      if (opt.dry_run !== undefined && typeof opt.dry_run !== 'boolean') {
+        throw new Error('Invalid dry_run: expected boolean')
+      }
+      dryRun = opt.dry_run as boolean | undefined
+    }
+    return deleteHoliday(cleanId, { dry_run: dryRun })
   })
 }

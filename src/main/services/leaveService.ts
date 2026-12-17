@@ -182,9 +182,41 @@ export interface RolloverLeaveYearInput {
   user_ids?: string[]
 }
 
-export interface CreateHolidayInput {
+export type CreateHolidayInput =
+  | {
+      holiday_date: string
+      name: string
+    }
+  | {
+      start_date: string
+      end_date: string
+      name: string
+    }
+
+export interface UpdateHolidayInput {
   holiday_date: string
   name: string
+  dry_run?: boolean
+}
+
+export interface UpdateHolidayResult {
+  dry_run?: boolean
+  id?: string
+  holiday?: HolidayItem
+  affected_leave_requests: number
+  affected_users: number
+  old_date_affected_leave_requests: number
+  old_date_affected_users: number
+  new_date_affected_leave_requests: number
+  new_date_affected_users: number
+}
+
+export interface DeleteHolidayResult {
+  dry_run?: boolean
+  deleted?: boolean
+  id: string
+  affected_leave_requests: number
+  affected_users: number
 }
 
 export interface LeaveYearBalanceImpact {
@@ -222,7 +254,7 @@ export function assertLeaveRole(allowed: readonly LeaveUserRole[]): void {
 }
 
 async function fetchLeaveApi<T>(
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   path: string,
   body?: unknown
 ): Promise<T> {
@@ -484,18 +516,45 @@ export async function listHolidays(year?: number): Promise<{ items: HolidayItem[
   return fetchLeaveApi<{ items: HolidayItem[] }>('GET', `/api/holidays${qs}`)
 }
 
-export async function createHoliday(input: CreateHolidayInput): Promise<{ holiday: HolidayItem }> {
-  const res = await fetchLeaveApi<{ holiday: HolidayItem }>('POST', '/api/holidays', input)
+export async function createHoliday(
+  input: CreateHolidayInput
+): Promise<{ holiday?: HolidayItem; holidays?: HolidayItem[] }> {
+  const res = await fetchLeaveApi<{ holiday?: HolidayItem; holidays?: HolidayItem[] }>(
+    'POST',
+    '/api/holidays',
+    input
+  )
   emitLeaveChanged()
   return res
 }
 
-export async function deleteHoliday(holidayId: string): Promise<{ deleted: boolean }> {
-  const res = await fetchLeaveApi<{ deleted: boolean }>(
-    'DELETE',
-    `/api/holidays/${encodeURIComponent(holidayId)}`
+export async function updateHoliday(
+  holidayId: string,
+  input: UpdateHolidayInput
+): Promise<UpdateHolidayResult> {
+  const res = await fetchLeaveApi<UpdateHolidayResult>(
+    'PATCH',
+    `/api/holidays/${encodeURIComponent(holidayId)}`,
+    input
   )
-  emitLeaveChanged()
+  if (!input.dry_run) {
+    emitLeaveChanged()
+  }
+  return res
+}
+
+export async function deleteHoliday(
+  holidayId: string,
+  options: { dry_run?: boolean } = {}
+): Promise<DeleteHolidayResult> {
+  const qs = options.dry_run ? '?dry_run=true' : ''
+  const res = await fetchLeaveApi<DeleteHolidayResult>(
+    'DELETE',
+    `/api/holidays/${encodeURIComponent(holidayId)}${qs}`
+  )
+  if (!options.dry_run) {
+    emitLeaveChanged()
+  }
   return res
 }
 

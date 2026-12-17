@@ -21,6 +21,7 @@ describe('LeaveAdminView component', () => {
   const mockAllocate = vi.fn()
   const mockRollover = vi.fn()
   const mockCreateHoliday = vi.fn()
+  const mockUpdateHoliday = vi.fn()
   const mockDeleteHoliday = vi.fn()
 
   beforeEach(() => {
@@ -109,6 +110,7 @@ describe('LeaveAdminView component', () => {
       holidays: {
         list: mockHolidaysList,
         create: mockCreateHoliday,
+        update: mockUpdateHoliday,
         delete: mockDeleteHoliday
       },
       auth: {
@@ -292,7 +294,7 @@ describe('LeaveAdminView component', () => {
     confirmSpy.mockRestore()
   })
 
-  it('creates and deletes holidays with confirmation', async () => {
+  it('creates and deletes holidays with in-app dry_run confirmation dialog', async () => {
     const adminAuth: AuthStatus = {
       authenticated: true,
       sessionExpired: false,
@@ -302,8 +304,19 @@ describe('LeaveAdminView component', () => {
       items: [{ id: 'hol-1', holiday_date: '2026-12-25', name: 'Christmas', created_at: '' }]
     })
     mockCreateHoliday.mockResolvedValueOnce({ holiday: { id: 'hol-2' } })
-    mockDeleteHoliday.mockResolvedValueOnce({ deleted: true })
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mockDeleteHoliday
+      .mockResolvedValueOnce({
+        dry_run: true,
+        id: 'hol-1',
+        affected_leave_requests: 2,
+        affected_users: 2
+      })
+      .mockResolvedValueOnce({
+        deleted: true,
+        id: 'hol-1',
+        affected_leave_requests: 2,
+        affected_users: 2
+      })
 
     render(<LeaveAdminView authStatus={adminAuth} />)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Holidays' })).toBeTruthy())
@@ -315,9 +328,74 @@ describe('LeaveAdminView component', () => {
     await waitFor(() => expect(mockCreateHoliday).toHaveBeenCalledTimes(1))
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await waitFor(() => expect(mockDeleteHoliday).toHaveBeenCalledWith('hol-1'))
-    expect(confirmSpy).toHaveBeenCalled()
-    confirmSpy.mockRestore()
+    await waitFor(() => expect(mockDeleteHoliday).toHaveBeenCalledWith('hol-1', { dry_run: true }))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByText(/2 leave request\(s\) across 2 user\(s\) span this date/i)).toBeTruthy()
+    expect(screen.getByText(/normal working days/i)).toBeTruthy()
+    expect(screen.getByText(/Attendance for this date will be recalculated for all users\./i)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(mockDeleteHoliday).toHaveBeenCalledWith('hol-1', { dry_run: false }))
+  })
+
+  it('edits a holiday with dry_run affected-leave warning and in-app confirmation', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockHolidaysList.mockResolvedValue({
+      items: [{ id: 'hol-1', holiday_date: '2026-12-25', name: 'Christmas', created_at: '' }]
+    })
+    mockUpdateHoliday
+      .mockResolvedValueOnce({
+        dry_run: true,
+        id: 'hol-1',
+        affected_leave_requests: 1,
+        affected_users: 1,
+        old_date_affected_leave_requests: 1,
+        old_date_affected_users: 1,
+        new_date_affected_leave_requests: 0,
+        new_date_affected_users: 0
+      })
+      .mockResolvedValueOnce({
+        holiday: { id: 'hol-1', holiday_date: '2026-12-26', name: 'Boxing Day', created_at: '' },
+        affected_leave_requests: 1,
+        affected_users: 1,
+        old_date_affected_leave_requests: 1,
+        old_date_affected_users: 1,
+        new_date_affected_leave_requests: 0,
+        new_date_affected_users: 0
+      })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Holidays' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Holidays' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByLabelText('Edit holiday date'), { target: { value: '2026-12-26' } })
+    fireEvent.change(screen.getByLabelText('Edit holiday name'), { target: { value: 'Boxing Day' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(mockUpdateHoliday).toHaveBeenCalledWith('hol-1', {
+        holiday_date: '2026-12-26',
+        name: 'Boxing Day',
+        dry_run: true
+      })
+    )
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByText(/normal working days/i)).toBeTruthy()
+    expect(screen.getByText(/Attendance for this date will be recalculated for all users\./i)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(mockUpdateHoliday).toHaveBeenCalledWith('hol-1', {
+        holiday_date: '2026-12-26',
+        name: 'Boxing Day',
+        dry_run: false
+      })
+    )
   })
 
   it('disables mutating controls when offline', async () => {
