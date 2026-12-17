@@ -124,6 +124,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
   // Holidays state
   const [holidays, setHolidays] = useState<HolidayItem[]>([])
   const [holidayRangeMode, setHolidayRangeMode] = useState<boolean>(false)
+  const [skipExistingHolidays, setSkipExistingHolidays] = useState<boolean>(false)
   const [newHolidayDate, setNewHolidayDate] = useState<string>('')
   const [newHolidayStartDate, setNewHolidayStartDate] = useState<string>('')
   const [newHolidayEndDate, setNewHolidayEndDate] = useState<string>('')
@@ -135,6 +136,13 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
     | {
         kind: 'delete'
         holiday: HolidayItem
+        affected_leave_requests: number
+        affected_users: number
+      }
+    | {
+        kind: 'bulk-delete'
+        holidayIds: string[]
+        count: number
         affected_leave_requests: number
         affected_users: number
       }
@@ -154,6 +162,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
     | null
   >(null)
   const [holidayBusy, setHolidayBusy] = useState<boolean>(false)
+  const [selectedHolidayIds, setSelectedHolidayIds] = useState<string[]>([])
 
   const resetAllState = useCallback(() => {
     setRequests([])
@@ -174,6 +183,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
     setSelectedUserId(null)
     balancesReqSeqRef.current += 1
     setHolidays([])
+    setSelectedHolidayIds([])
     setEditingHolidayId(null)
     setHolidayConfirm(null)
     setErrorMsg(null)
@@ -542,6 +552,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
         ? await window.api.holidays.create({
             start_date: newHolidayStartDate,
             end_date: newHolidayEndDate,
+            skip_existing: skipExistingHolidays,
             name: cleanName
           })
         : await window.api.holidays.create({
@@ -552,11 +563,17 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
       setNewHolidayStartDate('')
       setNewHolidayEndDate('')
       setNewHolidayName('')
-      setSuccessMsg(
-        res.holidays && res.holidays.length > 0
-          ? `Added ${res.holidays.length} holiday(s).`
-          : 'Holiday added.'
-      )
+      setSkipExistingHolidays(false)
+      if (res.holidays && res.holidays.length > 0) {
+        const skippedCount = res.skipped_dates?.length ?? 0
+        setSuccessMsg(
+          skippedCount > 0
+            ? `Created ${res.holidays.length} holidays, skipped ${skippedCount} (already existed).`
+            : `Added ${res.holidays.length} holiday(s).`
+        )
+      } else {
+        setSuccessMsg('Holiday added.')
+      }
       await loadData()
     } catch (err) {
       setErrorMsg(getIpcErrorMessage(err, 'Failed to add holiday'))
@@ -628,6 +645,45 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
     }
   }
 
+  const toggleHolidaySelected = (holidayId: string): void => {
+    setSelectedHolidayIds((prev) =>
+      prev.includes(holidayId) ? prev.filter((id) => id !== holidayId) : [...prev, holidayId]
+    )
+  }
+
+  const handleToggleAllHolidays = (): void => {
+    if (holidays.length === 0) return
+    if (selectedHolidayIds.length === holidays.length) {
+      setSelectedHolidayIds([])
+    } else {
+      setSelectedHolidayIds(holidays.map((h) => h.id))
+    }
+  }
+
+  const handleBulkDeleteHolidays = async (): Promise<void> => {
+    if (!isAdmin || !isOnline || holidayBusy || selectedHolidayIds.length === 0) return
+    setHolidayBusy(true)
+    setErrorMsg(null)
+    setSuccessMsg(null)
+    try {
+      const dry = await window.api.holidays.bulkDelete({
+        holiday_ids: selectedHolidayIds,
+        dry_run: true
+      })
+      setHolidayConfirm({
+        kind: 'bulk-delete',
+        holidayIds: [...selectedHolidayIds],
+        count: dry.count ?? selectedHolidayIds.length,
+        affected_leave_requests: dry.affected_leave_requests,
+        affected_users: dry.affected_users
+      })
+    } catch (err) {
+      setErrorMsg(getIpcErrorMessage(err, 'Failed to check holiday delete impact'))
+    } finally {
+      setHolidayBusy(false)
+    }
+  }
+
   const handleConfirmHolidayAction = async (): Promise<void> => {
     if (!holidayConfirm || !isAdmin || !isOnline || holidayBusy) return
     setHolidayBusy(true)
@@ -636,7 +692,15 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
     try {
       if (holidayConfirm.kind === 'delete') {
         await window.api.holidays.delete(holidayConfirm.holiday.id, { dry_run: false })
+        setSelectedHolidayIds((prev) => prev.filter((id) => id !== holidayConfirm.holiday.id))
         setSuccessMsg('Holiday deleted.')
+      } else if (holidayConfirm.kind === 'bulk-delete') {
+        const res = await window.api.holidays.bulkDelete({
+          holiday_ids: holidayConfirm.holidayIds,
+          dry_run: false
+        })
+        setSelectedHolidayIds([])
+        setSuccessMsg(`Deleted ${res.deleted_count ?? holidayConfirm.count} holiday(s).`)
       } else {
         await window.api.holidays.update(holidayConfirm.holidayId, {
           holiday_date: holidayConfirm.holiday_date,
@@ -652,7 +716,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
       setErrorMsg(
         getIpcErrorMessage(
           err,
-          holidayConfirm.kind === 'delete' ? 'Failed to delete holiday' : 'Failed to update holiday'
+          holidayConfirm.kind === 'edit' ? 'Failed to update holiday' : 'Failed to delete holiday'
         )
       )
     } finally {
@@ -1487,16 +1551,30 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
               onSubmit={(e) => void handleCreateHoliday(e)}
               className="space-y-3 text-xs"
             >
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-4">
                 <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
                   <input
                     type="checkbox"
                     aria-label="Date range mode"
                     checked={holidayRangeMode}
-                    onChange={(e) => setHolidayRangeMode(e.target.checked)}
+                    onChange={(e) => {
+                      setHolidayRangeMode(e.target.checked)
+                      if (!e.target.checked) setSkipExistingHolidays(false)
+                    }}
                   />
                   Multi-day range (max 31 days)
                 </label>
+                {holidayRangeMode && (
+                  <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+                    <input
+                      type="checkbox"
+                      aria-label="Skip dates that already have a holiday"
+                      checked={skipExistingHolidays}
+                      onChange={(e) => setSkipExistingHolidays(e.target.checked)}
+                    />
+                    Skip dates that already have a holiday
+                  </label>
+                )}
               </div>
               <div className="flex flex-wrap items-end gap-3">
                 {holidayRangeMode ? (
@@ -1556,78 +1634,112 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
           {holidays.length === 0 ? (
             <p className="text-xs text-[var(--text-secondary)]">No holidays for {selectedYear}.</p>
           ) : (
-            <ul className="divide-y divide-[var(--border-subtle)]">
-              {holidays.map((h) => (
-                <li key={h.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  {editingHolidayId === h.id ? (
-                    <div className="flex flex-wrap items-center gap-2 flex-1">
-                      <input
-                        type="date"
-                        aria-label="Edit holiday date"
-                        value={editHolidayDate}
-                        onChange={(e) => setEditHolidayDate(e.target.value)}
-                        className="h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2"
-                      />
-                      <input
-                        type="text"
-                        aria-label="Edit holiday name"
-                        maxLength={120}
-                        value={editHolidayName}
-                        onChange={(e) => setEditHolidayName(e.target.value)}
-                        className="flex-1 min-w-40 h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="primary"
-                        disabled={holidayBusy || !isOnline}
-                        onClick={() => void handleSaveEditHoliday(h)}
-                      >
-                        Save
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        disabled={holidayBusy}
-                        onClick={() => setEditingHolidayId(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : (
-                    <>
-                      <div>
-                        <span className="font-medium text-[var(--text-primary)]">{h.name}</span>
-                        <span className="ml-2 text-[var(--text-secondary)]">{h.holiday_date}</span>
-                      </div>
-                      {isAdmin && (
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            disabled={holidayBusy || !isOnline}
-                            onClick={() => handleStartEditHoliday(h)}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            disabled={holidayBusy || !isOnline}
-                            onClick={() => void handleDeleteHoliday(h)}
-                          >
-                            Delete
-                          </Button>
-                        </div>
-                      )}
-                    </>
+            <div className="space-y-2">
+              {isAdmin && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1 text-xs">
+                  <label className="inline-flex items-center gap-2 text-[var(--text-secondary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all holidays"
+                      checked={holidays.length > 0 && selectedHolidayIds.length === holidays.length}
+                      onChange={handleToggleAllHolidays}
+                    />
+                    Select all ({holidays.length})
+                  </label>
+                  {selectedHolidayIds.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={holidayBusy || !isOnline}
+                      onClick={() => void handleBulkDeleteHolidays()}
+                    >
+                      Delete Selected ({selectedHolidayIds.length})
+                    </Button>
                   )}
-                </li>
-              ))}
-            </ul>
+                </div>
+              )}
+              <ul className="divide-y divide-[var(--border-subtle)]">
+                {holidays.map((h) => (
+                  <li key={h.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    {editingHolidayId === h.id ? (
+                      <div className="flex flex-wrap items-center gap-2 flex-1">
+                        <input
+                          type="date"
+                          aria-label="Edit holiday date"
+                          value={editHolidayDate}
+                          onChange={(e) => setEditHolidayDate(e.target.value)}
+                          className="h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2"
+                        />
+                        <input
+                          type="text"
+                          aria-label="Edit holiday name"
+                          maxLength={120}
+                          value={editHolidayName}
+                          onChange={(e) => setEditHolidayName(e.target.value)}
+                          className="flex-1 min-w-40 h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="primary"
+                          disabled={holidayBusy || !isOnline}
+                          onClick={() => void handleSaveEditHoliday(h)}
+                        >
+                          Save
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={holidayBusy}
+                          onClick={() => setEditingHolidayId(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2">
+                          {isAdmin && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Select holiday ${h.name} ${h.holiday_date}`}
+                              checked={selectedHolidayIds.includes(h.id)}
+                              onChange={() => toggleHolidaySelected(h.id)}
+                            />
+                          )}
+                          <span className="font-medium text-[var(--text-primary)]">{h.name}</span>
+                          <span className="text-[var(--text-secondary)]">{h.holiday_date}</span>
+                        </div>
+                        {isAdmin && (
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={holidayBusy || !isOnline}
+                              onClick={() => handleStartEditHoliday(h)}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={holidayBusy || !isOnline}
+                              onClick={() => void handleDeleteHoliday(h)}
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {holidayConfirm && (
@@ -1635,9 +1747,9 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
               role="dialog"
               aria-modal="true"
               aria-label={
-                holidayConfirm.kind === 'delete'
-                  ? 'Confirm Holiday Deletion'
-                  : 'Confirm Holiday Update'
+                holidayConfirm.kind === 'edit'
+                  ? 'Confirm Holiday Update'
+                  : 'Confirm Holiday Deletion'
               }
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
             >
@@ -1645,7 +1757,9 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
                 <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                   {holidayConfirm.kind === 'delete'
                     ? `Delete holiday "${holidayConfirm.holiday.name}" (${holidayConfirm.holiday.holiday_date})?`
-                    : `Update holiday "${holidayConfirm.name}" (${holidayConfirm.holiday_date})?`}
+                    : holidayConfirm.kind === 'bulk-delete'
+                      ? `Delete ${holidayConfirm.count} selected holiday(s)?`
+                      : `Update holiday "${holidayConfirm.name}" (${holidayConfirm.holiday_date})?`}
                 </h3>
                 <div className="space-y-2 text-xs text-[var(--text-secondary)]">
                   {holidayConfirm.kind === 'delete' ? (
@@ -1660,6 +1774,19 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
                         <p>No active or pending leave requests span this date.</p>
                       )}
                       <p>Attendance for this date will be recalculated for all users.</p>
+                    </>
+                  ) : holidayConfirm.kind === 'bulk-delete' ? (
+                    <>
+                      {holidayConfirm.affected_leave_requests > 0 ? (
+                        <p className="text-amber-300">
+                          Warning: {holidayConfirm.affected_leave_requests} leave request(s) across{' '}
+                          {holidayConfirm.affected_users} user(s) span these dates. Those days will
+                          become normal working days.
+                        </p>
+                      ) : (
+                        <p>No active or pending leave requests span these dates.</p>
+                      )}
+                      <p>Attendance for these dates will be recalculated for all users.</p>
                     </>
                   ) : (
                     <>

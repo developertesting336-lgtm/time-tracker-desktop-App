@@ -182,6 +182,11 @@ export interface RolloverLeaveYearInput {
   user_ids?: string[]
 }
 
+export interface HolidayConflict {
+  date: string
+  name: string
+}
+
 export type CreateHolidayInput =
   | {
       holiday_date: string
@@ -190,6 +195,7 @@ export type CreateHolidayInput =
   | {
       start_date: string
       end_date: string
+      skip_existing?: boolean
       name: string
     }
 
@@ -215,6 +221,20 @@ export interface DeleteHolidayResult {
   dry_run?: boolean
   deleted?: boolean
   id: string
+  affected_leave_requests: number
+  affected_users: number
+}
+
+export interface BulkDeleteHolidaysInput {
+  holiday_ids: string[]
+  dry_run?: boolean
+}
+
+export interface BulkDeleteHolidaysResult {
+  dry_run?: boolean
+  deleted?: boolean
+  count?: number
+  deleted_count?: number
   affected_leave_requests: number
   affected_users: number
 }
@@ -302,7 +322,19 @@ async function fetchLeaveApi<T>(
 
   if (!res.ok) {
     const serverMsg = typeof parsed.error === 'string' ? parsed.error.trim() : ''
-    throw new LeaveApiError(res.status, serverMsg || `Request failed (${res.status})`)
+    let finalMsg = serverMsg || `Request failed (${res.status})`
+    if (res.status === 409 && Array.isArray(parsed.conflicts) && parsed.conflicts.length > 0) {
+      const formatted = parsed.conflicts
+        .filter(
+          (c): c is { date: string; name?: string } =>
+            Boolean(c) && typeof (c as { date?: unknown }).date === 'string'
+        )
+        .map((c) => (c.name ? `${c.date} (${c.name})` : c.date))
+      if (formatted.length > 0 && !finalMsg.includes(formatted[0])) {
+        finalMsg = `${finalMsg}: ${formatted.join(', ')}`
+      }
+    }
+    throw new LeaveApiError(res.status, finalMsg)
   }
 
   return parsed as T
@@ -518,12 +550,12 @@ export async function listHolidays(year?: number): Promise<{ items: HolidayItem[
 
 export async function createHoliday(
   input: CreateHolidayInput
-): Promise<{ holiday?: HolidayItem; holidays?: HolidayItem[] }> {
-  const res = await fetchLeaveApi<{ holiday?: HolidayItem; holidays?: HolidayItem[] }>(
-    'POST',
-    '/api/holidays',
-    input
-  )
+): Promise<{ holiday?: HolidayItem; holidays?: HolidayItem[]; skipped_dates?: HolidayConflict[] }> {
+  const res = await fetchLeaveApi<{
+    holiday?: HolidayItem
+    holidays?: HolidayItem[]
+    skipped_dates?: HolidayConflict[]
+  }>('POST', '/api/holidays', input)
   emitLeaveChanged()
   return res
 }
@@ -553,6 +585,20 @@ export async function deleteHoliday(
     `/api/holidays/${encodeURIComponent(holidayId)}${qs}`
   )
   if (!options.dry_run) {
+    emitLeaveChanged()
+  }
+  return res
+}
+
+export async function bulkDeleteHolidays(
+  input: BulkDeleteHolidaysInput
+): Promise<BulkDeleteHolidaysResult> {
+  const res = await fetchLeaveApi<BulkDeleteHolidaysResult>(
+    'POST',
+    '/api/holidays/bulk-delete',
+    input
+  )
+  if (!input.dry_run) {
     emitLeaveChanged()
   }
   return res

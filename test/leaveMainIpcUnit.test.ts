@@ -28,7 +28,10 @@ vi.mock('../src/main/safeSend', () => ({
   broadcastToWindows: (...args: unknown[]) => mockBroadcastToWindows(...args)
 }))
 
+import * as loggerModule from '../src/main/logger'
 import { redactSensitive } from '../src/main/logger'
+import { createIpcHandler } from '../src/main/ipcHelper'
+import { LeaveApiError } from '../src/main/services/leaveService'
 import {
   LEAVE_CHANNEL_ROLES,
   LeaveIpcChannel,
@@ -92,7 +95,8 @@ const CHANNEL_ARGS: Record<LeaveIpcChannel, unknown[]> = {
   'holidays:list': [2026],
   'holidays:create': [{ holiday_date: '2026-12-25', name: 'Christmas' }],
   'holidays:update': [HOL_UUID, { holiday_date: '2026-12-25', name: 'Christmas' }],
-  'holidays:delete': [HOL_UUID]
+  'holidays:delete': [HOL_UUID],
+  'holidays:bulkDelete': [{ holiday_ids: [HOL_UUID] }]
 }
 
 const MUTATING_CHANNELS = new Set<LeaveIpcChannel>([
@@ -106,7 +110,8 @@ const MUTATING_CHANNELS = new Set<LeaveIpcChannel>([
   'leave:cancel',
   'holidays:create',
   'holidays:update',
-  'holidays:delete'
+  'holidays:delete',
+  'holidays:bulkDelete'
 ])
 
 describe('leave Main IPC role matrix & service behavior', () => {
@@ -334,6 +339,64 @@ describe('leave Main IPC role matrix & service behavior', () => {
     await expect(
       handlers.get('holidays:delete')!({}, HOL_UUID, { dry_run: 'yes' })
     ).rejects.toThrow(/Invalid dry_run/)
+    await expect(
+      handlers.get('holidays:create')!({}, {
+        holiday_date: '2026-12-25',
+        skip_existing: true,
+        name: 'Single with skip'
+      })
+    ).rejects.toThrow(/date range creation/)
+    await expect(
+      handlers.get('holidays:create')!({}, {
+        start_date: '2026-12-25',
+        end_date: '2026-12-26',
+        skip_existing: 'yes',
+        name: 'Bad skip type'
+      })
+    ).rejects.toThrow(/Invalid skip_existing/)
+    await expect(
+      handlers.get('holidays:bulkDelete')!({}, { holiday_ids: [] })
+    ).rejects.toThrow(/Invalid holiday_ids/)
+    await expect(
+      handlers.get('holidays:bulkDelete')!({}, { holiday_ids: ['not-a-uuid'] })
+    ).rejects.toThrow(/Invalid holiday ID/)
     expect(mockNetFetch).not.toHaveBeenCalled()
+  })
+
+  it('createIpcHandler downgrades LeaveApiError 409 to warn without stack, keeps logError for 500 and 401, and rethrows', async () => {
+    const warnSpy = vi.spyOn(loggerModule, 'logWarn').mockImplementation(() => {})
+    const errSpy = vi.spyOn(loggerModule, 'logError').mockImplementation(() => {})
+
+    const registered = new Map<string, (...args: unknown[]) => Promise<unknown>>()
+    const handleIpc = createIpcHandler({
+      handle: (channel, listener) => {
+        registered.set(channel, (_event: unknown, ...a: unknown[]) =>
+          Promise.resolve(listener({} as never, ...a))
+        )
+      }
+    })
+
+    handleIpc('test:409', () => {
+      throw new LeaveApiError(409, 'Conflict')
+    })
+    handleIpc('test:500', () => {
+      throw new LeaveApiError(500, 'Server down')
+    })
+    handleIpc('test:401', () => {
+      throw new LeaveApiError(401, 'Unauthorized')
+    })
+
+    await expect(registered.get('test:409')!({})).rejects.toThrow('Conflict')
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(errSpy).not.toHaveBeenCalled()
+
+    await expect(registered.get('test:500')!({})).rejects.toThrow('Server down')
+    expect(errSpy).toHaveBeenCalledTimes(1)
+
+    await expect(registered.get('test:401')!({})).rejects.toThrow('Unauthorized')
+    expect(errSpy).toHaveBeenCalledTimes(2)
+
+    warnSpy.mockRestore()
+    errSpy.mockRestore()
   })
 })

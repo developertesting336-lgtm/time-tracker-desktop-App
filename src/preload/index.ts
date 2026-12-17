@@ -1453,6 +1453,11 @@ export interface ApplyLeaveInput {
   reason?: string
 }
 
+export interface HolidayConflict {
+  date: string
+  name: string
+}
+
 export type CreateHolidayInput =
   | {
       holiday_date: string
@@ -1461,6 +1466,7 @@ export type CreateHolidayInput =
   | {
       start_date: string
       end_date: string
+      skip_existing?: boolean
       name: string
     }
 
@@ -1486,6 +1492,20 @@ export interface DeleteHolidayResult {
   dry_run?: boolean
   deleted?: boolean
   id: string
+  affected_leave_requests: number
+  affected_users: number
+}
+
+export interface BulkDeleteHolidaysInput {
+  holiday_ids: string[]
+  dry_run?: boolean
+}
+
+export interface BulkDeleteHolidaysResult {
+  dry_run?: boolean
+  deleted?: boolean
+  count?: number
+  deleted_count?: number
   affected_leave_requests: number
   affected_users: number
 }
@@ -2017,12 +2037,19 @@ const api = {
   holidays: {
     list: (year?: number): Promise<{ items: HolidayItem[] }> =>
       ipcRenderer.invoke('holidays:list', year),
-    create: (input: CreateHolidayInput): Promise<{ holiday?: HolidayItem; holidays?: HolidayItem[] }> =>
-      ipcRenderer.invoke('holidays:create', input),
+    create: (
+      input: CreateHolidayInput
+    ): Promise<{
+      holiday?: HolidayItem
+      holidays?: HolidayItem[]
+      skipped_dates?: HolidayConflict[]
+    }> => ipcRenderer.invoke('holidays:create', input),
     update: (holidayId: string, input: UpdateHolidayInput): Promise<UpdateHolidayResult> =>
       ipcRenderer.invoke('holidays:update', holidayId, input),
     delete: (holidayId: string, options?: { dry_run?: boolean }): Promise<DeleteHolidayResult> =>
-      ipcRenderer.invoke('holidays:delete', holidayId, options)
+      ipcRenderer.invoke('holidays:delete', holidayId, options),
+    bulkDelete: (input: BulkDeleteHolidaysInput): Promise<BulkDeleteHolidaysResult> =>
+      ipcRenderer.invoke('holidays:bulkDelete', input)
   },
 
   diagnostics: {

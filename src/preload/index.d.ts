@@ -1451,6 +1451,11 @@ export interface ApplyLeaveInput {
   reason?: string
 }
 
+export interface HolidayConflict {
+  date: string
+  name: string
+}
+
 export type CreateHolidayInput =
   | {
       holiday_date: string
@@ -1459,6 +1464,7 @@ export type CreateHolidayInput =
   | {
       start_date: string
       end_date: string
+      skip_existing?: boolean
       name: string
     }
 
@@ -1484,6 +1490,20 @@ export interface DeleteHolidayResult {
   dry_run?: boolean
   deleted?: boolean
   id: string
+  affected_leave_requests: number
+  affected_users: number
+}
+
+export interface BulkDeleteHolidaysInput {
+  holiday_ids: string[]
+  dry_run?: boolean
+}
+
+export interface BulkDeleteHolidaysResult {
+  dry_run?: boolean
+  deleted?: boolean
+  count?: number
+  deleted_count?: number
   affected_leave_requests: number
   affected_users: number
 }
@@ -1827,9 +1847,16 @@ export interface Api {
 
   holidays: {
     list: (year?: number) => Promise<{ items: HolidayItem[] }>
-    create: (input: CreateHolidayInput) => Promise<{ holiday?: HolidayItem; holidays?: HolidayItem[] }>
+    create: (
+      input: CreateHolidayInput
+    ) => Promise<{
+      holiday?: HolidayItem
+      holidays?: HolidayItem[]
+      skipped_dates?: HolidayConflict[]
+    }>
     update: (holidayId: string, input: UpdateHolidayInput) => Promise<UpdateHolidayResult>
     delete: (holidayId: string, options?: { dry_run?: boolean }) => Promise<DeleteHolidayResult>
+    bulkDelete: (input: BulkDeleteHolidaysInput) => Promise<BulkDeleteHolidaysResult>
   }
 
   diagnostics: {

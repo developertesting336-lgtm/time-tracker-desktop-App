@@ -7,6 +7,7 @@ import {
   AdjustLeaveBalanceInput,
   AllocateYearlyLeaveInput,
   ApplyLeaveInput,
+  BulkDeleteHolidaysInput,
   LeaveRequestStatus,
   LeaveTeamRequestsFilter,
   LeaveUserRole,
@@ -19,6 +20,7 @@ import {
   applyLeave,
   approveLeaveRequest,
   assertLeaveRole,
+  bulkDeleteHolidays,
   cancelLeaveRequest,
   createHoliday,
   deleteHoliday,
@@ -91,7 +93,8 @@ export const LEAVE_CHANNEL_ROLES = {
   'holidays:list': ALL_AUTHENTICATED_ROLES,
   'holidays:create': ADMIN_MUTATE_ROLES,
   'holidays:update': ADMIN_MUTATE_ROLES,
-  'holidays:delete': ADMIN_MUTATE_ROLES
+  'holidays:delete': ADMIN_MUTATE_ROLES,
+  'holidays:bulkDelete': ADMIN_MUTATE_ROLES
 } as const satisfies Record<string, readonly LeaveUserRole[]>
 
 export type LeaveIpcChannel = keyof typeof LEAVE_CHANNEL_ROLES
@@ -341,6 +344,12 @@ export function registerLeaveIpcHandlers(handleIpc: HandleIpcFn): void {
     if (!hasSingle && (raw.start_date === undefined || raw.end_date === undefined)) {
       throw new Error('Provide holiday_date or both start_date and end_date')
     }
+    if (raw.skip_existing !== undefined && typeof raw.skip_existing !== 'boolean') {
+      throw new Error('Invalid skip_existing: expected boolean')
+    }
+    if (hasSingle && raw.skip_existing === true) {
+      throw new Error('skip_existing is only supported for date range creation')
+    }
     if (hasSingle) {
       const holidayDate = assertDate(raw.holiday_date, 'holiday_date')
       return createHoliday({ holiday_date: holidayDate, name: raw.name.trim() })
@@ -354,7 +363,12 @@ export function registerLeaveIpcHandlers(handleIpc: HandleIpcFn): void {
     if (days > 31) {
       throw new Error('Holiday range cannot exceed 31 days')
     }
-    return createHoliday({ start_date: startDate, end_date: endDate, name: raw.name.trim() })
+    return createHoliday({
+      start_date: startDate,
+      end_date: endDate,
+      ...(raw.skip_existing !== undefined ? { skip_existing: raw.skip_existing } : {}),
+      name: raw.name.trim()
+    })
   })
 
   handleIpc('holidays:update', async (_event, holidayId: unknown, input: unknown) => {
@@ -393,5 +407,24 @@ export function registerLeaveIpcHandlers(handleIpc: HandleIpcFn): void {
       dryRun = opt.dry_run as boolean | undefined
     }
     return deleteHoliday(cleanId, { dry_run: dryRun })
+  })
+
+  handleIpc('holidays:bulkDelete', async (_event, input: unknown) => {
+    assertLeaveRole(LEAVE_CHANNEL_ROLES['holidays:bulkDelete'])
+    if (!input || typeof input !== 'object') {
+      throw new Error('Bulk delete payload is required')
+    }
+    const body = input as BulkDeleteHolidaysInput
+    if (!Array.isArray(body.holiday_ids) || body.holiday_ids.length === 0 || body.holiday_ids.length > 100) {
+      throw new Error('Invalid holiday_ids: expected 1..100 UUIDs')
+    }
+    const cleanIds = body.holiday_ids.map((id) => assertUuid(id, 'holiday ID'))
+    if (body.dry_run !== undefined && typeof body.dry_run !== 'boolean') {
+      throw new Error('Invalid dry_run: expected boolean')
+    }
+    return bulkDeleteHolidays({
+      holiday_ids: cleanIds,
+      ...(body.dry_run !== undefined ? { dry_run: body.dry_run } : {})
+    })
   })
 }

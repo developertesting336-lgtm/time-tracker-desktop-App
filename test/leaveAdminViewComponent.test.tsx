@@ -23,6 +23,7 @@ describe('LeaveAdminView component', () => {
   const mockCreateHoliday = vi.fn()
   const mockUpdateHoliday = vi.fn()
   const mockDeleteHoliday = vi.fn()
+  const mockBulkDeleteHolidays = vi.fn()
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -111,7 +112,8 @@ describe('LeaveAdminView component', () => {
         list: mockHolidaysList,
         create: mockCreateHoliday,
         update: mockUpdateHoliday,
-        delete: mockDeleteHoliday
+        delete: mockDeleteHoliday,
+        bulkDelete: mockBulkDeleteHolidays
       },
       auth: {
         onChanged: () => () => {}
@@ -396,6 +398,51 @@ describe('LeaveAdminView component', () => {
         dry_run: false
       })
     )
+  })
+
+  it('supports multi-day range skip_existing checkbox and shows created/skipped summary', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockCreateHoliday.mockResolvedValueOnce({
+      holidays: [{ id: 'h1' }, { id: 'h2' }],
+      skipped_dates: [{ date: '2026-09-02', name: 'Existing Day' }]
+    })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Holidays' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Holidays' }))
+
+    fireEvent.click(screen.getByLabelText('Date range mode'))
+    const skipCheckbox = screen.getByLabelText(
+      'Skip dates that already have a holiday'
+    ) as HTMLInputElement
+    expect(skipCheckbox.checked).toBe(false)
+    fireEvent.click(skipCheckbox)
+    expect(skipCheckbox.checked).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('New holiday start date'), {
+      target: { value: '2026-09-01' }
+    })
+    fireEvent.change(screen.getByLabelText('New holiday end date'), {
+      target: { value: '2026-09-03' }
+    })
+    fireEvent.change(screen.getByLabelText('New holiday name'), {
+      target: { value: 'Festival' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add Holiday' }))
+
+    await waitFor(() =>
+      expect(mockCreateHoliday).toHaveBeenCalledWith({
+        start_date: '2026-09-01',
+        end_date: '2026-09-03',
+        skip_existing: true,
+        name: 'Festival'
+      })
+    )
+    expect(screen.getByText('Created 2 holidays, skipped 1 (already existed).')).toBeTruthy()
   })
 
   it('disables mutating controls when offline', async () => {
@@ -770,5 +817,59 @@ describe('LeaveAdminView component', () => {
     await waitFor(() =>
       expect(mockTeamBalances).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
     )
+  })
+
+  it('supports multi-select checkboxes and bulk delete with dry_run confirmation dialog', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockHolidaysList.mockResolvedValue({
+      items: [
+        { id: 'hol-1', holiday_date: '2026-12-25', name: 'Christmas', created_at: '' },
+        { id: 'hol-2', holiday_date: '2026-12-26', name: 'Boxing Day', created_at: '' }
+      ]
+    })
+    mockBulkDeleteHolidays
+      .mockResolvedValueOnce({
+        dry_run: true,
+        count: 2,
+        affected_leave_requests: 1,
+        affected_users: 1
+      })
+      .mockResolvedValueOnce({
+        deleted: true,
+        deleted_count: 2,
+        affected_leave_requests: 1,
+        affected_users: 1
+      })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Holidays' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Holidays' }))
+
+    fireEvent.click(screen.getByLabelText('Select all holidays'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Selected (2)' }))
+
+    await waitFor(() =>
+      expect(mockBulkDeleteHolidays).toHaveBeenCalledWith({
+        holiday_ids: ['hol-1', 'hol-2'],
+        dry_run: true
+      })
+    )
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByText(/Delete 2 selected holiday\(s\)\?/i)).toBeTruthy()
+    expect(screen.getByText(/normal working days/i)).toBeTruthy()
+    expect(screen.getByText(/Attendance for these dates will be recalculated for all users\./i)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() =>
+      expect(mockBulkDeleteHolidays).toHaveBeenCalledWith({
+        holiday_ids: ['hol-1', 'hol-2'],
+        dry_run: false
+      })
+    )
+    expect(screen.getByText('Deleted 2 holiday(s).')).toBeTruthy()
   })
 })
