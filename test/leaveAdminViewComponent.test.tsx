@@ -299,7 +299,7 @@ describe('LeaveAdminView component', () => {
       user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
     }
     mockHolidaysList.mockResolvedValue({
-      items: [{ id: 'hol-1', holiday_date: '2026-12-25', name: 'Christmas', is_optional: false, created_at: '' }]
+      items: [{ id: 'hol-1', holiday_date: '2026-12-25', name: 'Christmas', created_at: '' }]
     })
     mockCreateHoliday.mockResolvedValueOnce({ holiday: { id: 'hol-2' } })
     mockDeleteHoliday.mockResolvedValueOnce({ deleted: true })

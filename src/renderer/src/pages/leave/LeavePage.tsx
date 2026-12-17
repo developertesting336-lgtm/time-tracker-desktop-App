@@ -643,7 +643,6 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
                     <div className="font-medium text-[var(--text-primary)]">{h.name}</div>
                     <div className="text-[11px] text-[var(--text-secondary)]">{h.holiday_date}</div>
                   </div>
-                  {h.is_optional && <Badge variant="neutral">Optional</Badge>}
                 </li>
               ))}
             </ul>

@@ -67,7 +67,6 @@ export interface HolidayItem {
   id: string
   holiday_date: string
   name: string
-  is_optional: boolean
   created_at: string
 }
 
@@ -186,7 +185,6 @@ export interface RolloverLeaveYearInput {
 export interface CreateHolidayInput {
   holiday_date: string
   name: string
-  is_optional?: boolean
 }
 
 export interface LeaveYearBalanceImpact {

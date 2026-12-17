@@ -125,7 +125,6 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
   const [holidays, setHolidays] = useState<HolidayItem[]>([])
   const [newHolidayDate, setNewHolidayDate] = useState<string>('')
   const [newHolidayName, setNewHolidayName] = useState<string>('')
-  const [newHolidayOptional, setNewHolidayOptional] = useState<boolean>(false)
   const [holidayBusy, setHolidayBusy] = useState<boolean>(false)
 
   const resetAllState = useCallback(() => {
@@ -500,12 +499,10 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
     try {
       await window.api.holidays.create({
         holiday_date: newHolidayDate,
-        name: newHolidayName.trim(),
-        is_optional: newHolidayOptional
+        name: newHolidayName.trim()
       })
       setNewHolidayDate('')
       setNewHolidayName('')
-      setNewHolidayOptional(false)
       setSuccessMsg('Holiday added.')
       await loadData()
     } catch (err) {
@@ -1381,14 +1378,6 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
                   className="w-full h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2"
                 />
               </div>
-              <label className="inline-flex items-center gap-1.5 h-8">
-                <input
-                  type="checkbox"
-                  checked={newHolidayOptional}
-                  onChange={(e) => setNewHolidayOptional(e.target.checked)}
-                />
-                Optional
-              </label>
               <Button type="submit" size="sm" variant="primary" disabled={holidayBusy || !isOnline}>
                 Add Holiday
               </Button>
@@ -1404,11 +1393,6 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
                   <div>
                     <span className="font-medium text-[var(--text-primary)]">{h.name}</span>
                     <span className="ml-2 text-[var(--text-secondary)]">{h.holiday_date}</span>
-                    {h.is_optional && (
-                      <Badge variant="neutral" className="ml-2">
-                        Optional
-                      </Badge>
-                    )}
                   </div>
                   {isAdmin && (
                     <Button
