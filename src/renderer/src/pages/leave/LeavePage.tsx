@@ -4,7 +4,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, RefreshCw, WifiOff } from 'lucide-react'
 import type {
-  HolidayItem,
   LeaveBalanceItem,
   LeaveHalfSlot,
   LeavePreviewResult,
@@ -67,7 +66,6 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
   const [todayLocalDate, setTodayLocalDate] = useState<string>(todayIso)
   const [types, setTypes] = useState<LeaveTypeWithPolicy[]>([])
   const [balances, setBalances] = useState<LeaveBalanceItem[]>([])
-  const [holidays, setHolidays] = useState<HolidayItem[]>([])
   const [requests, setRequests] = useState<LeaveRequestItem[]>([])
   const [requestsTotal, setRequestsTotal] = useState<number>(0)
   const [historyOffset, setHistoryOffset] = useState<number>(0)
@@ -124,7 +122,6 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
   const resetAllState = useCallback(() => {
     setTypes([])
     setBalances([])
-    setHolidays([])
     setRequests([])
     setRequestsTotal(0)
     setHistoryOffset(0)
@@ -143,11 +140,11 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
   }, [])
 
   const loadAll = useCallback(async () => {
-    if (!window.api?.leave || !window.api?.holidays) return
+    if (!window.api?.leave) return
     setLoading(true)
     setLoadError(null)
     try {
-      const [typesRes, balRes, reqRes, holRes] = await Promise.all([
+      const [typesRes, balRes, reqRes] = await Promise.all([
         window.api.leave.getTypes(),
         window.api.leave.getMyBalances(selectedYear),
         window.api.leave.listMine({
@@ -155,8 +152,7 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
           status: statusFilter || undefined,
           limit: HISTORY_LIMIT,
           offset: historyOffset
-        }),
-        window.api.holidays.list(selectedYear)
+        })
       ])
       setTypes(typesRes.items)
       setBalances(balRes.items)
@@ -165,7 +161,6 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
       if (reqRes.today_local_date) {
         setTodayLocalDate(reqRes.today_local_date)
       }
-      setHolidays(holRes.items)
       const firstValidTypeId =
         typesRes.items.find((t) => LEAVE_UUID_RE.test(t.id))?.id ?? ''
       setLeaveTypeId((prev) => (LEAVE_UUID_RE.test(prev) ? prev : firstValidTypeId))
@@ -450,7 +445,7 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
       </div>
 
       {/* Apply Form + Holidays */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1  gap-6">
         <Card className="p-5 lg:col-span-2 space-y-4">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">Apply for Leave</h2>
 
@@ -626,27 +621,6 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
               </Button>
             </div>
           </form>
-        </Card>
-
-        {/* Holidays Card */}
-        <Card className="p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-            Company Holidays ({selectedYear})
-          </h2>
-          {holidays.length === 0 ? (
-            <p className="text-xs text-[var(--text-secondary)]">No holidays configured for {selectedYear}.</p>
-          ) : (
-            <ul className="divide-y divide-[var(--border-subtle)] max-h-72 overflow-y-auto">
-              {holidays.map((h) => (
-                <li key={h.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                  <div>
-                    <div className="font-medium text-[var(--text-primary)]">{h.name}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">{h.holiday_date}</div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
         </Card>
       </div>
 

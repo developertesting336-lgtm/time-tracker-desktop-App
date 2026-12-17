@@ -23,6 +23,7 @@ import { NavTab } from './components/layout/TopBar'
 import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { MyTasksPage } from './pages/MyTasksPage'
+import { HolidayYearView } from './pages/holidays/HolidayYearView'
 import { LeavePage } from './pages/leave/LeavePage'
 import { LeaveAdminView } from './pages/leave/LeaveAdminView'
 import { AccountPage } from './pages/AccountPage'
@@ -690,7 +691,8 @@ function App(): React.JSX.Element {
     (authStatus.user?.role === 'admin' || authStatus.user?.role === 'super_admin')
   const effectiveTab: NavTab =
     (currentTab === 'admin' && !isAdminOrManager) ||
-    (currentTab === 'superadmin' && !isSuperAdmin)
+    (currentTab === 'superadmin' && !isSuperAdmin) ||
+    ((currentTab === 'leave' || currentTab === 'holidays') && !authStatus.authenticated)
       ? 'dashboard'
       : currentTab
 
@@ -736,6 +738,13 @@ function App(): React.JSX.Element {
 
       {effectiveTab === 'leave' && (
         <LeavePage
+          key={authStatus.user?.id ?? 'anon'}
+          currentUserId={authStatus.user?.id ?? ''}
+        />
+      )}
+
+      {effectiveTab === 'holidays' && (
+        <HolidayYearView
           key={authStatus.user?.id ?? 'anon'}
           currentUserId={authStatus.user?.id ?? ''}
         />

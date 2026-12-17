@@ -2,7 +2,15 @@ import React from 'react'
 import { CloudCheck, RefreshCw, AlertCircle, ShieldAlert, LogOut } from 'lucide-react'
 import { SyncStateSnapshot, AuthStatus, TimerStatus } from '../../../../preload'
 
-export type NavTab = 'dashboard' | 'timeline' | 'tasks' | 'leave' | 'account' | 'admin' | 'superadmin'
+export type NavTab =
+  | 'dashboard'
+  | 'timeline'
+  | 'tasks'
+  | 'leave'
+  | 'holidays'
+  | 'account'
+  | 'admin'
+  | 'superadmin'
 
 interface TopBarProps {
   currentTab: NavTab
@@ -54,6 +62,7 @@ export function TopBar({
     { id: 'timeline', label: 'Timeline' },
     ...(isEmployee ? [{ id: 'tasks' as const, label: 'My Tasks' }] : []),
     ...(authStatus?.authenticated ? [{ id: 'leave' as const, label: 'Leave' }] : []),
+    ...(authStatus?.authenticated ? [{ id: 'holidays' as const, label: 'Holidays' }] : []),
     { id: 'account', label: 'Account' },
     ...(canAccessAdmin ? [{ id: 'admin' as const, label: 'Admin Panel' }] : []),
     ...(canAccessSuperAdmin ? [{ id: 'superadmin' as const, label: 'Superadmin Console' }] : [])
