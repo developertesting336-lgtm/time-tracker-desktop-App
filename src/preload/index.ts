@@ -625,6 +625,9 @@ export interface AddProjectMemberResponse {
 
 export type AttendanceStatus =
   | 'off_day'
+  | 'holiday'
+  | 'on_leave'
+  | 'half_day_leave'
   | 'future'
   | 'absent'
   | 'not_checked_in'
@@ -728,6 +731,14 @@ export interface MonthlyAttendanceItem {
   total_duration_ms: number
   overtime_ms: number
   off_day_ms: number
+  leave_days?: {
+    casual: number
+    sick: number
+    paid: number
+    unpaid: number
+    total: number
+  }
+  unpaid_leave_days?: number
 }
 
 export interface MonthlyAttendanceResponse {
@@ -994,6 +1005,7 @@ export type AnomalyType =
   | 'after_hours_burst'
   | 'low_input_long_session'
   | 'unproductive_spike'
+  | 'work_on_leave'
 
 export interface AnalyticsAnomalyItem {
   user_id: string
@@ -1272,6 +1284,194 @@ export interface TaskReportFilter {
   from?: string
   to?: string
   sort?: 'variance_desc' | 'variance_asc' | 'variance_pct_desc' | 'actual_desc' | 'updated_desc'
+}
+
+export type LeaveCode = 'casual' | 'sick' | 'paid' | 'unpaid'
+export type LeaveHalfSlot = 'full' | 'first_half' | 'second_half'
+export type LeaveRequestStatus = 'pending' | 'approved' | 'rejected' | 'cancelled'
+
+export interface LeaveTypeWithPolicy {
+  id: string
+  code: LeaveCode
+  name: string
+  is_paid: boolean
+  yearly_quota: number
+  allow_half_day: boolean
+  max_consecutive_days: number | null
+  min_notice_days: number
+  carry_forward_max: number
+  reason_required: boolean
+  updated_at: string | null
+}
+
+export interface LeaveBalanceItem {
+  user_id?: string
+  user_name?: string
+  user_email?: string
+  leave_type_id: string
+  code: LeaveCode
+  name: string
+  is_paid: boolean
+  year: number
+  allocated: number
+  carried_forward: number
+  adjustment: number
+  used: number
+  pending: number
+  remaining: number | null
+}
+
+export interface TeamBalancesQuery {
+  year?: number
+  search?: string
+  page?: number
+  page_size?: number
+}
+
+export interface PaginatedTeamBalanceEntry {
+  leave_type_id: string
+  type: LeaveCode
+  name: string
+  is_paid: boolean
+  allocated: number | null
+  carried_forward: number
+  adjustment: number
+  used: number
+  pending: number
+  remaining: number | null
+}
+
+export interface PaginatedTeamUserBalances {
+  id: string
+  name: string
+  role: 'super_admin' | 'admin' | 'manager' | 'user'
+  balances: PaginatedTeamBalanceEntry[]
+}
+
+export interface PaginatedTeamBalancesResponse {
+  year: number
+  page: number
+  page_size: number
+  total: number
+  items: PaginatedTeamUserBalances[]
+}
+
+export interface LeaveRequestItem {
+  id: string
+  user_id: string
+  user_name: string
+  user_email: string
+  leave_type_id: string
+  leave_code: LeaveCode
+  leave_name: string
+  start_date: string
+  end_date: string
+  start_half: LeaveHalfSlot
+  end_half: LeaveHalfSlot
+  total_days: number
+  reason?: string
+  status: LeaveRequestStatus
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+  created_at: string
+}
+
+export interface HolidayItem {
+  id: string
+  holiday_date: string
+  name: string
+  is_optional: boolean
+  created_at: string
+}
+
+export interface LeaveCalendarEntry {
+  leave_date: string
+  user_id: string
+  user_name: string
+  leave_code: LeaveCode
+  day_fraction: number
+  half_slot: LeaveHalfSlot
+  status: 'approved' | 'pending'
+}
+
+export interface UpdateLeavePolicyInput {
+  yearly_quota: number
+  allow_half_day: boolean
+  max_consecutive_days: number | null
+  min_notice_days: number
+  carry_forward_max: number
+  reason_required: boolean
+}
+
+export interface AllocateYearlyLeaveInput {
+  year: number
+  leave_type_id?: string
+  user_ids?: string[]
+  allocated?: number
+  dry_run?: boolean
+  overwrite_existing?: boolean
+}
+
+export interface AllocateSkippedBelowCommitted {
+  user_id: string
+  leave_type_id: string
+  requested_allocated: number
+  committed_days: number
+}
+
+export interface AllocateYearlyLeaveResult {
+  dry_run: boolean
+  user_count: number
+  leave_types_count: number
+  estimated_rows: number
+  skipped_out_of_scope_count: number
+  skipped_below_committed?: AllocateSkippedBelowCommitted[]
+  updated_count: number
+}
+
+export interface AdjustLeaveBalanceInput {
+  user_id: string
+  leave_type_id: string
+  year: number
+  adjustment_delta: number
+  adjustment_note?: string
+  force?: boolean
+}
+
+export interface RolloverLeaveYearInput {
+  from_year: number
+  to_year: number
+  user_ids?: string[]
+}
+
+export interface ApplyLeaveInput {
+  leave_type_id: string
+  start_date: string
+  end_date: string
+  start_half?: LeaveHalfSlot
+  end_half?: LeaveHalfSlot
+  reason?: string
+}
+
+export interface CreateHolidayInput {
+  holiday_date: string
+  name: string
+  is_optional?: boolean
+}
+
+export interface LeaveYearBalanceImpact {
+  year: number
+  requested_days: number
+  remaining_before: number | null
+  remaining_after: number | null
+}
+
+export interface LeavePreviewResult {
+  days: Array<{ date: string; fraction: number }>
+  total_days: number
+  per_year_balance_impact: LeaveYearBalanceImpact[]
+  errors: string[]
 }
 
 const api = {
@@ -1713,6 +1913,84 @@ const api = {
       ipcRenderer.invoke('ai:explainAnomaly', input),
     nlAnalyticsQuery: (input: NlAnalyticsQueryRequest): Promise<NlAnalyticsQueryResponse> =>
       ipcRenderer.invoke('ai:nlAnalyticsQuery', input)
+  },
+
+  leave: {
+    getTypes: (): Promise<{ items: LeaveTypeWithPolicy[] }> =>
+      ipcRenderer.invoke('leave:getTypes'),
+    updatePolicy: (
+      typeId: string,
+      input: UpdateLeavePolicyInput
+    ): Promise<{ policy: LeaveTypeWithPolicy }> =>
+      ipcRenderer.invoke('leave:updatePolicy', typeId, input),
+    getMyBalances: (year?: number): Promise<{ year: number; items: LeaveBalanceItem[] }> =>
+      ipcRenderer.invoke('leave:getMyBalances', year),
+    listTeamBalances: (filter?: {
+      year?: number
+      user_id?: string
+    }): Promise<{ year: number; items: LeaveBalanceItem[] }> =>
+      ipcRenderer.invoke('leave:listTeamBalances', filter),
+    teamBalances: (filter?: TeamBalancesQuery): Promise<PaginatedTeamBalancesResponse> =>
+      ipcRenderer.invoke('leave:teamBalances', filter),
+    allocatePreview: (input: AllocateYearlyLeaveInput): Promise<AllocateYearlyLeaveResult> =>
+      ipcRenderer.invoke('leave:allocatePreview', input),
+    allocate: (input: AllocateYearlyLeaveInput): Promise<AllocateYearlyLeaveResult> =>
+      ipcRenderer.invoke('leave:allocate', input),
+    adjustBalance: (input: AdjustLeaveBalanceInput): Promise<{ balance: LeaveBalanceItem }> =>
+      ipcRenderer.invoke('leave:adjustBalance', input),
+    rollover: (input: RolloverLeaveYearInput): Promise<{ rolled_over_count: number }> =>
+      ipcRenderer.invoke('leave:rollover', input),
+    listMine: (filter?: {
+      status?: LeaveRequestStatus
+      year?: number
+      limit?: number
+      offset?: number
+    }): Promise<{
+      total: number
+      limit: number
+      offset: number
+      today_local_date?: string
+      items: LeaveRequestItem[]
+    }> => ipcRenderer.invoke('leave:listMine', filter),
+    preview: (input: ApplyLeaveInput): Promise<LeavePreviewResult> =>
+      ipcRenderer.invoke('leave:preview', input),
+    apply: (input: ApplyLeaveInput): Promise<{ request: LeaveRequestItem }> =>
+      ipcRenderer.invoke('leave:apply', input),
+    listTeamRequests: (filter?: {
+      status?: LeaveRequestStatus
+      user_id?: string
+      year?: number
+      limit?: number
+      offset?: number
+    }): Promise<{ total: number; limit: number; offset: number; items: LeaveRequestItem[] }> =>
+      ipcRenderer.invoke('leave:listTeamRequests', filter),
+    approve: (requestId: string, note?: string): Promise<{ request: LeaveRequestItem }> =>
+      ipcRenderer.invoke('leave:approve', requestId, note),
+    reject: (requestId: string, note?: string): Promise<{ request: LeaveRequestItem }> =>
+      ipcRenderer.invoke('leave:reject', requestId, note),
+    cancel: (requestId: string): Promise<{ request: LeaveRequestItem }> =>
+      ipcRenderer.invoke('leave:cancel', requestId),
+    getCalendar: (filter: {
+      from: string
+      to: string
+    }): Promise<{ from: string; to: string; holidays: HolidayItem[]; leaves: LeaveCalendarEntry[] }> =>
+      ipcRenderer.invoke('leave:getCalendar', filter),
+    onChanged: (callback: () => void): (() => void) => {
+      const listener = (): void => callback()
+      ipcRenderer.on('leave:changed', listener)
+      return () => {
+        ipcRenderer.removeListener('leave:changed', listener)
+      }
+    }
+  },
+
+  holidays: {
+    list: (year?: number): Promise<{ items: HolidayItem[] }> =>
+      ipcRenderer.invoke('holidays:list', year),
+    create: (input: CreateHolidayInput): Promise<{ holiday: HolidayItem }> =>
+      ipcRenderer.invoke('holidays:create', input),
+    delete: (holidayId: string): Promise<{ deleted: boolean }> =>
+      ipcRenderer.invoke('holidays:delete', holidayId)
   },
 
   diagnostics: {

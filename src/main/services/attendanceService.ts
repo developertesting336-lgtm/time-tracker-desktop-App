@@ -6,6 +6,9 @@ import { forceRefreshAccessToken, getAccessToken, getAuthStatus, getServerUrl } 
 
 export type AttendanceStatus =
   | 'off_day'
+  | 'holiday'
+  | 'on_leave'
+  | 'half_day_leave'
   | 'future'
   | 'absent'
   | 'not_checked_in'
@@ -109,6 +112,14 @@ export interface MonthlyAttendanceItem {
   total_duration_ms: number
   overtime_ms: number
   off_day_ms: number
+  leave_days?: {
+    casual: number
+    sick: number
+    paid: number
+    unpaid: number
+    total: number
+  }
+  unpaid_leave_days?: number
 }
 
 export interface MonthlyAttendanceResponse {

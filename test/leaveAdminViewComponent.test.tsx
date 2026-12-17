@@ -1,0 +1,696 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { AuthStatus } from '../src/preload/index'
+import { LeaveAdminView } from '../src/renderer/src/pages/leave/LeaveAdminView'
+
+const REQ_ID = '33333333-3333-4333-8333-333333333333'
+const TYPE_ID = '11111111-1111-4111-8111-111111111111'
+
+describe('LeaveAdminView component', () => {
+  const mockListTeamRequests = vi.fn()
+  const mockGetTypes = vi.fn()
+  const mockTeamBalances = vi.fn()
+  const mockAdjustBalance = vi.fn()
+  const mockHolidaysList = vi.fn()
+  const mockGetCalendar = vi.fn()
+  const mockApprove = vi.fn()
+  const mockReject = vi.fn()
+  const mockUpdatePolicy = vi.fn()
+  const mockAllocatePreview = vi.fn()
+  const mockAllocate = vi.fn()
+  const mockRollover = vi.fn()
+  const mockCreateHoliday = vi.fn()
+  const mockDeleteHoliday = vi.fn()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    Object.defineProperty(window.navigator, 'onLine', {
+      configurable: true,
+      value: true
+    })
+
+    mockListTeamRequests.mockResolvedValue({
+      total: 1,
+      limit: 10,
+      offset: 0,
+      items: [
+        {
+          id: REQ_ID,
+          user_id: '22222222-2222-4222-8222-222222222222',
+          user_name: 'Worker One',
+          user_email: 'worker1@example.com',
+          leave_type_id: TYPE_ID,
+          leave_code: 'casual',
+          leave_name: 'Casual Leave',
+          start_date: '2026-12-20',
+          end_date: '2026-12-20',
+          start_half: 'full',
+          end_half: 'full',
+          total_days: 1,
+          reason: 'Private doctor visit',
+          status: 'pending',
+          reviewed_by: null,
+          reviewed_at: null,
+          review_note: null,
+          created_at: '2026-12-16T00:00:00.000Z'
+        }
+      ]
+    })
+    mockGetTypes.mockResolvedValue({
+      items: [
+        {
+          id: TYPE_ID,
+          code: 'casual',
+          name: 'Casual Leave',
+          is_paid: true,
+          yearly_quota: 12,
+          allow_half_day: true,
+          max_consecutive_days: null,
+          min_notice_days: 0,
+          carry_forward_max: 0,
+          reason_required: true,
+          updated_at: null
+        }
+      ]
+    })
+    mockTeamBalances.mockResolvedValue({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 0,
+      items: []
+    })
+    mockAdjustBalance.mockResolvedValue({ balance: {} })
+    mockHolidaysList.mockResolvedValue({ items: [] })
+    mockGetCalendar.mockResolvedValue({
+      from: '2026-12-01',
+      to: '2026-12-31',
+      holidays: [],
+      leaves: []
+    })
+
+    ;(window as unknown as { api: unknown }).api = {
+      leave: {
+        listTeamRequests: mockListTeamRequests,
+        getTypes: mockGetTypes,
+        teamBalances: mockTeamBalances,
+        getCalendar: mockGetCalendar,
+        approve: mockApprove,
+        reject: mockReject,
+        cancel: vi.fn(),
+        updatePolicy: mockUpdatePolicy,
+        allocatePreview: mockAllocatePreview,
+        allocate: mockAllocate,
+        adjustBalance: mockAdjustBalance,
+        rollover: mockRollover,
+        onChanged: () => () => {}
+      },
+      holidays: {
+        list: mockHolidaysList,
+        create: mockCreateHoliday,
+        delete: mockDeleteHoliday
+      },
+      auth: {
+        onChanged: () => () => {}
+      }
+    }
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('enforces read-only mode for manager: hides approve/reject actions and never renders reasons', async () => {
+    const managerAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: {
+        id: 'mgr-1',
+        email: 'mgr@example.com',
+        name: 'Manager',
+        role: 'manager'
+      }
+    }
+
+    render(<LeaveAdminView authStatus={managerAuth} />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Worker One')).toBeTruthy()
+    })
+
+    expect(screen.getByText('Read-only (Manager)')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull()
+    expect(screen.queryByText('Private doctor visit')).toBeNull()
+
+    // Also check Holidays sub-tab has no Add/Delete controls
+    fireEvent.click(screen.getByRole('button', { name: 'Holidays' }))
+    expect(screen.queryByRole('button', { name: 'Add Holiday' })).toBeNull()
+  })
+
+  it('allows admin to approve and reject requests with optional note', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: {
+        id: 'adm-1',
+        email: 'admin@example.com',
+        name: 'Admin',
+        role: 'admin'
+      }
+    }
+    mockApprove.mockResolvedValueOnce({ request: { id: REQ_ID, status: 'approved' } })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Private doctor visit')).toBeTruthy()
+    })
+
+    fireEvent.change(screen.getByLabelText('Review note for Worker One'), {
+      target: { value: 'Approved for clinic' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() => {
+      expect(mockApprove).toHaveBeenCalledWith(REQ_ID, 'Approved for clinic')
+    })
+    expect(screen.getByText('Leave request approved.')).toBeTruthy()
+  })
+
+  it('displays server 409 conflict message and refetches queue on conflict', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: {
+        id: 'adm-1',
+        email: 'admin@example.com',
+        name: 'Admin',
+        role: 'admin'
+      }
+    }
+    mockApprove.mockRejectedValueOnce(new Error("Cannot approve request with status 'cancelled'"))
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
+    })
+
+    const initialCalls = mockListTeamRequests.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toMatch(
+        /Cannot approve request with status 'cancelled'/
+      )
+    })
+    expect(mockListTeamRequests.mock.calls.length).toBeGreaterThan(initialCalls)
+  })
+
+  it('runs server-computed allocation preview then commit', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockAllocatePreview.mockResolvedValueOnce({
+      dry_run: true,
+      user_count: 5,
+      leave_types_count: 3,
+      estimated_rows: 15,
+      skipped_out_of_scope_count: 0,
+      updated_count: 0
+    })
+    mockAllocate.mockResolvedValueOnce({
+      dry_run: false,
+      user_count: 5,
+      leave_types_count: 3,
+      estimated_rows: 15,
+      skipped_out_of_scope_count: 0,
+      updated_count: 15
+    })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Policies & Balances' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Policies & Balances' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Allocation' }))
+    await waitFor(() => expect(mockAllocatePreview).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: 'Confirm Allocation' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Allocation' }))
+    await waitFor(() => expect(mockAllocate).toHaveBeenCalledTimes(1))
+    expect(screen.getByText(/Allocated leave balances \(15 row\(s\) updated/i)).toBeTruthy()
+  })
+
+  it('confirms rollover and shows result summary', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    mockRollover.mockResolvedValueOnce({ rolled_over_count: 7 })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Policies & Balances' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Policies & Balances' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Roll Over Year' }))
+    await waitFor(() => expect(mockRollover).toHaveBeenCalledTimes(1))
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(screen.getByText(/Rolled over 7 balance record\(s\)/i)).toBeTruthy()
+    confirmSpy.mockRestore()
+  })
+
+  it('prompts confirmation before saving reduced yearly_quota', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Policies & Balances' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Policies & Balances' }))
+
+    fireEvent.change(screen.getByLabelText('Casual Leave yearly quota'), {
+      target: { value: '8' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/reducing yearly quota/i))
+    expect(mockUpdatePolicy).not.toHaveBeenCalled()
+
+    confirmSpy.mockReturnValue(true)
+    mockUpdatePolicy.mockResolvedValueOnce({ policy: {} })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mockUpdatePolicy).toHaveBeenCalledTimes(1))
+    confirmSpy.mockRestore()
+  })
+
+  it('creates and deletes holidays with confirmation', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockHolidaysList.mockResolvedValue({
+      items: [{ id: 'hol-1', holiday_date: '2026-12-25', name: 'Christmas', is_optional: false, created_at: '' }]
+    })
+    mockCreateHoliday.mockResolvedValueOnce({ holiday: { id: 'hol-2' } })
+    mockDeleteHoliday.mockResolvedValueOnce({ deleted: true })
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Holidays' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Holidays' }))
+
+    fireEvent.change(screen.getByLabelText('New holiday date'), { target: { value: '2026-01-26' } })
+    fireEvent.change(screen.getByLabelText('New holiday name'), { target: { value: 'Republic Day' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add Holiday' }))
+    await waitFor(() => expect(mockCreateHoliday).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(mockDeleteHoliday).toHaveBeenCalledWith('hol-1'))
+    expect(confirmSpy).toHaveBeenCalled()
+    confirmSpy.mockRestore()
+  })
+
+  it('disables mutating controls when offline', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy())
+
+    fireEvent(window, new Event('offline'))
+
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true)
+      expect((screen.getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(true)
+    })
+  })
+
+  it('shows force checkbox only to super_admin and confirms overwrite_existing before allocate commit', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    const { unmount } = render(<LeaveAdminView authStatus={adminAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Policies & Balances' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Policies & Balances' }))
+    expect(screen.queryByLabelText('Force negative balance')).toBeNull()
+    unmount()
+
+    const superAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'sa-1', email: 'sa@example.com', name: 'Super', role: 'super_admin' }
+    }
+    mockAllocatePreview.mockResolvedValueOnce({
+      dry_run: true,
+      user_count: 2,
+      leave_types_count: 1,
+      estimated_rows: 2,
+      skipped_out_of_scope_count: 0,
+      updated_count: 0
+    })
+    mockAllocate.mockResolvedValueOnce({
+      dry_run: false,
+      user_count: 2,
+      leave_types_count: 1,
+      estimated_rows: 2,
+      skipped_out_of_scope_count: 0,
+      skipped_below_committed: [],
+      updated_count: 2
+    })
+    mockTeamBalances.mockResolvedValue({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 1,
+      items: [
+        {
+          id: 'u-1',
+          name: 'Alice',
+          role: 'user',
+          balances: [
+            {
+              leave_type_id: TYPE_ID,
+              type: 'casual',
+              name: 'Casual Leave',
+              is_paid: true,
+              allocated: 12,
+              carried_forward: 0,
+              adjustment: 0,
+              used: 2,
+              pending: 0,
+              remaining: 10
+            }
+          ]
+        }
+      ]
+    })
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    render(<LeaveAdminView authStatus={superAuth} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Policies & Balances' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Policies & Balances' }))
+
+    fireEvent.click(screen.getByLabelText('Overwrite existing allocations'))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Allocation' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Allocation' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Allocation' }))
+
+    await waitFor(() => expect(mockAllocate).toHaveBeenCalledWith(expect.objectContaining({ overwrite_existing: true })))
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringMatching(/Overwrite existing allocated quotas/i))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Team Balances' }))
+    await waitFor(() => expect(screen.getByText('Alice')).toBeTruthy())
+    fireEvent.click(screen.getByText('Alice'))
+    expect(screen.getByLabelText('Force negative balance')).toBeTruthy()
+    confirmSpy.mockRestore()
+  })
+
+  it('Team Balances: renders 1 row per user with compact chips and "—" when allocated is null', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockTeamBalances.mockResolvedValueOnce({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 1,
+      items: [
+        {
+          id: 'u-1',
+          name: 'Alice',
+          role: 'user',
+          balances: [
+            {
+              leave_type_id: TYPE_ID,
+              type: 'casual',
+              name: 'Casual',
+              is_paid: true,
+              allocated: null,
+              carried_forward: 0,
+              adjustment: 0,
+              used: 0,
+              pending: 0,
+              remaining: null
+            },
+            {
+              leave_type_id: '44444444-4444-4444-8444-444444444444',
+              type: 'unpaid',
+              name: 'Unpaid',
+              is_paid: false,
+              allocated: null,
+              carried_forward: 0,
+              adjustment: 0,
+              used: 1.5,
+              pending: 0,
+              remaining: null
+            }
+          ]
+        }
+      ]
+    })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Team Balances' }))
+
+    await waitFor(() => expect(screen.getByText('Alice')).toBeTruthy())
+    expect(screen.getByText('Casual: —')).toBeTruthy()
+    expect(screen.getByText('Unpaid used 1.5')).toBeTruthy()
+  })
+
+  it('Team Balances: debounced search resets to page 1', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockTeamBalances.mockResolvedValue({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 25,
+      items: [
+        { id: 'u-1', name: 'Alice', role: 'user', balances: [] }
+      ]
+    })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Team Balances' }))
+    await waitFor(() => expect(mockTeamBalances).toHaveBeenCalledWith(expect.objectContaining({ page: 1 })))
+
+    // Advance to page 2
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    await waitFor(() => expect(mockTeamBalances).toHaveBeenCalledWith(expect.objectContaining({ page: 2 })))
+
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByLabelText('Search team balances'), { target: { value: 'bob' } })
+    vi.advanceTimersByTime(310)
+    vi.useRealTimers()
+
+    await waitFor(() =>
+      expect(mockTeamBalances).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 1, search: 'bob' })
+      )
+    )
+  })
+
+  it('Team Balances: ignores stale response when a newer search request resolves first', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+
+    let resolveFirst!: (v: unknown) => void
+    let resolveSecond!: (v: unknown) => void
+    const firstPromise = new Promise((r) => {
+      resolveFirst = r
+    })
+    const secondPromise = new Promise((r) => {
+      resolveSecond = r
+    })
+
+    mockTeamBalances
+      .mockReturnValueOnce(firstPromise)
+      .mockReturnValueOnce(secondPromise)
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Team Balances' }))
+    await waitFor(() => expect(mockTeamBalances).toHaveBeenCalledTimes(1))
+
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByLabelText('Search team balances'), { target: { value: 'fresh' } })
+    vi.advanceTimersByTime(310)
+    vi.useRealTimers()
+
+    await waitFor(() => expect(mockTeamBalances).toHaveBeenCalledTimes(2))
+
+    // Newer resolves first
+    resolveSecond({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 1,
+      items: [{ id: 'u-2', name: 'Fresh User', role: 'user', balances: [] }]
+    })
+    await waitFor(() => expect(screen.getByText('Fresh User')).toBeTruthy())
+
+    // Stale first resolves later — must NOT overwrite Fresh User
+    resolveFirst({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 1,
+      items: [{ id: 'u-1', name: 'Stale User', role: 'user', balances: [] }]
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByText('Fresh User')).toBeTruthy()
+    expect(screen.queryByText('Stale User')).toBeNull()
+  })
+
+  it('Team Balances: user detail adjusts balance, refreshes, and Back preserves page & search', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockTeamBalances.mockResolvedValue({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 1,
+      items: [
+        {
+          id: 'u-1',
+          name: 'Alice',
+          role: 'user',
+          balances: [
+            {
+              leave_type_id: TYPE_ID,
+              type: 'casual',
+              name: 'Casual Leave',
+              is_paid: true,
+              allocated: null,
+              carried_forward: 0,
+              adjustment: 0,
+              used: 0,
+              pending: 0,
+              remaining: null
+            }
+          ]
+        }
+      ]
+    })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Team Balances' }))
+    await waitFor(() => expect(screen.getByText('Alice')).toBeTruthy())
+
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByLabelText('Search team balances'), { target: { value: 'ali' } })
+    vi.advanceTimersByTime(310)
+    vi.useRealTimers()
+    await waitFor(() => expect(mockTeamBalances).toHaveBeenCalledWith(expect.objectContaining({ search: 'ali' })))
+
+    fireEvent.click(screen.getByText('Alice'))
+    expect(screen.getByText('Leave Balances (2026)')).toBeTruthy()
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
+
+    fireEvent.change(screen.getByLabelText('Adjustment leave type'), { target: { value: TYPE_ID } })
+    fireEvent.change(screen.getByLabelText('Adjustment delta'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('Adjustment audit note'), { target: { value: 'Comp off' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Adjustment' }))
+
+    await waitFor(() =>
+      expect(mockAdjustBalance).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user_id: 'u-1',
+          leave_type_id: TYPE_ID,
+          adjustment_delta: 2,
+          adjustment_note: 'Comp off'
+        })
+      )
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect((screen.getByLabelText('Search team balances') as HTMLInputElement).value).toBe('ali')
+  })
+
+  it('Team Balances: hides adjust balance form for manager in user detail view', async () => {
+    const managerAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'mgr-1', email: 'mgr@example.com', name: 'Manager', role: 'manager' }
+    }
+    mockTeamBalances.mockResolvedValue({
+      year: 2026,
+      page: 1,
+      page_size: 10,
+      total: 1,
+      items: [{ id: 'u-1', name: 'Alice', role: 'user', balances: [] }]
+    })
+
+    render(<LeaveAdminView authStatus={managerAuth} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Team Balances' }))
+    await waitFor(() => expect(screen.getByText('Alice')).toBeTruthy())
+    fireEvent.click(screen.getByText('Alice'))
+
+    expect(screen.queryByRole('button', { name: 'Apply Adjustment' })).toBeNull()
+    expect(screen.queryByLabelText('Adjustment audit note')).toBeNull()
+  })
+
+  it('Team Balances: clamps to last page when page > 1 returns empty items with total > 0', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'adm-1', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    }
+    mockTeamBalances
+      .mockResolvedValueOnce({
+        year: 2026,
+        page: 1,
+        page_size: 10,
+        total: 25,
+        items: [{ id: 'u-1', name: 'Alice', role: 'user', balances: [] }]
+      })
+      .mockResolvedValueOnce({
+        year: 2026,
+        page: 2,
+        page_size: 10,
+        total: 10,
+        items: []
+      })
+      .mockResolvedValueOnce({
+        year: 2026,
+        page: 1,
+        page_size: 10,
+        total: 10,
+        items: [{ id: 'u-1', name: 'Alice', role: 'user', balances: [] }]
+      })
+
+    render(<LeaveAdminView authStatus={adminAuth} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Team Balances' }))
+    await waitFor(() => expect(screen.getByText('Alice')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    await waitFor(() =>
+      expect(mockTeamBalances).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }))
+    )
+  })
+})

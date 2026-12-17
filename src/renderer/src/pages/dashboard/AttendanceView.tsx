@@ -48,6 +48,9 @@ const DAILY_STATUS_OPTIONS: AttendanceStatus[] = [
   'not_checked_in',
   'in_progress',
   'incomplete',
+  'on_leave',
+  'half_day_leave',
+  'holiday',
   'off_day'
 ]
 
@@ -939,6 +942,12 @@ export function AttendanceView(): React.JSX.Element {
                               Incomplete
                             </th>
                             <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Leave days
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
+                              Unpaid
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">
                               Total hours
                             </th>
                             <th className="py-2.5 px-4 font-semibold text-right whitespace-nowrap">
@@ -983,6 +992,19 @@ export function AttendanceView(): React.JSX.Element {
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
                                 {row.incomplete_days}
+                              </td>
+                              <td
+                                className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]"
+                                title={
+                                  row.leave_days
+                                    ? `Casual: ${row.leave_days.casual}, Sick: ${row.leave_days.sick}, Paid: ${row.leave_days.paid}, Unpaid: ${row.leave_days.unpaid}`
+                                    : undefined
+                                }
+                              >
+                                {row.leave_days?.total ?? 0}
+                              </td>
+                              <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">
+                                {row.unpaid_leave_days ?? row.leave_days?.unpaid ?? 0}
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums whitespace-nowrap font-semibold text-[var(--text-primary)]">
                                 {formatAttendanceDuration(row.total_duration_ms)}

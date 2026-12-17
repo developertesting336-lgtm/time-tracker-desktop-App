@@ -2,7 +2,7 @@
 // Consistent structured logger for the Electron main process with redaction and throttling.
 
 const SENSITIVE_KEY_RE =
-  /^(password|temporary_password|new_password|current_password|token|access_token|refresh_token|accesstoken|refreshtoken|secret|jwt_secret|authorization|cookie|cookies|image|image_data|screenshot_data|buffer|body)$/i
+  /^(password|temporary_password|new_password|current_password|token|access_token|refresh_token|accesstoken|refreshtoken|secret|jwt_secret|authorization|cookie|cookies|image|image_data|screenshot_data|buffer|body|reason|review_note|adjustment_note|search)$/i
 
 const BEARER_RE = /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi
 
