@@ -67,6 +67,7 @@ export type AiAnomalyType =
   | 'after_hours_burst'
   | 'low_input_long_session'
   | 'unproductive_spike'
+  | 'work_on_leave'
 
 export interface AiExplainAnomalyRequest {
   user_id: string

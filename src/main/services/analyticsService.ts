@@ -226,6 +226,7 @@ export type AnomalyType =
   | 'after_hours_burst'
   | 'low_input_long_session'
   | 'unproductive_spike'
+  | 'work_on_leave'
 
 export interface AnalyticsAnomalyItem {
   user_id: string

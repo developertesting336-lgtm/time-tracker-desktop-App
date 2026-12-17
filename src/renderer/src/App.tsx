@@ -23,6 +23,8 @@ import { NavTab } from './components/layout/TopBar'
 import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { MyTasksPage } from './pages/MyTasksPage'
+import { LeavePage } from './pages/leave/LeavePage'
+import { LeaveAdminView } from './pages/leave/LeaveAdminView'
 import { AccountPage } from './pages/AccountPage'
 import { LoginPage } from './pages/LoginPage'
 import { AccountBlockedPage } from './pages/AccountBlockedPage'
@@ -39,6 +41,7 @@ type AdminSubSection =
   | 'overview'
   | 'projects'
   | 'tasks'
+  | 'leave'
   | 'attendance'
   | 'analytics'
   | 'ask_ai'
@@ -731,6 +734,13 @@ function App(): React.JSX.Element {
         <MyTasksPage timerState={timerState} todayEntries={todayEntries} />
       )}
 
+      {effectiveTab === 'leave' && (
+        <LeavePage
+          key={authStatus.user?.id ?? 'anon'}
+          currentUserId={authStatus.user?.id ?? ''}
+        />
+      )}
+
       {effectiveTab === 'account' && (
         <AccountPage
           authStatus={authStatus}
@@ -749,6 +759,7 @@ function App(): React.JSX.Element {
                 { id: 'overview', label: 'Overview & Activity' },
                 { id: 'projects', label: 'Projects' },
                 { id: 'tasks', label: 'Tasks' },
+                { id: 'leave', label: 'Leave & Holidays' },
                 ...(canViewAttendance ? [{ id: 'attendance', label: 'Attendance' }] : []),
                 ...(canViewAttendance ? [{ id: 'analytics', label: 'Analytics' }] : []),
                 ...(canViewAttendance ? [{ id: 'ask_ai', label: 'Ask AI' }] : []),
@@ -773,6 +784,7 @@ function App(): React.JSX.Element {
           {adminSection === 'overview' && <OverviewView authStatus={authStatus} />}
           {adminSection === 'projects' && <ProjectsManageView authStatus={authStatus} />}
           {adminSection === 'tasks' && <TasksView authStatus={authStatus} />}
+          {adminSection === 'leave' && <LeaveAdminView authStatus={authStatus} />}
           {adminSection === 'attendance' && canViewAttendance && <AttendanceView />}
           {adminSection === 'analytics' && canViewAttendance && <AnalyticsView />}
           {adminSection === 'ask_ai' && canViewAttendance && <AskAiView />}

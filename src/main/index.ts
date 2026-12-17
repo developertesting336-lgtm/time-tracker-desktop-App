@@ -139,6 +139,8 @@ import {
   getActiveSession,
   initTaskSessionObserver
 } from './services/taskSessionService'
+import { registerLeaveIpcHandlers } from './services/leaveIpc'
+import { startLeaveRefreshScheduler, stopLeaveRefreshScheduler } from './services/leaveService'
 import {
   createMainWindow,
   showMainWindow,
@@ -356,6 +358,7 @@ if (!gotSingleInstanceLock) {
       if (result.success) {
         clearScreenshotState()
         clearTasksCache()
+        stopLeaveRefreshScheduler()
       }
       syncMainWindowSizeForRole()
       return result
@@ -842,6 +845,9 @@ if (!gotSingleInstanceLock) {
     const MONTH_REGEX = /^\d{4}-(0[1-9]|1[0-2])$/
     const ATTENDANCE_STATUSES = new Set<AttendanceStatus>([
       'off_day',
+      'holiday',
+      'on_leave',
+      'half_day_leave',
       'future',
       'absent',
       'not_checked_in',
@@ -1181,7 +1187,8 @@ if (!gotSingleInstanceLock) {
       'hours_drop',
       'after_hours_burst',
       'low_input_long_session',
-      'unproductive_spike'
+      'unproductive_spike',
+      'work_on_leave'
     ])
     handleIpc('ai:explainAnomaly', async (_event, input: unknown) => {
       assertAiRole(getAuthStatus(), ['super_admin', 'admin'])
@@ -1215,6 +1222,8 @@ if (!gotSingleInstanceLock) {
       return queryNlAnalytics({ question })
     })
 
+    registerLeaveIpcHandlers(handleIpc)
+
     // Hook blocked & re-login lifecycle across timer, sync, and screenshot services
     registerAccountBlockedHook(() => {
       try {
@@ -1224,6 +1233,7 @@ if (!gotSingleInstanceLock) {
       }
       stopSyncWorker()
       stopScreenshotMonitor()
+      stopLeaveRefreshScheduler()
       void purgeOfflineScreenshotQueue()
       clearTasksCache()
     })
@@ -1237,6 +1247,7 @@ if (!gotSingleInstanceLock) {
       initScreenshotMonitor()
       resetBackoffAndTrigger()
       void refreshTasks()
+      startLeaveRefreshScheduler()
     })
 
     onSyncSuccess(() => {
@@ -1251,6 +1262,7 @@ if (!gotSingleInstanceLock) {
     initTaskSessionObserver()
     initSyncWorker()
     initScreenshotMonitor()
+    startLeaveRefreshScheduler()
 
     // Check if launched with --hidden or wasOpenedAtLogin
     const startHidden = shouldStartHidden()
@@ -1302,6 +1314,7 @@ if (!gotSingleInstanceLock) {
       .finally(() => {
         stopSyncWorker()
         stopScreenshotMonitor()
+        stopLeaveRefreshScheduler()
         stopProjectsService()
         destroyTray()
         try {

@@ -18,6 +18,9 @@ export const ATTENDANCE_STATUS_META: Record<AttendanceStatus, AttendanceStatusMe
   in_progress: { label: 'In progress', variant: 'info' },
   incomplete: { label: 'Incomplete', variant: 'warning' },
   off_day: { label: 'Off day', variant: 'outline' },
+  holiday: { label: 'Holiday', variant: 'info' },
+  on_leave: { label: 'On leave', variant: 'info' },
+  half_day_leave: { label: 'Half-day leave', variant: 'info' },
   future: { label: 'Future', variant: 'outline' }
 }
 

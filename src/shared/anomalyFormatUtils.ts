@@ -31,6 +31,11 @@ export const ANOMALY_TYPE_META: Record<AnomalyType, AnomalyTypeMeta> = {
     title: 'More time on unproductive apps',
     meaning:
       'Spent significantly more time in apps categorized as unproductive than usual.'
+  },
+  work_on_leave: {
+    title: 'Tracked time on approved leave',
+    meaning:
+      'Recorded tracked work time on a day covered by an approved full-day leave.'
   }
 }
 
