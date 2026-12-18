@@ -141,6 +141,12 @@ import {
 } from './services/taskSessionService'
 import { registerLeaveIpcHandlers } from './services/leaveIpc'
 import { startLeaveRefreshScheduler, stopLeaveRefreshScheduler } from './services/leaveService'
+import { registerNotificationIpcHandlers } from './services/notificationIpc'
+import {
+  reconnectNotificationSocketWithNewToken,
+  startNotificationSocket,
+  stopNotificationSocket
+} from './services/notificationSocket'
 import {
   createMainWindow,
   showMainWindow,
@@ -153,6 +159,7 @@ import {
   getAuthStatus,
   login,
   logout,
+  onAccessTokenRefreshed,
   changePassword,
   registerAccountBlockedHook,
   registerLoginSuccessHook,
@@ -359,6 +366,7 @@ if (!gotSingleInstanceLock) {
         clearScreenshotState()
         clearTasksCache()
         stopLeaveRefreshScheduler()
+        stopNotificationSocket()
       }
       syncMainWindowSizeForRole()
       return result
@@ -1223,6 +1231,11 @@ if (!gotSingleInstanceLock) {
     })
 
     registerLeaveIpcHandlers(handleIpc)
+    registerNotificationIpcHandlers(handleIpc)
+
+    onAccessTokenRefreshed(() => {
+      void reconnectNotificationSocketWithNewToken()
+    })
 
     // Hook blocked & re-login lifecycle across timer, sync, and screenshot services
     registerAccountBlockedHook(() => {
@@ -1234,6 +1247,7 @@ if (!gotSingleInstanceLock) {
       stopSyncWorker()
       stopScreenshotMonitor()
       stopLeaveRefreshScheduler()
+      stopNotificationSocket()
       void purgeOfflineScreenshotQueue()
       clearTasksCache()
     })
@@ -1248,6 +1262,7 @@ if (!gotSingleInstanceLock) {
       resetBackoffAndTrigger()
       void refreshTasks()
       startLeaveRefreshScheduler()
+      void startNotificationSocket()
     })
 
     onSyncSuccess(() => {
@@ -1263,6 +1278,7 @@ if (!gotSingleInstanceLock) {
     initSyncWorker()
     initScreenshotMonitor()
     startLeaveRefreshScheduler()
+    void startNotificationSocket()
 
     // Check if launched with --hidden or wasOpenedAtLogin
     const startHidden = shouldStartHidden()
@@ -1315,6 +1331,7 @@ if (!gotSingleInstanceLock) {
         stopSyncWorker()
         stopScreenshotMonitor()
         stopLeaveRefreshScheduler()
+        stopNotificationSocket()
         stopProjectsService()
         destroyTray()
         try {

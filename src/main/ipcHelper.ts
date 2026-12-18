@@ -4,6 +4,7 @@
 import { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { logError, logWarn } from './logger'
 import { LeaveApiError } from './services/leaveService'
+import { NotificationApiError } from './services/notificationService'
 
 export function createIpcHandler(ipc: Pick<IpcMain, 'handle'>) {
   return function handleIpc<TArgs extends unknown[], TResult>(
@@ -15,7 +16,7 @@ export function createIpcHandler(ipc: Pick<IpcMain, 'handle'>) {
         return await handler(event, ...(args as TArgs))
       } catch (err) {
         if (
-          err instanceof LeaveApiError &&
+          (err instanceof LeaveApiError || err instanceof NotificationApiError) &&
           (err.status === 400 || err.status === 404 || err.status === 409)
         ) {
           logWarn('ipc', `IPC handler '${channel}' returned ${err.status}: ${err.message}`)

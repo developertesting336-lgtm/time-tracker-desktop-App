@@ -239,4 +239,42 @@ describe('LeavePage component', () => {
     await new Promise((r) => setTimeout(r, 400))
     expect(mockPreview).toHaveBeenCalledTimes(1)
   })
+
+  it('shows "Awaiting super admin approval" on pending leave requests when user is an admin', async () => {
+    mockListMine.mockResolvedValue({
+      total: 1,
+      limit: 10,
+      offset: 0,
+      today_local_date: '2026-12-18',
+      items: [
+        {
+          id: 'req-admin-1',
+          user_id: 'admin-1',
+          user_name: 'Admin One',
+          user_email: 'admin@test.com',
+          user_role: 'admin',
+          leave_type_id: TYPE_CASUAL,
+          leave_code: 'casual',
+          leave_name: 'Casual Leave',
+          start_date: '2026-12-22',
+          end_date: '2026-12-22',
+          start_half: 'full',
+          end_half: 'full',
+          total_days: 1,
+          reason: 'Personal',
+          status: 'pending',
+          reviewed_by: null,
+          reviewed_at: null,
+          review_note: null,
+          created_at: '2026-12-18T00:00:00.000Z'
+        }
+      ]
+    })
+
+    render(<LeavePage currentUserId="admin-1" userRole="admin" />)
+
+    await waitFor(() => {
+      expect(screen.getByText('Awaiting super admin approval')).toBeTruthy()
+    })
+  })
 })

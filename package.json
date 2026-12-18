@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "An Electron application with React and TypeScript",
   "main": "./out/main/index.js",
-  "author": "Ak.com",
+  "author": "ak.org",
   "homepage": "https://electron-vite.org",
   "engines": {
     "node": ">=20"
@@ -32,6 +32,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.77.0",
     "postcss": "^8.5.33",
+    "socket.io-client": "^4.8.4",
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "^4.3.5",
     "uiohook-napi": "^1.5.5"

@@ -861,8 +861,9 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
                     return (
                       <tr key={req.id}>
                         <td className="py-2.5 pr-3">
-                          <div className="font-medium text-[var(--text-primary)]">
-                            {req.user_name}
+                          <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
+                            <span>{req.user_name}</span>
+                            {req.user_role === 'admin' && <Badge variant="neutral">admin</Badge>}
                           </div>
                           <div className="text-[11px] text-[var(--text-secondary)]">
                             {req.user_email}
@@ -885,7 +886,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
                         )}
                         {isAdmin && (
                           <td className="py-2.5 text-right">
-                            {req.status === 'pending' && (
+                            {req.status === 'pending' && req.canReview === true && (
                               <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                                 <input
                                   type="text"

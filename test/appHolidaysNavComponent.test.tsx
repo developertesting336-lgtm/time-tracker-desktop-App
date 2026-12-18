@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/renderer/src/App'
+import { ToastProvider } from '../src/renderer/src/components/ui/Toast'
 import type { AuthStatus } from '../src/preload/index'
 
 describe('App Holidays top-level navigation', () => {
@@ -65,7 +66,29 @@ describe('App Holidays top-level navigation', () => {
       },
       leave: {
         listMine: mockListMine,
+        getTypes: vi.fn().mockResolvedValue({ items: [] }),
+        listTeamRequests: vi.fn().mockResolvedValue({ total: 0, limit: 10, offset: 0, items: [] }),
+        getCalendar: vi.fn().mockResolvedValue({ items: [] }),
+        teamBalances: vi.fn().mockResolvedValue({ year: 2026, page: 1, page_size: 10, total: 0, items: [] }),
         onChanged: () => () => {}
+      },
+      analytics: {
+        getDashboard: vi.fn().mockResolvedValue({ employees: [], summary: {} }),
+        getOverview: vi.fn().mockResolvedValue({ employees: [], summary: {} })
+      },
+      reports: {
+        getOverview: vi.fn().mockResolvedValue({ employees: [], total_ms: 0 })
+      },
+      superAdmin: {
+        dashboard: vi.fn().mockResolvedValue({
+          total_users: 0,
+          active_users: 0,
+          total_admins: 0,
+          active_timers: 0,
+          today_tracked_ms: 0
+        }),
+        listAdmins: vi.fn().mockResolvedValue([]),
+        listUsers: vi.fn().mockResolvedValue({ users: [], total: 0, page: 1, limit: 10 })
       },
       holidays: {
         list: mockHolidaysList
@@ -106,4 +129,69 @@ describe('App Holidays top-level navigation', () => {
       )
     }
   )
+
+  it('super_admin sees Superadmin Console with admin tabs (no Admin Panel, no Overview & Activity); admin sees Admin Panel with Overview & Activity (no Console); user sees neither', async () => {
+    // 1. super_admin
+    mockGetStatus.mockResolvedValue({
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'u-sa', email: 'sa@example.com', name: 'Super Admin', role: 'super_admin' }
+    })
+
+    const saRender = render(
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    )
+
+    const consoleBtn = await screen.findByRole('button', { name: 'Superadmin Console' })
+    expect(screen.queryByRole('button', { name: 'Admin Panel' })).toBeNull()
+    fireEvent.click(consoleBtn)
+
+    await screen.findByRole('button', { name: 'Console' })
+    expect(screen.queryByRole('button', { name: 'Overview & Activity' })).toBeNull()
+    for (const label of [
+      'Projects',
+      'Tasks',
+      'Leave & Holidays',
+      'Attendance',
+      'Analytics',
+      'Ask AI',
+      'Reports'
+    ]) {
+      expect(screen.getByRole('button', { name: label })).toBeTruthy()
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Leave & Holidays' }))
+    expect(await screen.findByRole('button', { name: 'Team Balances' })).toBeTruthy()
+    saRender.unmount()
+
+    // 2. admin
+    mockGetStatus.mockResolvedValue({
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'u-admin', email: 'admin@example.com', name: 'Admin', role: 'admin' }
+    })
+    const adminRender = render(
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    )
+    const adminBtn = await screen.findByRole('button', { name: 'Admin Panel' })
+    expect(screen.queryByRole('button', { name: 'Superadmin Console' })).toBeNull()
+    fireEvent.click(adminBtn)
+    expect(await screen.findByRole('button', { name: 'Overview & Activity' })).toBeTruthy()
+    adminRender.unmount()
+
+    // 3. user
+    mockGetStatus.mockResolvedValue({
+      authenticated: true,
+      sessionExpired: false,
+      user: { id: 'u-emp', email: 'emp@example.com', name: 'Employee', role: 'user' }
+    })
+    render(<App />)
+    await screen.findByRole('button', { name: 'Holidays' })
+    expect(screen.queryByRole('button', { name: 'Admin Panel' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Superadmin Console' })).toBeNull()
+  })
 })

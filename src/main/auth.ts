@@ -557,7 +557,24 @@ async function performRefresh(): Promise<string> {
     })
   }
 
+  for (const cb of tokenRefreshListeners) {
+    try {
+      cb()
+    } catch {
+      // ignore listener errors
+    }
+  }
+
   return accessToken
+}
+
+const tokenRefreshListeners = new Set<() => void>()
+
+export function onAccessTokenRefreshed(cb: () => void): () => void {
+  tokenRefreshListeners.add(cb)
+  return () => {
+    tokenRefreshListeners.delete(cb)
+  }
 }
 
 /**

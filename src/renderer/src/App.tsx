@@ -24,6 +24,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { MyTasksPage } from './pages/MyTasksPage'
 import { HolidayYearView } from './pages/holidays/HolidayYearView'
+import { NotificationsPage } from './pages/notifications/NotificationsPage'
 import { LeavePage } from './pages/leave/LeavePage'
 import { LeaveAdminView } from './pages/leave/LeaveAdminView'
 import { AccountPage } from './pages/AccountPage'
@@ -48,10 +49,23 @@ type AdminSubSection =
   | 'ask_ai'
   | 'reports'
 
+type SuperAdminSubSection = 'console' | Exclude<AdminSubSection, 'overview'>
+
+const SHARED_ADMIN_TABS: Array<{ id: Exclude<AdminSubSection, 'overview'>; label: string; attendanceOnly?: boolean }> = [
+  { id: 'projects', label: 'Projects' },
+  { id: 'tasks', label: 'Tasks' },
+  { id: 'leave', label: 'Leave & Holidays' },
+  { id: 'attendance', label: 'Attendance', attendanceOnly: true },
+  { id: 'analytics', label: 'Analytics', attendanceOnly: true },
+  { id: 'ask_ai', label: 'Ask AI', attendanceOnly: true },
+  { id: 'reports', label: 'Reports', attendanceOnly: true }
+]
+
 function App(): React.JSX.Element {
   // 1. Navigation state
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard')
   const [adminSection, setAdminSection] = useState<AdminSubSection>('overview')
+  const [superAdminSection, setSuperAdminSection] = useState<SuperAdminSubSection>('console')
 
   // 2. Projects State
   const [projects, setProjects] = useState<Project[]>([])
@@ -578,6 +592,7 @@ function App(): React.JSX.Element {
           setProjects([])
           setCurrentTab('dashboard')
           setAdminSection('overview')
+          setSuperAdminSection('console')
         }
         await refreshAuthStatus()
       }
@@ -692,9 +707,32 @@ function App(): React.JSX.Element {
   const effectiveTab: NavTab =
     (currentTab === 'admin' && !isAdminOrManager) ||
     (currentTab === 'superadmin' && !isSuperAdmin) ||
-    ((currentTab === 'leave' || currentTab === 'holidays') && !authStatus.authenticated)
+    ((currentTab === 'leave' || currentTab === 'holidays' || currentTab === 'notifications') &&
+      !authStatus.authenticated)
       ? 'dashboard'
       : currentTab
+
+  const effectiveSuperAdminSection: SuperAdminSubSection =
+    (superAdminSection as string) === 'overview' ? 'console' : superAdminSection
+
+  const renderSharedAdminSection = (section: Exclude<AdminSubSection, 'overview'>): React.ReactNode => {
+    switch (section) {
+      case 'projects':
+        return <ProjectsManageView authStatus={authStatus} />
+      case 'tasks':
+        return <TasksView authStatus={authStatus} />
+      case 'leave':
+        return <LeaveAdminView authStatus={authStatus} />
+      case 'attendance':
+        return canViewAttendance ? <AttendanceView /> : null
+      case 'analytics':
+        return canViewAttendance ? <AnalyticsView /> : null
+      case 'ask_ai':
+        return canViewAttendance ? <AskAiView /> : null
+      case 'reports':
+        return canViewAttendance ? <ReportsView /> : null
+    }
+  }
 
   return (
     <AppShell
@@ -740,6 +778,7 @@ function App(): React.JSX.Element {
         <LeavePage
           key={authStatus.user?.id ?? 'anon'}
           currentUserId={authStatus.user?.id ?? ''}
+          userRole={authStatus.user?.role}
         />
       )}
 
@@ -747,6 +786,15 @@ function App(): React.JSX.Element {
         <HolidayYearView
           key={authStatus.user?.id ?? 'anon'}
           currentUserId={authStatus.user?.id ?? ''}
+        />
+      )}
+
+      {effectiveTab === 'notifications' && (
+        <NotificationsPage
+          key={authStatus.user?.id ?? 'anon'}
+          authStatus={authStatus}
+          currentUserId={authStatus.user?.id ?? ''}
+          onSelectTab={setCurrentTab}
         />
       )}
 
@@ -766,13 +814,7 @@ function App(): React.JSX.Element {
             {(
               [
                 { id: 'overview', label: 'Overview & Activity' },
-                { id: 'projects', label: 'Projects' },
-                { id: 'tasks', label: 'Tasks' },
-                { id: 'leave', label: 'Leave & Holidays' },
-                ...(canViewAttendance ? [{ id: 'attendance', label: 'Attendance' }] : []),
-                ...(canViewAttendance ? [{ id: 'analytics', label: 'Analytics' }] : []),
-                ...(canViewAttendance ? [{ id: 'ask_ai', label: 'Ask AI' }] : []),
-                ...(canViewAttendance ? [{ id: 'reports', label: 'Reports' }] : [])
+                ...SHARED_ADMIN_TABS.filter((t) => !t.attendanceOnly || canViewAttendance)
               ] as Array<{ id: AdminSubSection; label: string }>
             ).map((s) => (
               <button
@@ -790,18 +832,45 @@ function App(): React.JSX.Element {
             ))}
           </div>
 
-          {adminSection === 'overview' && <OverviewView authStatus={authStatus} />}
-          {adminSection === 'projects' && <ProjectsManageView authStatus={authStatus} />}
-          {adminSection === 'tasks' && <TasksView authStatus={authStatus} />}
-          {adminSection === 'leave' && <LeaveAdminView authStatus={authStatus} />}
-          {adminSection === 'attendance' && canViewAttendance && <AttendanceView />}
-          {adminSection === 'analytics' && canViewAttendance && <AnalyticsView />}
-          {adminSection === 'ask_ai' && canViewAttendance && <AskAiView />}
-          {adminSection === 'reports' && canViewAttendance && <ReportsView />}
+          {adminSection === 'overview' ? (
+            <OverviewView authStatus={authStatus} />
+          ) : (
+            renderSharedAdminSection(adminSection)
+          )}
         </div>
       )}
 
-      {effectiveTab === 'superadmin' && isSuperAdmin && <SuperAdminDashboard />}
+      {effectiveTab === 'superadmin' && isSuperAdmin && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+            {(
+              [
+                { id: 'console', label: 'Console' },
+                ...SHARED_ADMIN_TABS.filter((t) => !t.attendanceOnly || canViewAttendance)
+              ] as Array<{ id: SuperAdminSubSection; label: string }>
+            ).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSuperAdminSection(s.id)}
+                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                  effectiveSuperAdminSection === s.id
+                    ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          {effectiveSuperAdminSection === 'console' ? (
+            <SuperAdminDashboard />
+          ) : (
+            renderSharedAdminSection(effectiveSuperAdminSection)
+          )}
+        </div>
+      )}
     </AppShell>
   )
 }

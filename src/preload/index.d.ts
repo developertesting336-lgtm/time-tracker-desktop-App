@@ -1359,6 +1359,8 @@ export interface LeaveRequestItem {
   user_id: string
   user_name: string
   user_email: string
+  user_role?: 'super_admin' | 'admin' | 'user'
+  canReview?: boolean
   leave_type_id: string
   leave_code: LeaveCode
   leave_name: string
@@ -1514,6 +1516,87 @@ export interface LeaveYearBalanceImpact {
   remaining_before: number | null
   remaining_after: number | null
 }
+
+export type NotificationUserRole = 'user' | 'admin' | 'super_admin'
+export type NotificationLink = 'leave' | 'holidays' | 'notifications'
+export type NotificationAudience = 'all' | 'my_team' | 'users'
+
+export interface NotificationItem {
+  id: string
+  user_id: string
+  type: string
+  title: string
+  message: string
+  link: NotificationLink | null
+  sender_id: string | null
+  sender_name: string | null
+  created_at: string
+  read_at: string | null
+}
+
+export interface NotificationListQuery {
+  limit?: number
+  cursor?: string
+  unread_only?: boolean
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[]
+  next_cursor: string | null
+}
+
+export interface SendNotificationInput {
+  title: string
+  message: string
+  link?: NotificationLink | null
+  audience: NotificationAudience
+  user_ids?: string[]
+}
+
+export interface SendNotificationPreviewResponse {
+  recipient_count: number
+  excluded_count: number
+}
+
+export interface SendNotificationResponse {
+  sent_count: number
+  excluded_count: number
+}
+
+export interface NotificationRecipientItem {
+  id: string
+  name: string
+  role: NotificationUserRole
+}
+
+export interface NotificationRecipientsQuery {
+  search?: string
+  limit?: number
+  cursor?: string
+}
+
+export interface NotificationRecipientsResponse {
+  items: NotificationRecipientItem[]
+  next_cursor: string | null
+}
+
+export type NotificationRendererEvent =
+  | {
+      type: 'notification:new'
+      payload: NotificationItem & { unread_count: number }
+    }
+  | {
+      type: 'notification:read_all'
+      payload: { unread_count: number }
+    }
+  | {
+      type: 'unread_count'
+      payload: { unread_count: number }
+    }
+  | {
+      type: 'socket_status'
+      payload: { connected: boolean }
+    }
 
 export interface LeavePreviewResult {
   days: Array<{ date: string; fraction: number }>
@@ -1857,6 +1940,19 @@ export interface Api {
     update: (holidayId: string, input: UpdateHolidayInput) => Promise<UpdateHolidayResult>
     delete: (holidayId: string, options?: { dry_run?: boolean }) => Promise<DeleteHolidayResult>
     bulkDelete: (input: BulkDeleteHolidaysInput) => Promise<BulkDeleteHolidaysResult>
+  }
+
+  notifications: {
+    list: (query?: NotificationListQuery) => Promise<NotificationListResponse>
+    unreadCount: () => Promise<{ unread_count: number }>
+    markRead: (
+      notificationId: string
+    ) => Promise<{ notification: NotificationItem; unread_count: number }>
+    markAllRead: () => Promise<{ updated_count: number; unread_count: number }>
+    sendPreview: (input: SendNotificationInput) => Promise<SendNotificationPreviewResponse>
+    send: (input: SendNotificationInput) => Promise<SendNotificationResponse>
+    recipients: (query?: NotificationRecipientsQuery) => Promise<NotificationRecipientsResponse>
+    onEvent: (callback: (event: NotificationRendererEvent) => void) => () => void
   }
 
   diagnostics: {

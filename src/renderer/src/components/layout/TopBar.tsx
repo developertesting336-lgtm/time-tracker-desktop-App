@@ -1,6 +1,7 @@
 import React from 'react'
 import { CloudCheck, RefreshCw, AlertCircle, ShieldAlert, LogOut } from 'lucide-react'
 import { SyncStateSnapshot, AuthStatus, TimerStatus } from '../../../../preload'
+import { NotificationBell } from '../../pages/notifications/NotificationBell'
 
 export type NavTab =
   | 'dashboard'
@@ -8,6 +9,7 @@ export type NavTab =
   | 'tasks'
   | 'leave'
   | 'holidays'
+  | 'notifications'
   | 'account'
   | 'admin'
   | 'superadmin'
@@ -63,6 +65,7 @@ export function TopBar({
     ...(isEmployee ? [{ id: 'tasks' as const, label: 'My Tasks' }] : []),
     ...(authStatus?.authenticated ? [{ id: 'leave' as const, label: 'Leave' }] : []),
     ...(authStatus?.authenticated ? [{ id: 'holidays' as const, label: 'Holidays' }] : []),
+    ...(authStatus?.authenticated ? [{ id: 'notifications' as const, label: 'Notifications' }] : []),
     { id: 'account', label: 'Account' },
     ...(canAccessAdmin ? [{ id: 'admin' as const, label: 'Admin Panel' }] : []),
     ...(canAccessSuperAdmin ? [{ id: 'superadmin' as const, label: 'Superadmin Console' }] : [])
@@ -96,8 +99,12 @@ export function TopBar({
         })}
       </nav>
 
-      {/* Right Controls: Sync Pill, Profile Pill, Sign out */}
+      {/* Right Controls: Notification Bell, Sync Pill, Profile Pill, Sign out */}
       <div className="flex items-center gap-2.5 shrink-0">
+        {authStatus?.authenticated && (
+          <NotificationBell authStatus={authStatus} onSelectTab={onSelectTab} />
+        )}
+
         {authStatus && (
           <div className="hidden md:flex items-center">
             {!authStatus.encryptionAvailable ? (

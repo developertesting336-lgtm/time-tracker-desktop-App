@@ -1361,6 +1361,8 @@ export interface LeaveRequestItem {
   user_id: string
   user_name: string
   user_email: string
+  user_role?: 'super_admin' | 'admin' | 'user'
+  canReview?: boolean
   leave_type_id: string
   leave_code: LeaveCode
   leave_name: string
@@ -1516,6 +1518,87 @@ export interface LeaveYearBalanceImpact {
   remaining_before: number | null
   remaining_after: number | null
 }
+
+export type NotificationUserRole = 'user' | 'admin' | 'super_admin'
+export type NotificationLink = 'leave' | 'holidays' | 'notifications'
+export type NotificationAudience = 'all' | 'my_team' | 'users'
+
+export interface NotificationItem {
+  id: string
+  user_id: string
+  type: string
+  title: string
+  message: string
+  link: NotificationLink | null
+  sender_id: string | null
+  sender_name: string | null
+  created_at: string
+  read_at: string | null
+}
+
+export interface NotificationListQuery {
+  limit?: number
+  cursor?: string
+  unread_only?: boolean
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[]
+  next_cursor: string | null
+}
+
+export interface SendNotificationInput {
+  title: string
+  message: string
+  link?: NotificationLink | null
+  audience: NotificationAudience
+  user_ids?: string[]
+}
+
+export interface SendNotificationPreviewResponse {
+  recipient_count: number
+  excluded_count: number
+}
+
+export interface SendNotificationResponse {
+  sent_count: number
+  excluded_count: number
+}
+
+export interface NotificationRecipientItem {
+  id: string
+  name: string
+  role: NotificationUserRole
+}
+
+export interface NotificationRecipientsQuery {
+  search?: string
+  limit?: number
+  cursor?: string
+}
+
+export interface NotificationRecipientsResponse {
+  items: NotificationRecipientItem[]
+  next_cursor: string | null
+}
+
+export type NotificationRendererEvent =
+  | {
+      type: 'notification:new'
+      payload: NotificationItem & { unread_count: number }
+    }
+  | {
+      type: 'notification:read_all'
+      payload: { unread_count: number }
+    }
+  | {
+      type: 'unread_count'
+      payload: { unread_count: number }
+    }
+  | {
+      type: 'socket_status'
+      payload: { connected: boolean }
+    }
 
 export interface LeavePreviewResult {
   days: Array<{ date: string; fraction: number }>
@@ -2050,6 +2133,31 @@ const api = {
       ipcRenderer.invoke('holidays:delete', holidayId, options),
     bulkDelete: (input: BulkDeleteHolidaysInput): Promise<BulkDeleteHolidaysResult> =>
       ipcRenderer.invoke('holidays:bulkDelete', input)
+  },
+
+  notifications: {
+    list: (query?: NotificationListQuery): Promise<NotificationListResponse> =>
+      ipcRenderer.invoke('notifications:list', query),
+    unreadCount: (): Promise<{ unread_count: number }> =>
+      ipcRenderer.invoke('notifications:unreadCount'),
+    markRead: (
+      notificationId: string
+    ): Promise<{ notification: NotificationItem; unread_count: number }> =>
+      ipcRenderer.invoke('notifications:markRead', notificationId),
+    markAllRead: (): Promise<{ updated_count: number; unread_count: number }> =>
+      ipcRenderer.invoke('notifications:markAllRead'),
+    sendPreview: (input: SendNotificationInput): Promise<SendNotificationPreviewResponse> =>
+      ipcRenderer.invoke('notifications:sendPreview', input),
+    send: (input: SendNotificationInput): Promise<SendNotificationResponse> =>
+      ipcRenderer.invoke('notifications:send', input),
+    recipients: (query?: NotificationRecipientsQuery): Promise<NotificationRecipientsResponse> =>
+      ipcRenderer.invoke('notifications:recipients', query),
+    onEvent: (callback: (event: NotificationRendererEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, data: NotificationRendererEvent) =>
+        callback(data)
+      ipcRenderer.on('notifications:event', listener)
+      return () => ipcRenderer.removeListener('notifications:event', listener)
+    }
   },
 
   diagnostics: {

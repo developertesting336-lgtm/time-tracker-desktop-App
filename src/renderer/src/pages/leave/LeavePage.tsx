@@ -28,6 +28,7 @@ import {
 
 interface LeavePageProps {
   currentUserId: string
+  userRole?: string
 }
 
 const HISTORY_LIMIT = 10
@@ -55,7 +56,7 @@ function getStatusBadgeVariant(
   }
 }
 
-export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element {
+export function LeavePage({ currentUserId, userRole }: LeavePageProps): React.JSX.Element {
   const todayIso = getLocalTodayIso()
   const currentYear = new Date().getFullYear()
 
@@ -678,6 +679,12 @@ export function LeavePage({ currentUserId }: LeavePageProps): React.JSX.Element 
                       <td className="py-2.5 pr-3 text-[var(--text-primary)]">{req.total_days}</td>
                       <td className="py-2.5 pr-3">
                         <Badge variant={getStatusBadgeVariant(req.status)}>{req.status}</Badge>
+                        {req.status === 'pending' &&
+                          (req.user_role === 'admin' || userRole === 'admin') && (
+                            <div className="text-[11px] text-[var(--text-secondary)] mt-1">
+                              Awaiting super admin approval
+                            </div>
+                          )}
                       </td>
                       <td className="py-2.5 pr-3 text-[var(--text-secondary)] max-w-xs">
                         {isOwner && req.reason && <div className="truncate">{req.reason}</div>}

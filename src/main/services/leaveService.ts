@@ -47,6 +47,8 @@ export interface LeaveRequestItem {
   user_id: string
   user_name: string
   user_email: string
+  user_role?: 'super_admin' | 'admin' | 'user'
+  canReview?: boolean
   leave_type_id: string
   leave_code: LeaveCode
   leave_name: string

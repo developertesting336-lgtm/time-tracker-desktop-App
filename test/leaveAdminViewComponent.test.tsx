@@ -42,6 +42,8 @@ describe('LeaveAdminView component', () => {
           user_id: '22222222-2222-4222-8222-222222222222',
           user_name: 'Worker One',
           user_email: 'worker1@example.com',
+          user_role: 'user',
+          canReview: true,
           leave_type_id: TYPE_ID,
           leave_code: 'casual',
           leave_name: 'Casual Leave',
@@ -871,5 +873,75 @@ describe('LeaveAdminView component', () => {
       })
     )
     expect(screen.getByText('Deleted 2 holiday(s).')).toBeTruthy()
+  })
+
+  it('shows admin role badge and Approve/Reject for super_admin when canReview=true, and hides buttons when canReview=false', async () => {
+    mockListTeamRequests.mockResolvedValue({
+      total: 2,
+      limit: 10,
+      offset: 0,
+      items: [
+        {
+          id: REQ_ID,
+          user_id: 'admin-applicant-1',
+          user_name: 'Admin Applicant',
+          user_email: 'admin1@example.com',
+          user_role: 'admin',
+          canReview: true,
+          leave_type_id: TYPE_ID,
+          leave_code: 'casual',
+          leave_name: 'Casual Leave',
+          start_date: '2026-12-20',
+          end_date: '2026-12-20',
+          start_half: 'full',
+          end_half: 'full',
+          total_days: 1,
+          reason: 'Travel',
+          status: 'pending',
+          reviewed_by: null,
+          reviewed_at: null,
+          review_note: null,
+          created_at: '2026-12-16T00:00:00.000Z'
+        },
+        {
+          id: '55555555-5555-4555-8555-555555555555',
+          user_id: 'user-2',
+          user_name: 'No Review User',
+          user_email: 'user2@example.com',
+          user_role: 'user',
+          canReview: false,
+          leave_type_id: TYPE_ID,
+          leave_code: 'casual',
+          leave_name: 'Casual Leave',
+          start_date: '2026-12-21',
+          end_date: '2026-12-21',
+          start_half: 'full',
+          end_half: 'full',
+          total_days: 1,
+          reason: 'Rest',
+          status: 'pending',
+          reviewed_by: null,
+          reviewed_at: null,
+          review_note: null,
+          created_at: '2026-12-16T00:00:00.000Z'
+        }
+      ]
+    })
+
+    render(
+      <LeaveAdminView
+        authStatus={{
+          authenticated: true,
+          encryptionAvailable: true,
+          user: { id: 'sa-1', name: 'Super Admin', email: 'sa@test.com', role: 'super_admin' }
+        }}
+      />
+    )
+
+    await waitFor(() => expect(screen.getByText('Admin Applicant')).toBeTruthy())
+    expect(screen.getByText('admin')).toBeTruthy()
+    // Only 1 Approve button and 1 Reject button (for the canReview=true row, not the canReview=false row)
+    expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Reject' })).toHaveLength(1)
   })
 })
