@@ -9,6 +9,7 @@ interface AppShellProps {
   syncState?: SyncStateSnapshot
   authStatus?: AuthStatus
   timerStatus?: TimerStatus
+  announcementUnreadCount?: number
   recoveryNotice?: string | null
   onDismissRecoveryNotice?: () => void
   onManualSync?: () => void
@@ -24,6 +25,7 @@ export function AppShell({
   syncState,
   authStatus,
   timerStatus,
+  announcementUnreadCount,
   recoveryNotice,
   onDismissRecoveryNotice,
   onManualSync,
@@ -45,6 +47,7 @@ export function AppShell({
         syncState={syncState}
         authStatus={authStatus}
         timerStatus={timerStatus}
+        announcementUnreadCount={announcementUnreadCount}
         onManualSync={onManualSync}
         onSignOut={onSignOut}
       />

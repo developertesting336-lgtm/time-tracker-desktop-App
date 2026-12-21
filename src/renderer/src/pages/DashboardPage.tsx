@@ -13,6 +13,7 @@ import { HeroTimerCard } from '../components/features/dashboard/HeroTimerCard'
 import { LiveActivityCard } from '../components/features/dashboard/LiveActivityCard'
 import { InputActivityCard } from '../components/features/dashboard/InputActivityCard'
 import { ProjectTimeTableCard } from '../components/features/dashboard/ProjectTimeTableCard'
+import { AnnouncementsDashboardCard } from './announcements/AnnouncementsDashboardCard'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/Card'
 import { getProjectColor } from '../components/features/dashboard/ProjectCombobox'
 import { formatDuration, formatTimerClock } from '../lib/utils'
@@ -32,6 +33,7 @@ interface DashboardPageProps {
   onStopTimer: () => void
   todayEntries: TimeEntry[]
   onOpenSettings?: () => void
+  onOpenAnnouncements?: () => void
   inputTotals: InputTotals
   inputLiveStats: InputStats | null
   inputStatus: InputStatus
@@ -51,6 +53,7 @@ export function DashboardPage({
   onStopTimer,
   todayEntries,
   onOpenSettings,
+  onOpenAnnouncements,
   inputTotals,
   inputLiveStats,
   inputStatus
@@ -230,6 +233,8 @@ export function DashboardPage({
           )}
         </CardContent>
       </Card>
+
+      <AnnouncementsDashboardCard onOpenAnnouncements={() => onOpenAnnouncements?.()} />
     </div>
   )
 }

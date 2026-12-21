@@ -142,6 +142,7 @@ import {
 import { registerLeaveIpcHandlers } from './services/leaveIpc'
 import { startLeaveRefreshScheduler, stopLeaveRefreshScheduler } from './services/leaveService'
 import { registerNotificationIpcHandlers } from './services/notificationIpc'
+import { registerAnnouncementIpcHandlers } from './services/announcementIpc'
 import {
   reconnectNotificationSocketWithNewToken,
   startNotificationSocket,
@@ -1232,6 +1233,7 @@ if (!gotSingleInstanceLock) {
 
     registerLeaveIpcHandlers(handleIpc)
     registerNotificationIpcHandlers(handleIpc)
+    registerAnnouncementIpcHandlers(handleIpc)
 
     onAccessTokenRefreshed(() => {
       void reconnectNotificationSocketWithNewToken()

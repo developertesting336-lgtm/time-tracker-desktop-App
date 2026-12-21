@@ -5,7 +5,7 @@ import { net } from 'electron'
 import { forceRefreshAccessToken, getAccessToken, getAuthStatus, getServerUrl } from '../auth'
 
 export type NotificationUserRole = 'user' | 'admin' | 'super_admin'
-export type NotificationLink = 'leave' | 'holidays' | 'notifications'
+export type NotificationLink = 'leave' | 'holidays' | 'notifications' | 'announcements'
 export type NotificationAudience = 'all' | 'my_team' | 'users'
 export type NotificationSendType = 'general' | 'meeting' | 'announcement'
 

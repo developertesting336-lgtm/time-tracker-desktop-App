@@ -1518,7 +1518,7 @@ export interface LeaveYearBalanceImpact {
 }
 
 export type NotificationUserRole = 'user' | 'admin' | 'super_admin'
-export type NotificationLink = 'leave' | 'holidays' | 'notifications'
+export type NotificationLink = 'leave' | 'holidays' | 'notifications' | 'announcements'
 export type NotificationAudience = 'all' | 'my_team' | 'users'
 
 export interface NotificationItem {
@@ -1581,6 +1581,99 @@ export interface NotificationRecipientsQuery {
 export interface NotificationRecipientsResponse {
   items: NotificationRecipientItem[]
   next_cursor: string | null
+}
+
+export type AnnouncementUserRole = 'user' | 'admin' | 'super_admin'
+export type AnnouncementCategory =
+  | 'general'
+  | 'policy'
+  | 'event'
+  | 'hr'
+  | 'achievement'
+  | 'maintenance'
+export type AnnouncementAudienceType = 'everyone' | 'my_team' | 'selected'
+
+export interface VisibleAnnouncementListItem {
+  id: string
+  title: string
+  body: string
+  category: AnnouncementCategory
+  is_pinned: boolean
+  is_important: boolean
+  audience_type: AnnouncementAudienceType
+  publish_at: string
+  created_by: string | null
+  creator_name: string
+  is_read: boolean
+}
+
+export interface DashboardAnnouncementItem {
+  id: string
+  title: string
+  category: AnnouncementCategory
+  is_pinned: boolean
+  is_important: boolean
+  publish_at: string
+  is_read: boolean
+}
+
+export interface ManageAnnouncementItem {
+  id: string
+  title: string
+  category: AnnouncementCategory
+  is_pinned: boolean
+  is_important: boolean
+  audience_type: AnnouncementAudienceType
+  audience_label: string
+  audience_size: number
+  read_count: number
+  status: 'scheduled' | 'published'
+  publish_at: string
+  created_by: string | null
+  creator_name: string
+  creator_role: AnnouncementUserRole | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ManageAnnouncementDetail extends ManageAnnouncementItem {
+  body: string
+  selected_user_ids: string[]
+}
+
+export interface AnnouncementListQuery {
+  page?: number
+  pageSize?: number
+  category?: AnnouncementCategory
+  unreadOnly?: boolean
+}
+
+export interface AnnouncementManageQuery {
+  page?: number
+  pageSize?: number
+  scope?: 'mine' | 'all'
+}
+
+export interface CreateAnnouncementInput {
+  title: string
+  body: string
+  category: AnnouncementCategory
+  is_pinned?: boolean
+  is_important?: boolean
+  audience_type: AnnouncementAudienceType
+  selected_user_ids?: string[]
+  publish_at?: string | null
+}
+
+export interface UpdateAnnouncementInput {
+  title?: string
+  body?: string
+  category?: AnnouncementCategory
+  is_pinned?: boolean
+  is_important?: boolean
+  audience_type?: AnnouncementAudienceType
+  selected_user_ids?: string[]
+  publish_at?: string | null
 }
 
 export type NotificationRendererEvent =
@@ -1956,6 +2049,41 @@ export interface Api {
     send: (input: SendNotificationInput) => Promise<SendNotificationResponse>
     recipients: (query?: NotificationRecipientsQuery) => Promise<NotificationRecipientsResponse>
     onEvent: (callback: (event: NotificationRendererEvent) => void) => () => void
+  }
+
+  announcements: {
+    list: (query?: AnnouncementListQuery) => Promise<{
+      items: VisibleAnnouncementListItem[]
+      total: number
+      page: number
+      pageSize: number
+    }>
+    get: (announcementId: string) => Promise<{ announcement: VisibleAnnouncementListItem }>
+    unreadCount: () => Promise<{ unread_count: number }>
+    dashboard: () => Promise<{
+      pinned: DashboardAnnouncementItem[]
+      unread: DashboardAnnouncementItem[]
+    }>
+    markRead: (announcementId: string) => Promise<{ read: true }>
+    markAllRead: () => Promise<{ marked_count: number }>
+    manageList: (query?: AnnouncementManageQuery) => Promise<{
+      items: ManageAnnouncementItem[]
+      total: number
+      page: number
+      pageSize: number
+    }>
+    manageGet: (announcementId: string) => Promise<{ announcement: ManageAnnouncementDetail }>
+    preview: (input: {
+      audience_type: AnnouncementAudienceType
+      selected_user_ids?: string[]
+    }) => Promise<{ audience_size: number }>
+    create: (input: CreateAnnouncementInput) => Promise<{ announcement: ManageAnnouncementDetail }>
+    update: (
+      announcementId: string,
+      input: UpdateAnnouncementInput
+    ) => Promise<{ announcement: ManageAnnouncementDetail }>
+    delete: (announcementId: string) => Promise<{ deleted: true }>
+    onChanged: (callback: () => void) => () => void
   }
 
   diagnostics: {

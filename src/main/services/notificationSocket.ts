@@ -123,6 +123,9 @@ export async function startNotificationSocket(): Promise<void> {
     if (payload && LEAVE_CHANGE_TYPES.has(payload.type)) {
       broadcastToWindows('leave:changed')
     }
+    if (payload && payload.type === 'announcement_published') {
+      broadcastToWindows('announcements:changed')
+    }
   })
 
   client.on('notification:read_all', (payload: { unread_count: number }) => {
