@@ -24,6 +24,8 @@ import { DashboardPage } from './pages/DashboardPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { MyTasksPage } from './pages/MyTasksPage'
 import { HolidayYearView } from './pages/holidays/HolidayYearView'
+import { AnnouncementsPage } from './pages/announcements/AnnouncementsPage'
+import { AnnouncementsAdminView } from './pages/announcements/AnnouncementsAdminView'
 import { NotificationsPage } from './pages/notifications/NotificationsPage'
 import { LeavePage } from './pages/leave/LeavePage'
 import { LeaveAdminView } from './pages/leave/LeaveAdminView'
@@ -44,6 +46,7 @@ type AdminSubSection =
   | 'projects'
   | 'tasks'
   | 'leave'
+  | 'announcements'
   | 'attendance'
   | 'analytics'
   | 'ask_ai'
@@ -55,6 +58,7 @@ const SHARED_ADMIN_TABS: Array<{ id: Exclude<AdminSubSection, 'overview'>; label
   { id: 'projects', label: 'Projects' },
   { id: 'tasks', label: 'Tasks' },
   { id: 'leave', label: 'Leave & Holidays' },
+  { id: 'announcements', label: 'Announcements' },
   { id: 'attendance', label: 'Attendance', attendanceOnly: true },
   { id: 'analytics', label: 'Analytics', attendanceOnly: true },
   { id: 'ask_ai', label: 'Ask AI', attendanceOnly: true },
@@ -66,6 +70,7 @@ function App(): React.JSX.Element {
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard')
   const [adminSection, setAdminSection] = useState<AdminSubSection>('overview')
   const [superAdminSection, setSuperAdminSection] = useState<SuperAdminSubSection>('console')
+  const [announcementUnreadCount, setAnnouncementUnreadCount] = useState<number>(0)
 
   // 2. Projects State
   const [projects, setProjects] = useState<Project[]>([])
@@ -666,6 +671,47 @@ function App(): React.JSX.Element {
     }
   }
 
+  const refreshAnnouncementUnreadCount = useCallback(async (): Promise<void> => {
+    if (!authStatus?.authenticated || !window.api?.announcements?.unreadCount) {
+      setAnnouncementUnreadCount(0)
+      return
+    }
+    try {
+      const res = await window.api.announcements.unreadCount()
+      if (isMountedRef.current) {
+        setAnnouncementUnreadCount(res.unread_count ?? 0)
+      }
+    } catch {
+      // ignore transient poll errors
+    }
+  }, [authStatus?.authenticated])
+
+  useEffect(() => {
+    if (!authStatus?.authenticated) {
+      const t = setTimeout(() => setAnnouncementUnreadCount(0), 0)
+      return () => clearTimeout(t)
+    }
+    const t = setTimeout(() => {
+      void refreshAnnouncementUnreadCount()
+    }, 0)
+    const onFocus = (): void => {
+      void refreshAnnouncementUnreadCount()
+    }
+    window.addEventListener('focus', onFocus)
+    const unsubChanged = window.api?.announcements?.onChanged?.(() => {
+      void refreshAnnouncementUnreadCount()
+    })
+    const timer = setInterval(() => {
+      void refreshAnnouncementUnreadCount()
+    }, 60_000)
+    return () => {
+      clearTimeout(t)
+      window.removeEventListener('focus', onFocus)
+      unsubChanged?.()
+      clearInterval(timer)
+    }
+  }, [authStatus?.authenticated, authStatus?.user?.id, refreshAnnouncementUnreadCount])
+
   if (authStatus === undefined) {
     return <div className="h-screen w-screen bg-[#090a0f]" />
   }
@@ -707,7 +753,10 @@ function App(): React.JSX.Element {
   const effectiveTab: NavTab =
     (currentTab === 'admin' && !isAdminOrManager) ||
     (currentTab === 'superadmin' && !isSuperAdmin) ||
-    ((currentTab === 'leave' || currentTab === 'holidays' || currentTab === 'notifications') &&
+    ((currentTab === 'leave' ||
+      currentTab === 'holidays' ||
+      currentTab === 'announcements' ||
+      currentTab === 'notifications') &&
       !authStatus.authenticated)
       ? 'dashboard'
       : currentTab
@@ -723,6 +772,8 @@ function App(): React.JSX.Element {
         return <TasksView authStatus={authStatus} />
       case 'leave':
         return <LeaveAdminView authStatus={authStatus} />
+      case 'announcements':
+        return <AnnouncementsAdminView authStatus={authStatus} />
       case 'attendance':
         return canViewAttendance ? <AttendanceView /> : null
       case 'analytics':
@@ -741,6 +792,7 @@ function App(): React.JSX.Element {
       syncState={syncState}
       authStatus={authStatus}
       timerStatus={timerState.status}
+      announcementUnreadCount={announcementUnreadCount}
       recoveryNotice={recoveryNotice}
       onDismissRecoveryNotice={() => setRecoveryNotice(null)}
       onManualSync={handleTriggerSync}
@@ -762,6 +814,7 @@ function App(): React.JSX.Element {
           onStopTimer={handleStopTimer}
           todayEntries={todayEntries}
           onOpenSettings={handleOpenAccount}
+          onOpenAnnouncements={() => setCurrentTab('announcements')}
           inputTotals={inputTotals}
           inputLiveStats={inputLiveStats}
           inputStatus={inputStatus}
@@ -786,6 +839,14 @@ function App(): React.JSX.Element {
         <HolidayYearView
           key={authStatus.user?.id ?? 'anon'}
           currentUserId={authStatus.user?.id ?? ''}
+        />
+      )}
+
+      {effectiveTab === 'announcements' && (
+        <AnnouncementsPage
+          key={authStatus.user?.id ?? 'anon'}
+          currentUserId={authStatus.user?.id ?? ''}
+          onUnreadCountChanged={() => void refreshAnnouncementUnreadCount()}
         />
       )}
 
@@ -821,11 +882,10 @@ function App(): React.JSX.Element {
                 key={s.id}
                 type="button"
                 onClick={() => setAdminSection(s.id)}
-                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                  adminSection === s.id
-                    ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                }`}
+                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${adminSection === s.id
+                  ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
               >
                 {s.label}
               </button>
@@ -853,11 +913,10 @@ function App(): React.JSX.Element {
                 key={s.id}
                 type="button"
                 onClick={() => setSuperAdminSection(s.id)}
-                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
-                  effectiveSuperAdminSection === s.id
-                    ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                }`}
+                className={`px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-semibold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${effectiveSuperAdminSection === s.id
+                  ? 'bg-[var(--accent-muted)] text-[var(--accent-text)] border border-[var(--accent-primary)]/40'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                  }`}
               >
                 {s.label}
               </button>

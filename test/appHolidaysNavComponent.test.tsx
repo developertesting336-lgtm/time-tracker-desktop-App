@@ -92,6 +92,13 @@ describe('App Holidays top-level navigation', () => {
       },
       holidays: {
         list: mockHolidaysList
+      },
+      announcements: {
+        list: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+        unreadCount: vi.fn().mockResolvedValue({ unread_count: 2 }),
+        dashboard: vi.fn().mockResolvedValue({ pinned: [], unread: [] }),
+        manageList: vi.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 }),
+        onChanged: () => () => {}
       }
     }
   })
@@ -154,6 +161,7 @@ describe('App Holidays top-level navigation', () => {
       'Projects',
       'Tasks',
       'Leave & Holidays',
+      'Announcements',
       'Attendance',
       'Analytics',
       'Ask AI',
@@ -161,6 +169,9 @@ describe('App Holidays top-level navigation', () => {
     ]) {
       expect(screen.getByRole('button', { name: label })).toBeTruthy()
     }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Announcements' }))
+    expect(await screen.findByText('Manage Announcements')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Leave & Holidays' }))
     expect(await screen.findByRole('button', { name: 'Team Balances' })).toBeTruthy()
@@ -177,10 +188,13 @@ describe('App Holidays top-level navigation', () => {
         <App />
       </ToastProvider>
     )
+    expect(await screen.findByRole('button', { name: /Announcements/i })).toBeTruthy()
     const adminBtn = await screen.findByRole('button', { name: 'Admin Panel' })
     expect(screen.queryByRole('button', { name: 'Superadmin Console' })).toBeNull()
     fireEvent.click(adminBtn)
     expect(await screen.findByRole('button', { name: 'Overview & Activity' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Announcements' }))
+    expect(await screen.findByText('Manage Announcements')).toBeTruthy()
     adminRender.unmount()
 
     // 3. user
@@ -191,6 +205,7 @@ describe('App Holidays top-level navigation', () => {
     })
     render(<App />)
     await screen.findByRole('button', { name: 'Holidays' })
+    expect(await screen.findByRole('button', { name: /Announcements/i })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Admin Panel' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Superadmin Console' })).toBeNull()
   })

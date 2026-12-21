@@ -391,6 +391,7 @@ export function NotificationsPage({
                   <option value="">None</option>
                   <option value="leave">Leave</option>
                   <option value="holidays">Holidays</option>
+                  <option value="announcements">Announcements</option>
                   <option value="notifications">Notifications</option>
                 </select>
               </div>

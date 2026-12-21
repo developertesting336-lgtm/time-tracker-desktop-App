@@ -18,7 +18,12 @@ import {
 } from './notificationService'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const ALLOWED_LINKS: readonly NotificationLink[] = ['leave', 'holidays', 'notifications']
+const ALLOWED_LINKS: readonly NotificationLink[] = [
+  'leave',
+  'holidays',
+  'notifications',
+  'announcements'
+]
 const ALLOWED_AUDIENCES: readonly NotificationAudience[] = ['all', 'my_team', 'users']
 
 const ALL_NOTIFICATION_ROLES: readonly NotificationUserRole[] = ['super_admin', 'admin', 'user']
@@ -62,7 +67,7 @@ function validateSendPayload(input: unknown): SendNotificationInput {
   let link: NotificationLink | null | undefined = undefined
   if (raw.link !== undefined && raw.link !== null) {
     if (typeof raw.link !== 'string' || !ALLOWED_LINKS.includes(raw.link as NotificationLink)) {
-      throw new Error('Invalid link: must be one of leave, holidays, notifications')
+      throw new Error('Invalid link: must be one of leave, holidays, notifications, announcements')
     }
     link = raw.link as NotificationLink
   } else if (raw.link === null) {

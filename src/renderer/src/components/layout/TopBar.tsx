@@ -9,6 +9,7 @@ export type NavTab =
   | 'tasks'
   | 'leave'
   | 'holidays'
+  | 'announcements'
   | 'notifications'
   | 'account'
   | 'admin'
@@ -20,6 +21,7 @@ interface TopBarProps {
   syncState?: SyncStateSnapshot
   authStatus?: AuthStatus
   timerStatus?: TimerStatus
+  announcementUnreadCount?: number
   onManualSync?: () => void
   onSignOut?: () => void
 }
@@ -47,6 +49,7 @@ export function TopBar({
   syncState,
   authStatus,
   timerStatus = 'stopped',
+  announcementUnreadCount = 0,
   onManualSync,
   onSignOut
 }: TopBarProps): React.JSX.Element {
@@ -65,6 +68,9 @@ export function TopBar({
     ...(isEmployee ? [{ id: 'tasks' as const, label: 'My Tasks' }] : []),
     ...(authStatus?.authenticated ? [{ id: 'leave' as const, label: 'Leave' }] : []),
     ...(authStatus?.authenticated ? [{ id: 'holidays' as const, label: 'Holidays' }] : []),
+    ...(authStatus?.authenticated
+      ? [{ id: 'announcements' as const, label: 'Announcements' }]
+      : []),
     ...(authStatus?.authenticated ? [{ id: 'notifications' as const, label: 'Notifications' }] : []),
     { id: 'account', label: 'Account' },
     ...(canAccessAdmin ? [{ id: 'admin' as const, label: 'Admin Panel' }] : []),
@@ -94,6 +100,14 @@ export function TopBar({
               }`}
             >
               {tab.label}
+              {tab.id === 'announcements' && announcementUnreadCount > 0 && (
+                <span
+                  aria-label={`${announcementUnreadCount} unread announcements`}
+                  className="ml-1.5 inline-flex items-center justify-center rounded-full bg-[var(--color-danger)] px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"
+                >
+                  {announcementUnreadCount > 99 ? '99+' : announcementUnreadCount}
+                </span>
+              )}
             </button>
           )
         })}
