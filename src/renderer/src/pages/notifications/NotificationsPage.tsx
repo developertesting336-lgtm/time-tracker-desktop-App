@@ -160,7 +160,7 @@ export function NotificationsPage({
           setMyTeamCount(res.recipient_count)
         }
       })
-      .catch(() => {})
+      .catch(() => { })
     return () => {
       cancelled = true
     }
@@ -180,7 +180,7 @@ export function NotificationsPage({
           const chosen = new Set(selectedRecipients.map((r) => r.id))
           setPickerResults(res.items.filter((u) => !chosen.has(u.id)))
         })
-        .catch(() => {})
+        .catch(() => { })
     }, 250)
     return () => clearTimeout(t)
   }, [canSend, audience, isOnline, recipientSearch, selectedRecipients])
@@ -398,7 +398,7 @@ export function NotificationsPage({
                   <option value="users">Selected users</option>
                 </select>
               </div>
-              <div>
+              {/* <div>
                 <label className="block text-[var(--text-secondary)] mb-1">
                   Link page (optional)
                 </label>
@@ -413,7 +413,7 @@ export function NotificationsPage({
                   <option value="holidays">Holidays</option>
                   <option value="notifications">Notifications</option>
                 </select>
-              </div>
+              </div> */}
             </div>
 
             {audience === 'users' && (
@@ -531,41 +531,40 @@ export function NotificationsPage({
               const typeBadge = getNotificationTypeBadge(item.type)
               const isSentByYou = item.sender_id !== null && item.sender_id === currentUserId
               return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => void handleMarkReadAndNavigate(item)}
-                  className="w-full text-left py-3 px-2 rounded hover:bg-[var(--bg-hover)] flex items-start gap-3 transition-colors cursor-pointer"
-                >
-                  <span
-                    className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
-                      item.read_at ? 'bg-transparent' : 'bg-[var(--accent-primary)]'
-                    }`}
-                  />
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs font-semibold text-[var(--text-primary)]">
-                          {item.title}
+                <li key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => void handleMarkReadAndNavigate(item)}
+                    className="w-full text-left py-3 px-2 rounded hover:bg-[var(--bg-hover)] flex items-start gap-3 transition-colors cursor-pointer"
+                  >
+                    <span
+                      className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${item.read_at ? 'bg-transparent' : 'bg-[var(--accent-primary)]'
+                        }`}
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-semibold text-[var(--text-primary)]">
+                            {item.title}
+                          </span>
+                          {typeBadge && <Badge variant={typeBadge.variant}>{typeBadge.label}</Badge>}
+                        </div>
+                        <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                          {formatRelativeNotificationTime(item.created_at)}
                         </span>
-                        {typeBadge && <Badge variant={typeBadge.variant}>{typeBadge.label}</Badge>}
                       </div>
-                      <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                        {formatRelativeNotificationTime(item.created_at)}
-                      </span>
+                      <p className="text-xs text-[var(--text-secondary)]">{item.message}</p>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                        {isSentByYou ? (
+                          <span>Sent by you</span>
+                        ) : (
+                          item.sender_name && <span>Sent by {item.sender_name}</span>
+                        )}
+                        {item.link && <Badge variant="neutral">{item.link}</Badge>}
+                      </div>
                     </div>
-                    <p className="text-xs text-[var(--text-secondary)]">{item.message}</p>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                      {isSentByYou ? (
-                        <span>Sent by you</span>
-                      ) : (
-                        item.sender_name && <span>Sent by {item.sender_name}</span>
-                      )}
-                      {item.link && <Badge variant="neutral">{item.link}</Badge>}
-                    </div>
-                  </div>
-                </button>
-              </li>
+                  </button>
+                </li>
               )
             })}
           </ul>
