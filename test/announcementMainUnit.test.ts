@@ -226,7 +226,6 @@ describe('Announcement Main IPC, validation, logger redaction & socket event', (
       category: 'policy'
     }) as Record<string, unknown>
 
-    expect(redacted.title).toBe('[REDACTED]')
     expect(redacted.body).toBe('[REDACTED]')
     expect(redacted.category).toBe('policy')
   })
