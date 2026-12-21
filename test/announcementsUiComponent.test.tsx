@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ToastProvider } from '../src/renderer/src/components/ui/Toast'
+import { toLocalDateTimeInputValue } from '../src/renderer/src/pages/announcements/announcementUtils'
 import { AnnouncementsPage } from '../src/renderer/src/pages/announcements/AnnouncementsPage'
 import { AnnouncementsDashboardCard } from '../src/renderer/src/pages/announcements/AnnouncementsDashboardCard'
 import { AnnouncementsAdminView } from '../src/renderer/src/pages/announcements/AnnouncementsAdminView'
@@ -58,6 +59,7 @@ function makeManaged(overrides: Partial<ManageAnnouncementItem> = {}): ManageAnn
 }
 
 describe('Announcements UI components', () => {
+  let onChangedListener: (() => void) | null = null
   const mockList = vi.fn()
   const mockGet = vi.fn()
   const mockDashboard = vi.fn()
@@ -76,6 +78,7 @@ describe('Announcements UI components', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    onChangedListener = null
     Object.defineProperty(window.navigator, 'onLine', {
       configurable: true,
       value: true
@@ -141,7 +144,12 @@ describe('Announcements UI components', () => {
           create: mockCreate,
           update: mockUpdate,
           delete: mockDelete,
-          onChanged: () => () => {}
+          onChanged: (cb: () => void) => {
+            onChangedListener = cb
+            return () => {
+              onChangedListener = null
+            }
+          }
         },
         notifications: {
           list: mockNotifList,
@@ -156,6 +164,7 @@ describe('Announcements UI components', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     cleanup()
   })
 
@@ -340,5 +349,90 @@ describe('Announcements UI components', () => {
     await waitFor(() => expect(screen.getByText('Policy Update')).toBeTruthy())
     fireEvent.click(screen.getByText('Policy Update'))
     await waitFor(() => expect(onSelectTab).toHaveBeenCalledWith('announcements'))
+  })
+
+  it('AnnouncementsPage refetches on announcements:changed, window focus, and 60s interval, and clears timers on unmount', async () => {
+    vi.useFakeTimers()
+    const { unmount } = render(<AnnouncementsPage currentUserId="u-1" />)
+
+    // Initial 0ms timeout
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenCalledTimes(1)
+
+    // Socket / Main announcements:changed event
+    act(() => {
+      onChangedListener?.()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenCalledTimes(2)
+
+    // Window focus event
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenCalledTimes(3)
+
+    // 60s polling interval
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(mockList).toHaveBeenCalledTimes(4)
+
+    // Unmount clears interval and unsubscribes onChanged
+    unmount()
+    expect(onChangedListener).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(mockList).toHaveBeenCalledTimes(4)
+  })
+
+  it('AnnouncementsAdminView closes save confirm and delete confirm dialogs on Escape', async () => {
+    const adminAuth: AuthStatus = {
+      authenticated: true,
+      encryptionAvailable: true,
+      user: { id: 'admin-1', name: 'Admin One', email: 'a@test.com', role: 'admin' }
+    }
+    render(
+      <ToastProvider>
+        <AnnouncementsAdminView authStatus={adminAuth} />
+      </ToastProvider>
+    )
+    await waitFor(() => expect(screen.getByText('Managed Announcement')).toBeTruthy())
+
+    // Delete confirm dialog closes on Escape
+    fireEvent.click(screen.getByRole('button', { name: /delete managed announcement/i }))
+    expect(screen.getByRole('dialog', { name: 'Confirm announcement delete' })).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Confirm announcement delete' })).toBeNull()
+    )
+
+    // Save confirm dialog closes on Escape
+    fireEvent.click(screen.getByRole('button', { name: /new announcement/i }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Escape Test' } })
+    fireEvent.change(screen.getByLabelText('Body'), { target: { value: 'Escape Body' } })
+    fireEvent.click(screen.getByRole('button', { name: /create announcement/i }))
+    await waitFor(() =>
+      expect(screen.getByRole('dialog', { name: 'Confirm announcement save' })).toBeTruthy()
+    )
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Confirm announcement save' })).toBeNull()
+    )
+  })
+
+  it('converts datetime-local value to ISO UTC correctly in Asia/Kolkata (+05:30)', () => {
+    const localInput = '2026-12-25T10:30'
+    const iso = new Date(localInput).toISOString()
+    expect(iso).toBe('2026-12-25T05:00:00.000Z')
+    expect(toLocalDateTimeInputValue(iso)).toBe(localInput)
   })
 })
