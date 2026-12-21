@@ -1,55 +1,60 @@
 // src/main/services/announcementService.ts
-// Main-process HTTP client for Company Announcements (roles strictly: user, admin, super_admin).
+// Main-process HTTP client for slimmed Company Announcements (title, body, up to 3 file attachments).
 
 import { net } from 'electron'
 import { forceRefreshAccessToken, getAccessToken, getAuthStatus, getServerUrl } from '../auth'
 
 export type AnnouncementUserRole = 'user' | 'admin' | 'super_admin'
-export type AnnouncementCategory =
-  | 'general'
-  | 'policy'
-  | 'event'
-  | 'hr'
-  | 'achievement'
-  | 'maintenance'
-export type AnnouncementAudienceType = 'everyone' | 'my_team' | 'selected'
+export type AnnouncementAudienceType = 'all' | 'my_team' | 'users'
+
+export interface AnnouncementAttachmentItem {
+  id: string
+  file_name: string
+  content_type: string
+  size_bytes: number
+  position: number
+  created_at: string
+}
+
+export interface AnnouncementAttachmentUploadInput {
+  name: string
+  data: Uint8Array
+}
+
+export interface AnnouncementAttachmentUrlResponse {
+  url: string
+  expires_in_seconds: number
+  file_name: string
+  content_type: string
+  size_bytes: number
+}
 
 export interface VisibleAnnouncementListItem {
   id: string
   title: string
   body: string
-  category: AnnouncementCategory
-  is_pinned: boolean
-  is_important: boolean
-  audience_type: AnnouncementAudienceType
-  publish_at: string
   created_by: string | null
   creator_name: string
+  created_at: string
+  updated_at: string
   is_read: boolean
+  attachments: AnnouncementAttachmentItem[]
 }
 
 export interface DashboardAnnouncementItem {
   id: string
   title: string
-  category: AnnouncementCategory
-  is_pinned: boolean
-  is_important: boolean
-  publish_at: string
+  created_at: string
   is_read: boolean
 }
 
 export interface ManageAnnouncementItem {
   id: string
   title: string
-  category: AnnouncementCategory
-  is_pinned: boolean
-  is_important: boolean
   audience_type: AnnouncementAudienceType
   audience_label: string
-  audience_size: number
   read_count: number
-  status: 'scheduled' | 'published'
-  publish_at: string
+  attachment_count: number
   created_by: string | null
   creator_name: string
   creator_role: AnnouncementUserRole | null
@@ -59,13 +64,12 @@ export interface ManageAnnouncementItem {
 
 export interface ManageAnnouncementDetail extends ManageAnnouncementItem {
   body: string
-  selected_user_ids: string[]
+  attachments: AnnouncementAttachmentItem[]
 }
 
 export interface AnnouncementListQuery {
   page?: number
   pageSize?: number
-  category?: AnnouncementCategory
   unreadOnly?: boolean
 }
 
@@ -78,23 +82,16 @@ export interface AnnouncementManageQuery {
 export interface CreateAnnouncementInput {
   title: string
   body: string
-  category: AnnouncementCategory
-  is_pinned?: boolean
-  is_important?: boolean
   audience_type: AnnouncementAudienceType
   selected_user_ids?: string[]
-  publish_at?: string | null
+  files?: AnnouncementAttachmentUploadInput[]
 }
 
 export interface UpdateAnnouncementInput {
   title?: string
   body?: string
-  category?: AnnouncementCategory
-  is_pinned?: boolean
-  is_important?: boolean
-  audience_type?: AnnouncementAudienceType
-  selected_user_ids?: string[]
-  publish_at?: string | null
+  keep_attachment_ids?: string[]
+  files?: AnnouncementAttachmentUploadInput[]
 }
 
 export class AnnouncementApiError extends Error {
@@ -119,7 +116,7 @@ export function assertAnnouncementRole(allowed: readonly AnnouncementUserRole[])
 
 async function fetchAnnouncementApi<T>(
   path: string,
-  options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown } = {}
+  options: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; formData?: FormData } = {}
 ): Promise<T> {
   if (!net.isOnline()) {
     throw new AnnouncementApiError(0, 'Offline: announcements require an active internet connection')
@@ -127,18 +124,22 @@ async function fetchAnnouncementApi<T>(
 
   const doRequest = async (token: string): Promise<Response> => {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 15_000)
+    const timer = setTimeout(() => controller.abort(), 30_000)
     try {
       const headers: Record<string, string> = {
         Authorization: `Bearer ${token}`
       }
-      if (options.body !== undefined) {
+      let fetchBody: BodyInit | undefined
+      if (options.formData !== undefined) {
+        fetchBody = options.formData
+      } else if (options.body !== undefined) {
         headers['Content-Type'] = 'application/json'
+        fetchBody = JSON.stringify(options.body)
       }
       return await net.fetch(`${getServerUrl()}/api${path}`, {
         method: options.method ?? 'GET',
         headers,
-        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        body: fetchBody,
         signal: controller.signal
       })
     } finally {
@@ -179,6 +180,32 @@ async function fetchAnnouncementApi<T>(
   return (parsed ?? {}) as T
 }
 
+function guessMimeFromExtension(name: string): string {
+  const lower = name.toLowerCase()
+  if (lower.endsWith('.pdf')) return 'application/pdf'
+  if (lower.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  }
+  if (lower.endsWith('.xlsx')) {
+    return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  }
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  return 'application/octet-stream'
+}
+
+function appendFilesToFormData(
+  form: FormData,
+  files: AnnouncementAttachmentUploadInput[]
+): void {
+  for (const file of files) {
+    const bytes = new Uint8Array(file.data.byteLength)
+    bytes.set(file.data)
+    const blob = new Blob([bytes], { type: guessMimeFromExtension(file.name) })
+    form.append('attachments', blob, file.name)
+  }
+}
+
 export async function listAnnouncements(query: AnnouncementListQuery = {}): Promise<{
   items: VisibleAnnouncementListItem[]
   total: number
@@ -188,7 +215,6 @@ export async function listAnnouncements(query: AnnouncementListQuery = {}): Prom
   const params = new URLSearchParams()
   if (query.page !== undefined) params.set('page', String(query.page))
   if (query.pageSize !== undefined) params.set('pageSize', String(query.pageSize))
-  if (query.category) params.set('category', query.category)
   if (query.unreadOnly !== undefined) params.set('unreadOnly', query.unreadOnly ? 'true' : 'false')
   const qs = params.toString()
   return fetchAnnouncementApi(`/announcements${qs ? `?${qs}` : ''}`)
@@ -205,8 +231,7 @@ export async function getAnnouncementUnreadCount(): Promise<{ unread_count: numb
 }
 
 export async function getAnnouncementDashboard(): Promise<{
-  pinned: DashboardAnnouncementItem[]
-  unread: DashboardAnnouncementItem[]
+  items: DashboardAnnouncementItem[]
 }> {
   return fetchAnnouncementApi('/announcements/dashboard')
 }
@@ -219,6 +244,15 @@ export async function markAnnouncementRead(announcementId: string): Promise<{ re
 
 export async function markAllAnnouncementsRead(): Promise<{ marked_count: number }> {
   return fetchAnnouncementApi('/announcements/read-all', { method: 'POST' })
+}
+
+export async function getAnnouncementAttachmentUrl(
+  announcementId: string,
+  attachmentId: string
+): Promise<AnnouncementAttachmentUrlResponse> {
+  return fetchAnnouncementApi(
+    `/announcements/${encodeURIComponent(announcementId)}/attachments/${encodeURIComponent(attachmentId)}/url`
+  )
 }
 
 export async function listManagedAnnouncements(query: AnnouncementManageQuery = {}): Promise<{
@@ -241,22 +275,34 @@ export async function getManagedAnnouncementById(
   return fetchAnnouncementApi(`/announcements/manage/${encodeURIComponent(announcementId)}`)
 }
 
-export async function previewAnnouncementAudience(input: {
-  audience_type: AnnouncementAudienceType
-  selected_user_ids?: string[]
-}): Promise<{ audience_size: number }> {
-  return fetchAnnouncementApi('/announcements/preview', {
-    method: 'POST',
-    body: input
-  })
-}
-
 export async function createAnnouncement(
   input: CreateAnnouncementInput
 ): Promise<{ announcement: ManageAnnouncementDetail }> {
+  const files = input.files ?? []
+  if (files.length > 0) {
+    const form = new FormData()
+    form.append('title', input.title)
+    form.append('body', input.body)
+    form.append('audience_type', input.audience_type)
+    if (input.selected_user_ids !== undefined) {
+      form.append('selected_user_ids', JSON.stringify(input.selected_user_ids))
+    }
+    appendFilesToFormData(form, files)
+    return fetchAnnouncementApi('/announcements', {
+      method: 'POST',
+      formData: form
+    })
+  }
   return fetchAnnouncementApi('/announcements', {
     method: 'POST',
-    body: input
+    body: {
+      title: input.title,
+      body: input.body,
+      audience_type: input.audience_type,
+      ...(input.selected_user_ids !== undefined
+        ? { selected_user_ids: input.selected_user_ids }
+        : {})
+    }
   })
 }
 
@@ -264,9 +310,29 @@ export async function updateAnnouncement(
   announcementId: string,
   input: UpdateAnnouncementInput
 ): Promise<{ announcement: ManageAnnouncementDetail }> {
+  const files = input.files ?? []
+  if (files.length > 0) {
+    const form = new FormData()
+    if (input.title !== undefined) form.append('title', input.title)
+    if (input.body !== undefined) form.append('body', input.body)
+    if (input.keep_attachment_ids !== undefined) {
+      form.append('keep_attachment_ids', JSON.stringify(input.keep_attachment_ids))
+    }
+    appendFilesToFormData(form, files)
+    return fetchAnnouncementApi(`/announcements/${encodeURIComponent(announcementId)}`, {
+      method: 'PATCH',
+      formData: form
+    })
+  }
   return fetchAnnouncementApi(`/announcements/${encodeURIComponent(announcementId)}`, {
     method: 'PATCH',
-    body: input
+    body: {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.body !== undefined ? { body: input.body } : {}),
+      ...(input.keep_attachment_ids !== undefined
+        ? { keep_attachment_ids: input.keep_attachment_ids }
+        : {})
+    }
   })
 }
 

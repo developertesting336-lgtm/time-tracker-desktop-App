@@ -1,43 +1,18 @@
 // src/renderer/src/pages/announcements/announcementUtils.ts
-// Shared category labels, local date formatting, and pure form validation helpers for Announcements.
+// Shared date formatting, attachment formatting/validation, and form validation for slimmed Announcements.
 
-import type { AnnouncementAudienceType, AnnouncementCategory } from '../../../../preload/index'
+import type { AnnouncementAudienceType } from '../../../../preload/index'
 
-export const ANNOUNCEMENT_CATEGORIES: readonly AnnouncementCategory[] = [
-  'general',
-  'policy',
-  'event',
-  'hr',
-  'achievement',
-  'maintenance'
-]
-
-export const ANNOUNCEMENT_CATEGORY_LABELS: Record<AnnouncementCategory, string> = {
-  general: 'General',
-  policy: 'Policy',
-  event: 'Event',
-  hr: 'HR',
-  achievement: 'Achievement',
-  maintenance: 'Maintenance'
-}
-
-export function getCategoryBadgeVariant(
-  category: AnnouncementCategory
-): 'info' | 'warning' | 'success' | 'neutral' {
-  switch (category) {
-    case 'policy':
-    case 'hr':
-      return 'warning'
-    case 'achievement':
-      return 'success'
-    case 'event':
-    case 'maintenance':
-      return 'info'
-    case 'general':
-    default:
-      return 'neutral'
-  }
-}
+export const MAX_ANNOUNCEMENT_ATTACHMENTS = 3
+export const MAX_ANNOUNCEMENT_ATTACHMENT_BYTES = 5 * 1024 * 1024
+export const ALLOWED_ANNOUNCEMENT_EXTENSIONS = [
+  '.pdf',
+  '.docx',
+  '.xlsx',
+  '.png',
+  '.jpg',
+  '.jpeg'
+] as const
 
 export function formatAnnouncementDate(iso: string): string {
   const d = new Date(iso)
@@ -48,30 +23,47 @@ export function formatAnnouncementDate(iso: string): string {
   }).format(d)
 }
 
-export function getLocalTimeZoneName(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local time'
-  } catch {
-    return 'Local time'
-  }
+export function formatAttachmentSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-export function toLocalDateTimeInputValue(iso?: string | null): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+export function isImageAttachment(att: {
+  content_type?: string | null
+  file_name?: string | null
+}): boolean {
+  const mime = (att.content_type ?? '').toLowerCase()
+  if (mime === 'image/png' || mime === 'image/jpeg') return true
+  const lower = (att.file_name ?? '').toLowerCase()
+  return lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+}
+
+export function validateAnnouncementAttachmentFile(file: {
+  name: string
+  size: number
+}): string | null {
+  const lower = file.name.trim().toLowerCase()
+  const okExt = ALLOWED_ANNOUNCEMENT_EXTENSIONS.some((ext) => lower.endsWith(ext))
+  if (!okExt) {
+    return `${file.name}: unsupported file type. Allowed: PDF, DOCX, XLSX, PNG, JPG.`
+  }
+  if (file.size <= 0) {
+    return `${file.name}: file cannot be empty.`
+  }
+  if (file.size > MAX_ANNOUNCEMENT_ATTACHMENT_BYTES) {
+    return `${file.name}: exceeds 5 MB limit.`
+  }
+  return null
 }
 
 export interface AnnouncementFormValidationInput {
   title: string
   body: string
-  audience_type: AnnouncementAudienceType
-  selectedUserCount: number
-  publishMode: 'now' | 'schedule'
-  publishAtLocal: string
-  isPublishedEdit: boolean
+  attachmentCount: number
+  isEditing?: boolean
+  audience_type?: AnnouncementAudienceType
+  selectedUserCount?: number
 }
 
 export function validateAnnouncementForm(input: AnnouncementFormValidationInput): string | null {
@@ -83,25 +75,12 @@ export function validateAnnouncementForm(input: AnnouncementFormValidationInput)
   if (cleanBody.length === 0) return 'Body is required.'
   if (cleanBody.length > 5000) return 'Body must be 5000 characters or fewer.'
 
-  if (input.audience_type === 'selected' && input.selectedUserCount === 0) {
-    return 'Select at least one recipient user.'
+  if (!input.isEditing && input.audience_type === 'users' && (input.selectedUserCount ?? 0) === 0) {
+    return 'Select at least one recipient.'
   }
 
-  if (!input.isPublishedEdit && input.publishMode === 'schedule') {
-    if (!input.publishAtLocal) {
-      return 'Choose a scheduled date and time.'
-    }
-    const parsed = new Date(input.publishAtLocal)
-    if (Number.isNaN(parsed.getTime())) {
-      return 'Invalid scheduled date and time.'
-    }
-    const nowMs = Date.now()
-    if (parsed.getTime() < nowMs - 60_000) {
-      return 'Scheduled publish time cannot be in the past.'
-    }
-    if (parsed.getTime() > nowMs + 366 * 86_400_000) {
-      return 'Scheduled publish time cannot be more than 1 year in the future.'
-    }
+  if (input.attachmentCount > MAX_ANNOUNCEMENT_ATTACHMENTS) {
+    return `Maximum ${MAX_ANNOUNCEMENT_ATTACHMENTS} attachments allowed.`
   }
 
   return null

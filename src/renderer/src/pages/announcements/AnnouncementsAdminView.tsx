@@ -1,11 +1,12 @@
 // src/renderer/src/pages/announcements/AnnouncementsAdminView.tsx
-// Shared Admin & Superadmin Announcements management view (no duplication).
+// Shared Admin & Superadmin Announcements management view (title, message, up to 3 file attachments).
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Megaphone, Pencil, Pin, Plus, Trash2, X } from 'lucide-react'
+import { Megaphone, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 import type {
+  AnnouncementAttachmentItem,
+  AnnouncementAttachmentUploadInput,
   AnnouncementAudienceType,
-  AnnouncementCategory,
   AuthStatus,
   ManageAnnouncementDetail,
   ManageAnnouncementItem,
@@ -17,17 +18,24 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { useToast } from '../../components/ui/Toast'
 import {
-  ANNOUNCEMENT_CATEGORIES,
-  ANNOUNCEMENT_CATEGORY_LABELS,
+  MAX_ANNOUNCEMENT_ATTACHMENTS,
   formatAnnouncementDate,
-  getCategoryBadgeVariant,
-  getLocalTimeZoneName,
-  toLocalDateTimeInputValue,
+  formatAttachmentSize,
+  isImageAttachment,
+  validateAnnouncementAttachmentFile,
   validateAnnouncementForm
 } from './announcementUtils'
 
 interface AnnouncementsAdminViewProps {
   authStatus: AuthStatus
+}
+
+interface PendingAttachment {
+  key: string
+  name: string
+  sizeBytes: number
+  data: Uint8Array
+  previewUrl?: string
 }
 
 const PAGE_SIZE = 20
@@ -38,7 +46,7 @@ export function AnnouncementsAdminView({
   const { showToast } = useToast()
   const role = authStatus.user?.role
   const isSuperAdmin = role === 'super_admin'
-  const tzLabel = getLocalTimeZoneName()
+  const isAdmin = role === 'admin'
 
   const [scope, setScope] = useState<'mine' | 'all'>(isSuperAdmin ? 'all' : 'mine')
   const [page, setPage] = useState<number>(1)
@@ -52,24 +60,27 @@ export function AnnouncementsAdminView({
   const [editingDetail, setEditingDetail] = useState<ManageAnnouncementDetail | null>(null)
   const [title, setTitle] = useState<string>('')
   const [body, setBody] = useState<string>('')
-  const [category, setCategory] = useState<AnnouncementCategory>('general')
-  const [isPinned, setIsPinned] = useState<boolean>(false)
-  const [isImportant, setIsImportant] = useState<boolean>(false)
-  const [audienceType, setAudienceType] = useState<AnnouncementAudienceType>('everyone')
-  const [selectedUsers, setSelectedUsers] = useState<NotificationRecipientItem[]>([])
+  const [audienceType, setAudienceType] = useState<AnnouncementAudienceType>('all')
+  const [myTeamCount, setMyTeamCount] = useState<number | null>(null)
+  const [selectedRecipients, setSelectedRecipients] = useState<NotificationRecipientItem[]>([])
   const [recipientSearch, setRecipientSearch] = useState<string>('')
   const [pickerResults, setPickerResults] = useState<NotificationRecipientItem[]>([])
-  const [publishMode, setPublishMode] = useState<'now' | 'schedule'>('now')
-  const [publishAtLocal, setPublishAtLocal] = useState<string>('')
+  const [keptAttachments, setKeptAttachments] = useState<AnnouncementAttachmentItem[]>([])
+  const [keptThumbUrls, setKeptThumbUrls] = useState<Record<string, string>>({})
+  const [newAttachments, setNewAttachments] = useState<PendingAttachment[]>([])
   const [formError, setFormError] = useState<string | null>(null)
 
   const [saving, setSaving] = useState<boolean>(false)
-  const [confirmSaveSize, setConfirmSaveSize] = useState<number | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ManageAnnouncementItem | null>(null)
   const [deleting, setDeleting] = useState<boolean>(false)
 
   const listSeqRef = useRef(0)
   const pickerSeqRef = useRef(0)
+  const newAttachmentsRef = useRef<PendingAttachment[]>([])
+
+  useEffect(() => {
+    newAttachmentsRef.current = newAttachments
+  }, [newAttachments])
 
   const loadList = useCallback(async (): Promise<void> => {
     if (!window.api?.announcements?.manageList) return
@@ -102,22 +113,41 @@ export function AnnouncementsAdminView({
     return () => clearTimeout(t)
   }, [loadList])
 
-  // Escape closes dialogs
+  // Escape closes delete dialog
   useEffect(() => {
-    if (confirmSaveSize === null && !deleteTarget) return
+    if (!deleteTarget) return
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        if (!saving) setConfirmSaveSize(null)
-        if (!deleting) setDeleteTarget(null)
+      if (e.key === 'Escape' && !deleting) {
+        setDeleteTarget(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [confirmSaveSize, deleteTarget, saving, deleting])
+  }, [deleteTarget, deleting])
+
+  // Check my_team count for admin
+  useEffect(() => {
+    if (!isAdmin || !window.api?.notifications?.sendPreview) return
+    let cancelled = false
+    void window.api.notifications
+      .sendPreview({ title: 'Team Check', message: 'Team Check', audience: 'my_team' })
+      .then((res) => {
+        if (!cancelled) setMyTeamCount(res.recipient_count)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isAdmin])
 
   // Debounced recipient picker reusing notifications.recipients
   useEffect(() => {
-    if (!showForm || audienceType !== 'selected' || !window.api?.notifications?.recipients) {
+    if (
+      !showForm ||
+      editingDetail !== null ||
+      audienceType !== 'users' ||
+      !window.api?.notifications?.recipients
+    ) {
       return
     }
     const t = setTimeout(() => {
@@ -126,29 +156,47 @@ export function AnnouncementsAdminView({
         .recipients({ search: recipientSearch.trim() || undefined, limit: 20 })
         .then((res) => {
           if (seq !== pickerSeqRef.current) return
-          const chosen = new Set(selectedUsers.map((u) => u.id))
+          const chosen = new Set(selectedRecipients.map((r) => r.id))
           setPickerResults(res.items.filter((u) => !chosen.has(u.id)))
         })
         .catch(() => {})
-    }, 250)
+    }, 200)
     return () => clearTimeout(t)
-  }, [showForm, audienceType, recipientSearch, selectedUsers])
+  }, [showForm, editingDetail, audienceType, recipientSearch, selectedRecipients])
+
+  // Revoke any remaining object URLs on unmount
+  useEffect(() => {
+    return () => {
+      for (const att of newAttachmentsRef.current) {
+        if (att.previewUrl) {
+          URL.revokeObjectURL(att.previewUrl)
+        }
+      }
+    }
+  }, [])
+
+  const revokePreviewUrls = (list: PendingAttachment[]): void => {
+    for (const att of list) {
+      if (att.previewUrl) {
+        URL.revokeObjectURL(att.previewUrl)
+      }
+    }
+  }
 
   const resetForm = (): void => {
+    revokePreviewUrls(newAttachmentsRef.current)
+    setShowForm(false)
     setEditingDetail(null)
     setTitle('')
     setBody('')
-    setCategory('general')
-    setIsPinned(false)
-    setIsImportant(false)
-    setAudienceType('everyone')
-    setSelectedUsers([])
+    setAudienceType('all')
+    setSelectedRecipients([])
     setRecipientSearch('')
     setPickerResults([])
-    setPublishMode('now')
-    setPublishAtLocal('')
+    setKeptAttachments([])
+    setKeptThumbUrls({})
+    setNewAttachments([])
     setFormError(null)
-    setConfirmSaveSize(null)
   }
 
   const openCreateForm = (): void => {
@@ -162,120 +210,120 @@ export function AnnouncementsAdminView({
     try {
       const res = await window.api.announcements.manageGet(item.id)
       const detail = res.announcement
+      revokePreviewUrls(newAttachmentsRef.current)
       setEditingDetail(detail)
       setTitle(detail.title)
       setBody(detail.body)
-      setCategory(detail.category)
-      setIsPinned(detail.is_pinned)
-      setIsImportant(detail.is_important)
-      setAudienceType(detail.audience_type)
-      setSelectedUsers(
-        detail.selected_user_ids.map((id) => ({ id, name: id.slice(0, 8), role: 'user' }))
-      )
-      if (detail.status === 'scheduled') {
-        setPublishMode('schedule')
-        setPublishAtLocal(toLocalDateTimeInputValue(detail.publish_at))
-      } else {
-        setPublishMode('now')
-        setPublishAtLocal(toLocalDateTimeInputValue(detail.publish_at))
-      }
+      const existingAtts = detail.attachments ?? []
+      setKeptAttachments(existingAtts)
+      setKeptThumbUrls({})
+      setNewAttachments([])
       setShowForm(true)
+
+      if (window.api?.announcements?.getAttachmentUrl) {
+        for (const att of existingAtts) {
+          if (!isImageAttachment(att)) continue
+          void window.api.announcements
+            .getAttachmentUrl(detail.id, att.id)
+            .then((urlRes) => {
+              if (urlRes.url) {
+                setKeptThumbUrls((prev) => ({ ...prev, [att.id]: urlRes.url }))
+              }
+            })
+            .catch(() => {})
+        }
+      }
     } catch (err) {
-      showToast(
-        'Failed to open announcement',
-        getIpcErrorMessage(err, 'Unable to load announcement details'),
-        'error'
-      )
+      showToast('error', getIpcErrorMessage(err, 'Failed to load announcement details'))
     }
   }
 
-  const isPublishedEdit = editingDetail?.status === 'published'
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const picked = Array.from(e.target.files ?? [])
+    e.target.value = ''
+    if (picked.length === 0) return
 
-  const handleRequestSavePreview = async (e: React.FormEvent): Promise<void> => {
-    e.preventDefault()
-    if (saving || !window.api?.announcements?.preview) return
+    const totalAfter = keptAttachments.length + newAttachments.length + picked.length
+    if (totalAfter > MAX_ANNOUNCEMENT_ATTACHMENTS) {
+      setFormError(`Maximum ${MAX_ANNOUNCEMENT_ATTACHMENTS} attachments allowed per announcement.`)
+      return
+    }
+
+    const added: PendingAttachment[] = []
+    for (const file of picked) {
+      const err = validateAnnouncementAttachmentFile({ name: file.name, size: file.size })
+      if (err) {
+        setFormError(err)
+        return
+      }
+      const buf = new Uint8Array(await file.arrayBuffer())
+      const previewUrl =
+        isImageAttachment({ content_type: file.type, file_name: file.name }) &&
+        typeof URL.createObjectURL === 'function'
+          ? URL.createObjectURL(file)
+          : undefined
+      added.push({
+        key: `${file.name}-${file.size}-${Date.now()}-${Math.random()}`,
+        name: file.name,
+        sizeBytes: file.size,
+        data: buf,
+        previewUrl
+      })
+    }
+
     setFormError(null)
+    setNewAttachments((prev) => [...prev, ...added])
+  }
 
+  const handleFormSubmit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault()
+    const totalAttachments = keptAttachments.length + newAttachments.length
     const validationErr = validateAnnouncementForm({
       title,
       body,
+      attachmentCount: totalAttachments,
+      isEditing: editingDetail !== null,
       audience_type: audienceType,
-      selectedUserCount: selectedUsers.length,
-      publishMode,
-      publishAtLocal,
-      isPublishedEdit
+      selectedUserCount: selectedRecipients.length
     })
     if (validationErr) {
       setFormError(validationErr)
       return
     }
+    if (!window.api?.announcements) return
 
-    setSaving(true)
-    try {
-      const preview = await window.api.announcements.preview({
-        audience_type: audienceType,
-        ...(audienceType === 'selected' ? { selected_user_ids: selectedUsers.map((u) => u.id) } : {})
-      })
-      setConfirmSaveSize(preview.audience_size)
-    } catch (err) {
-      const msg = getIpcErrorMessage(err, 'Failed to preview audience')
-      setFormError(msg)
-      showToast('Preview failed', msg, 'error')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleConfirmSave = async (): Promise<void> => {
-    if (saving) return
     setSaving(true)
     setFormError(null)
-
-    const publishIso = isPublishedEdit
-      ? undefined
-      : publishMode === 'schedule'
-        ? new Date(publishAtLocal).toISOString()
-        : null
+    const files: AnnouncementAttachmentUploadInput[] = newAttachments.map((f) => ({
+      name: f.name,
+      data: f.data
+    }))
 
     try {
       if (editingDetail) {
         await window.api.announcements.update(editingDetail.id, {
           title: title.trim(),
           body: body.trim(),
-          category,
-          is_pinned: isPinned,
-          is_important: isImportant,
-          audience_type: audienceType,
-          ...(audienceType === 'selected'
-            ? { selected_user_ids: selectedUsers.map((u) => u.id) }
-            : {}),
-          ...(publishIso !== undefined ? { publish_at: publishIso } : {})
+          keep_attachment_ids: keptAttachments.map((a) => a.id),
+          ...(files.length > 0 ? { files } : {})
         })
-        showToast('Announcement updated', undefined, 'success')
+        showToast('success', 'Announcement updated')
       } else {
         await window.api.announcements.create({
           title: title.trim(),
           body: body.trim(),
-          category,
-          is_pinned: isPinned,
-          is_important: isImportant,
           audience_type: audienceType,
-          ...(audienceType === 'selected'
-            ? { selected_user_ids: selectedUsers.map((u) => u.id) }
+          ...(audienceType === 'users'
+            ? { selected_user_ids: selectedRecipients.map((u) => u.id) }
             : {}),
-          publish_at: publishIso ?? null
+          ...(files.length > 0 ? { files } : {})
         })
-        showToast('Announcement created', undefined, 'success')
+        showToast('success', 'Announcement created')
       }
-      setConfirmSaveSize(null)
-      setShowForm(false)
       resetForm()
-      await loadList()
+      void loadList()
     } catch (err) {
-      const msg = getIpcErrorMessage(err, 'Failed to save announcement')
-      setConfirmSaveSize(null)
-      setFormError(msg)
-      showToast('Save failed', msg, 'error')
+      setFormError(getIpcErrorMessage(err, 'Failed to save announcement'))
     } finally {
       setSaving(false)
     }
@@ -286,25 +334,24 @@ export function AnnouncementsAdminView({
     setDeleting(true)
     try {
       await window.api.announcements.delete(deleteTarget.id)
-      showToast('Announcement deleted', undefined, 'success')
       setDeleteTarget(null)
-      await loadList()
+      showToast('success', 'Announcement deleted')
+      void loadList()
     } catch (err) {
-      showToast(
-        'Delete failed',
-        getIpcErrorMessage(err, 'Failed to delete announcement'),
-        'error'
-      )
+      showToast('error', getIpcErrorMessage(err, 'Failed to delete announcement'))
     } finally {
       setDeleting(false)
     }
   }
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const remainingSlots = Math.max(
+    0,
+    MAX_ANNOUNCEMENT_ATTACHMENTS - keptAttachments.length - newAttachments.length
+  )
 
   return (
     <div className="space-y-5">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <Megaphone className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -322,10 +369,10 @@ export function AnnouncementsAdminView({
                   setScope('all')
                   setPage(1)
                 }}
-                className={`px-3 py-1.5 font-medium cursor-pointer ${
+                className={`px-2.5 py-1 cursor-pointer ${
                   scope === 'all'
                     ? 'bg-[var(--accent-primary)] text-white'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                 }`}
               >
                 All
@@ -336,25 +383,32 @@ export function AnnouncementsAdminView({
                   setScope('mine')
                   setPage(1)
                 }}
-                className={`px-3 py-1.5 font-medium cursor-pointer ${
+                className={`px-2.5 py-1 cursor-pointer ${
                   scope === 'mine'
                     ? 'bg-[var(--accent-primary)] text-white'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                    : 'bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                 }`}
               >
-                Mine
+                Created by me
               </button>
             </div>
           )}
-
-          <Button type="button" variant="primary" size="sm" onClick={openCreateForm}>
+          <Button type="button" size="sm" variant="primary" onClick={openCreateForm}>
             <Plus className="w-3.5 h-3.5 mr-1" />
             New Announcement
           </Button>
         </div>
       </div>
 
-      {/* Create / Edit Form */}
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-[var(--radius-sm)] border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+        >
+          {errorMsg}
+        </div>
+      )}
+
       {showForm && (
         <Card className="p-5 space-y-4">
           <div className="flex items-center justify-between">
@@ -363,11 +417,8 @@ export function AnnouncementsAdminView({
             </h3>
             <button
               type="button"
+              onClick={resetForm}
               aria-label="Close form"
-              onClick={() => {
-                setShowForm(false)
-                resetForm()
-              }}
               className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -375,366 +426,320 @@ export function AnnouncementsAdminView({
           </div>
 
           {formError && (
-            <div className="rounded border border-[var(--color-danger)]/40 bg-[var(--color-danger-bg)] px-3 py-2 text-xs text-[var(--color-danger)]">
+            <div
+              role="alert"
+              className="rounded-[var(--radius-sm)] border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+            >
               {formError}
             </div>
           )}
 
-          <form onSubmit={(e) => void handleRequestSavePreview(e)} className="space-y-4 text-xs">
+          <form onSubmit={(e) => void handleFormSubmit(e)} className="space-y-3 text-xs">
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label htmlFor="ann-title" className="text-[var(--text-secondary)] font-medium">
-                  Title
-                </label>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  {title.length} / 150
-                </span>
-              </div>
+              <label className="block text-[var(--text-secondary)] mb-1">Title</label>
               <input
-                id="ann-title"
                 type="text"
+                aria-label="Announcement title"
                 maxLength={150}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Announcement title"
-                className="w-full h-9 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-[var(--text-primary)]"
+                placeholder="Announcement title (max 150 chars)"
+                className="w-full h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)]"
               />
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label htmlFor="ann-body" className="text-[var(--text-secondary)] font-medium">
-                  Body
-                </label>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  {body.length} / 5000
-                </span>
-              </div>
+              <label className="block text-[var(--text-secondary)] mb-1">Message</label>
               <textarea
-                id="ann-body"
-                rows={5}
+                aria-label="Announcement message"
                 maxLength={5000}
+                rows={4}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder="Write announcement details (plain text only)..."
-                className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 text-[var(--text-primary)]"
+                placeholder="Announcement message (max 5000 chars)"
+                className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 text-[var(--text-primary)]"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label
-                  htmlFor="ann-category"
-                  className="block text-[var(--text-secondary)] font-medium mb-1"
-                >
-                  Category
-                </label>
-                <select
-                  id="ann-category"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as AnnouncementCategory)}
-                  className="w-full h-9 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)]"
-                >
-                  {ANNOUNCEMENT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {ANNOUNCEMENT_CATEGORY_LABELS[cat]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-end pb-2">
-                <label className="inline-flex items-center gap-2 text-[var(--text-secondary)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isPinned}
-                    onChange={(e) => setIsPinned(e.target.checked)}
-                  />
-                  Pin to top
-                </label>
-              </div>
-
-              <div className="flex items-end pb-2">
-                <label className="inline-flex items-center gap-2 text-[var(--text-secondary)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isImportant}
-                    onChange={(e) => setIsImportant(e.target.checked)}
-                  />
-                  Important (sends a notification)
-                </label>
-              </div>
-            </div>
-
-            {/* Audience Radio */}
-            <div className="space-y-2">
-              <div className="text-[var(--text-secondary)] font-medium">Audience</div>
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="ann-audience"
-                    value="everyone"
-                    checked={audienceType === 'everyone'}
-                    onChange={() => setAudienceType('everyone')}
-                  />
-                  Everyone
-                </label>
-                {!isSuperAdmin && (
+            {editingDetail === null && (
+              <div className="space-y-2">
+                <label className="block text-[var(--text-secondary)]">Audience</label>
+                <div className="flex flex-wrap items-center gap-4">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
                       type="radio"
-                      name="ann-audience"
-                      value="my_team"
-                      checked={audienceType === 'my_team'}
-                      onChange={() => setAudienceType('my_team')}
+                      name="announcement-audience"
+                      value="all"
+                      checked={audienceType === 'all'}
+                      onChange={() => setAudienceType('all')}
                     />
-                    My team
+                    <span>Everyone</span>
                   </label>
-                )}
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="ann-audience"
-                    value="selected"
-                    checked={audienceType === 'selected'}
-                    onChange={() => setAudienceType('selected')}
-                  />
-                  Selected users
-                </label>
-              </div>
+                  {isAdmin && (
+                    <label
+                      className={`inline-flex items-center gap-1.5 ${
+                        myTeamCount === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="announcement-audience"
+                        value="my_team"
+                        disabled={myTeamCount === 0}
+                        checked={audienceType === 'my_team'}
+                        onChange={() => setAudienceType('my_team')}
+                      />
+                      <span>{myTeamCount === 0 ? 'My team (0)' : 'My team'}</span>
+                    </label>
+                  )}
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="announcement-audience"
+                      value="users"
+                      checked={audienceType === 'users'}
+                      onChange={() => setAudienceType('users')}
+                    />
+                    <span>Selected users</span>
+                  </label>
+                </div>
 
-              {audienceType === 'selected' && (
-                <div className="space-y-2 pt-1">
-                  <div className="text-[11px] text-[var(--text-muted)]">
-                    Selected ({selectedUsers.length} / 500)
-                  </div>
-                  {selectedUsers.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedUsers.map((u) => (
-                        <span
-                          key={u.id}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px]"
-                        >
-                          {u.name}
-                          <button
-                            type="button"
-                            aria-label={`Remove ${u.name}`}
-                            onClick={() =>
-                              setSelectedUsers((prev) => prev.filter((x) => x.id !== u.id))
-                            }
-                            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      ))}
+                {audienceType === 'users' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Selected recipients ({selectedRecipients.length} / 500)
                     </div>
-                  )}
-                  <input
-                    type="text"
-                    aria-label="Search audience users"
-                    value={recipientSearch}
-                    onChange={(e) => setRecipientSearch(e.target.value)}
-                    placeholder="Search employees by name..."
-                    className="w-full h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)]"
-                  />
-                  {pickerResults.length > 0 && (
-                    <ul className="max-h-36 overflow-y-auto rounded border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
-                      {pickerResults.map((u) => (
-                        <li key={u.id}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedUsers((prev) => [...prev, u])
-                              setPickerResults((prev) => prev.filter((x) => x.id !== u.id))
-                            }}
-                            className="w-full text-left px-3 py-1.5 hover:bg-[var(--bg-hover)] flex items-center justify-between cursor-pointer"
+                    {selectedRecipients.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedRecipients.map((u) => (
+                          <span
+                            key={u.id}
+                            className="inline-flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[11px]"
                           >
-                            <span>{u.name}</span>
-                            <span className="text-[11px] text-[var(--text-muted)]">{u.role}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Publish timing */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <span className="text-[var(--text-secondary)] font-medium">Publish</span>
-                <span className="text-[11px] text-[var(--text-muted)]">({tzLabel})</span>
-              </div>
-              {isPublishedEdit && (
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  Publish time cannot be changed after an announcement is published.
-                </div>
-              )}
-              <div className="flex flex-wrap items-center gap-4">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="ann-publish-mode"
-                    value="now"
-                    disabled={isPublishedEdit}
-                    checked={publishMode === 'now'}
-                    onChange={() => setPublishMode('now')}
-                  />
-                  Publish now
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="ann-publish-mode"
-                    value="schedule"
-                    disabled={isPublishedEdit}
-                    checked={publishMode === 'schedule'}
-                    onChange={() => setPublishMode('schedule')}
-                  />
-                  Schedule
-                </label>
-                {publishMode === 'schedule' && (
-                  <input
-                    type="datetime-local"
-                    aria-label="Scheduled publish date and time"
-                    disabled={isPublishedEdit}
-                    value={publishAtLocal}
-                    onChange={(e) => setPublishAtLocal(e.target.value)}
-                    className="h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)]"
-                  />
+                            {u.name}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${u.name}`}
+                              onClick={() =>
+                                setSelectedRecipients((prev) => prev.filter((x) => x.id !== u.id))
+                              }
+                              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      aria-label="Search recipients"
+                      value={recipientSearch}
+                      onChange={(e) => setRecipientSearch(e.target.value)}
+                      placeholder="Search employees by name or email..."
+                      disabled={selectedRecipients.length >= 500}
+                      className="w-full h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)]"
+                    />
+                    {pickerResults.length > 0 && selectedRecipients.length < 500 && (
+                      <ul className="max-h-36 overflow-y-auto rounded border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+                        {pickerResults.map((u) => (
+                          <li key={u.id}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (selectedRecipients.length < 500) {
+                                  setSelectedRecipients((prev) => [...prev, u])
+                                }
+                              }}
+                              className="w-full text-left px-2.5 py-1.5 hover:bg-[var(--bg-hover)] flex items-center justify-between cursor-pointer"
+                            >
+                              <span>{u.name}</span>
+                              <Badge variant="neutral">{u.role}</Badge>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
               </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[var(--text-secondary)] flex items-center gap-1.5">
+                  <Paperclip className="w-3.5 h-3.5" />
+                  Attachments ({keptAttachments.length + newAttachments.length} /{' '}
+                  {MAX_ANNOUNCEMENT_ATTACHMENTS})
+                </label>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  PDF, DOCX, XLSX, PNG, JPG · max 5 MB each
+                </span>
+              </div>
+
+              {(keptAttachments.length > 0 || newAttachments.length > 0) && (
+                <ul className="space-y-1.5">
+                  {keptAttachments.map((att) => (
+                    <li
+                      key={att.id}
+                      className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {keptThumbUrls[att.id] && (
+                          <img
+                            src={keptThumbUrls[att.id]}
+                            alt={att.file_name}
+                            className="w-10 h-10 object-cover rounded border border-[var(--border-subtle)] shrink-0"
+                          />
+                        )}
+                        <span className="truncate">
+                          {att.file_name}{' '}
+                          <span className="text-[var(--text-muted)]">
+                            ({formatAttachmentSize(att.size_bytes)})
+                          </span>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${att.file_name}`}
+                        onClick={() =>
+                          setKeptAttachments((prev) => prev.filter((x) => x.id !== att.id))
+                        }
+                        className="text-[var(--text-muted)] hover:text-red-300 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                  {newAttachments.map((att) => (
+                    <li
+                      key={att.key}
+                      className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {att.previewUrl && (
+                          <img
+                            src={att.previewUrl}
+                            alt={att.name}
+                            className="w-10 h-10 object-cover rounded border border-[var(--border-subtle)] shrink-0"
+                          />
+                        )}
+                        <span className="truncate">
+                          {att.name}{' '}
+                          <span className="text-[var(--text-muted)]">
+                            ({formatAttachmentSize(att.sizeBytes)})
+                          </span>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${att.name}`}
+                        onClick={() => {
+                          if (att.previewUrl) {
+                            URL.revokeObjectURL(att.previewUrl)
+                          }
+                          setNewAttachments((prev) => prev.filter((x) => x.key !== att.key))
+                        }}
+                        className="text-[var(--text-muted)] hover:text-red-300 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {remainingSlots > 0 && (
+                <input
+                  type="file"
+                  aria-label="Add attachments"
+                  multiple
+                  accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg"
+                  onChange={(e) => void handleFilePick(e)}
+                  className="block w-full text-xs text-[var(--text-secondary)] file:mr-3 file:rounded file:border file:border-[var(--border-subtle)] file:bg-[var(--bg-surface)] file:px-2.5 file:py-1 file:text-xs file:text-[var(--text-primary)] hover:file:bg-[var(--bg-hover)] cursor-pointer"
+                />
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={saving}
-                onClick={() => {
-                  setShowForm(false)
-                  resetForm()
-                }}
-              >
+              <Button type="button" size="sm" variant="secondary" onClick={resetForm}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm" disabled={saving}>
-                {saving
-                  ? 'Saving...'
-                  : editingDetail
-                    ? 'Save changes'
-                    : 'Create announcement'}
+              <Button type="submit" size="sm" variant="primary" disabled={saving}>
+                {saving ? 'Saving...' : editingDetail ? 'Save Changes' : 'Publish Announcement'}
               </Button>
             </div>
           </form>
         </Card>
       )}
 
-      {/* Error */}
-      {errorMsg && (
-        <Card className="p-4 flex items-center justify-between text-xs text-[var(--color-danger)]">
-          <span>{errorMsg}</span>
-          <Button type="button" variant="secondary" size="sm" onClick={() => void loadList()}>
-            Retry
-          </Button>
-        </Card>
-      )}
-
-      {/* Managed Table */}
-      <Card className="p-5">
+      <Card className="p-4">
         {loading && items.length === 0 ? (
           <div className="space-y-2" aria-label="Loading managed announcements">
-            {[1, 2, 3].map((k) => (
+            {[0, 1, 2].map((i) => (
               <div
-                key={k}
-                className="h-12 rounded bg-[var(--bg-surface)] animate-pulse border border-[var(--border-subtle)]"
+                key={i}
+                className="h-12 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] animate-pulse"
               />
             ))}
           </div>
         ) : items.length === 0 ? (
-          <div className="text-xs text-[var(--text-muted)] py-8 text-center">
-            No announcements found.
-          </div>
+          <p className="py-8 text-center text-xs text-[var(--text-secondary)]">
+            No announcements created yet.
+          </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
                   <th className="py-2 pr-3 font-medium">Title</th>
-                  <th className="py-2 pr-3 font-medium">Status</th>
-                  <th className="py-2 pr-3 font-medium">Audience</th>
-                  <th className="py-2 pr-3 font-medium">Reads</th>
-                  <th className="py-2 pr-3 font-medium">Publish Date</th>
-                  {isSuperAdmin && <th className="py-2 pr-3 font-medium">Created by</th>}
-                  <th className="py-2 text-right font-medium">Actions</th>
+                  <th className="py-2 px-3 font-medium">Audience</th>
+                  <th className="py-2 px-3 font-medium">Attachments</th>
+                  <th className="py-2 px-3 font-medium">Reads</th>
+                  <th className="py-2 px-3 font-medium">Posted</th>
+                  <th className="py-2 pl-3 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
                 {items.map((item) => (
                   <tr key={item.id}>
                     <td className="py-2.5 pr-3">
-                      <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
-                        {item.is_pinned && (
-                          <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="Pinned" />
-                        )}
-                        <span>{item.title}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <Badge variant={getCategoryBadgeVariant(item.category)}>
-                          {ANNOUNCEMENT_CATEGORY_LABELS[item.category]}
-                        </Badge>
-                        {item.is_important && <Badge variant="danger">Important</Badge>}
-                      </div>
+                      <div className="font-medium text-[var(--text-primary)]">{item.title}</div>
+                      {isSuperAdmin && (
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          By {item.creator_name}
+                        </div>
+                      )}
                     </td>
-                    <td className="py-2.5 pr-3">
-                      <Badge variant={item.status === 'published' ? 'success' : 'warning'}>
-                        {item.status === 'published' ? 'Published' : 'Scheduled'}
-                      </Badge>
-                    </td>
-                    <td className="py-2.5 pr-3 text-[var(--text-secondary)]">
+                    <td className="py-2.5 px-3 text-[var(--text-secondary)]">
                       {item.audience_label}
                     </td>
-                    <td className="py-2.5 pr-3 text-[var(--text-secondary)]">
-                      {item.read_count} of {item.audience_size} read
+                    <td className="py-2.5 px-3 text-[var(--text-secondary)]">
+                      {item.attachment_count}
                     </td>
-                    <td className="py-2.5 pr-3 text-[var(--text-secondary)]">
-                      {formatAnnouncementDate(item.publish_at)}
+                    <td className="py-2.5 px-3 text-[var(--text-secondary)]">{item.read_count}</td>
+                    <td className="py-2.5 px-3 text-[var(--text-muted)]">
+                      {formatAnnouncementDate(item.created_at)}
                     </td>
-                    {isSuperAdmin && (
-                      <td className="py-2.5 pr-3">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-[var(--text-primary)]">
-                            {item.creator_name || 'Unknown'}
-                          </span>
-                          {item.creator_role && (
-                            <Badge variant="neutral">{item.creator_role}</Badge>
-                          )}
-                        </div>
-                      </td>
-                    )}
-                    <td className="py-2.5 text-right">
+                    <td className="py-2.5 pl-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         <Button
                           type="button"
-                          variant="secondary"
                           size="sm"
+                          variant="secondary"
                           aria-label={`Edit ${item.title}`}
                           onClick={() => void openEditForm(item)}
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-3 h-3" />
                         </Button>
                         <Button
                           type="button"
-                          variant="secondary"
                           size="sm"
+                          variant="danger"
                           aria-label={`Delete ${item.title}`}
                           onClick={() => setDeleteTarget(item)}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
                         </Button>
                       </div>
                     </td>
@@ -745,26 +750,26 @@ export function AnnouncementsAdminView({
           </div>
         )}
 
-        {total > PAGE_SIZE && (
-          <div className="pt-3 flex items-center justify-between border-t border-[var(--border-subtle)] text-xs">
-            <span className="text-[var(--text-muted)]">
+        {totalPages > 1 && (
+          <div className="pt-4 flex items-center justify-between border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+            <span>
               Page {page} of {totalPages}
             </span>
             <div className="flex items-center gap-2">
               <Button
                 type="button"
-                variant="secondary"
                 size="sm"
-                disabled={page <= 1}
+                variant="secondary"
+                disabled={page <= 1 || loading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
                 Previous
               </Button>
               <Button
                 type="button"
-                variant="secondary"
                 size="sm"
-                disabled={page >= totalPages}
+                variant="secondary"
+                disabled={page >= totalPages || loading}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >
                 Next
@@ -774,71 +779,26 @@ export function AnnouncementsAdminView({
         )}
       </Card>
 
-      {/* In-app Save Confirmation Dialog */}
-      {confirmSaveSize !== null && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirm announcement save"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-        >
-          <Card className="w-full max-w-md p-5 space-y-4">
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              {editingDetail ? 'Confirm update' : 'Confirm publish'}
-            </h3>
-            <div className="space-y-1.5 text-xs text-[var(--text-secondary)]">
-              <p>Audience size: {confirmSaveSize} active user(s).</p>
-              {!editingDetail && isImportant && (
-                <p className="font-medium text-[var(--text-primary)]">
-                  This will notify {confirmSaveSize} people.
-                </p>
-              )}
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={saving}
-                onClick={() => setConfirmSaveSize(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                disabled={saving}
-                onClick={() => void handleConfirmSave()}
-              >
-                {saving ? 'Saving...' : 'Confirm'}
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* In-app Delete Confirmation Dialog */}
       {deleteTarget && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Confirm announcement delete"
+          aria-label="Confirm Delete Announcement"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
         >
-          <Card className="w-full max-w-md p-5 space-y-4">
+          <Card className="w-full max-w-sm p-5 space-y-4">
             <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Delete announcement?
+              Delete Announcement?
             </h3>
             <p className="text-xs text-[var(--text-secondary)]">
-              This will permanently delete the announcement and its read history. Sent notifications
-              will remain.
+              Are you sure you want to delete &ldquo;{deleteTarget.title}&rdquo;? This cannot be
+              undone.
             </p>
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
-                variant="secondary"
                 size="sm"
+                variant="secondary"
                 disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
               >
@@ -846,12 +806,12 @@ export function AnnouncementsAdminView({
               </Button>
               <Button
                 type="button"
-                variant="primary"
                 size="sm"
+                variant="danger"
                 disabled={deleting}
                 onClick={() => void handleConfirmDelete()}
               >
-                {deleting ? 'Deleting...' : 'Confirm Delete'}
+                {deleting ? 'Deleting...' : 'Delete'}
               </Button>
             </div>
           </Card>

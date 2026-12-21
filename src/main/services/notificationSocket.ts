@@ -123,7 +123,7 @@ export async function startNotificationSocket(): Promise<void> {
     if (payload && LEAVE_CHANGE_TYPES.has(payload.type)) {
       broadcastToWindows('leave:changed')
     }
-    if (payload && payload.type === 'announcement_published') {
+    if (payload && payload.link === 'announcements') {
       broadcastToWindows('announcements:changed')
     }
   })

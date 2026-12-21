@@ -1,22 +1,16 @@
 // src/renderer/src/pages/announcements/AnnouncementsPage.tsx
-// Reader Announcements page (all roles): category chips, unread filter, detail view, read tracking, pagination.
+// Reader Announcements page (all roles): newest-first list, unread filter, detail view, attachments, read tracking.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CheckCheck, Megaphone, Pin, WifiOff } from 'lucide-react'
+import { ArrowLeft, CheckCheck, Download, Megaphone, Paperclip, WifiOff, X } from 'lucide-react'
 import type {
-  AnnouncementCategory,
+  AnnouncementAttachmentItem,
   VisibleAnnouncementListItem
 } from '../../../../preload/index'
 import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
-import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
-import {
-  ANNOUNCEMENT_CATEGORIES,
-  ANNOUNCEMENT_CATEGORY_LABELS,
-  formatAnnouncementDate,
-  getCategoryBadgeVariant
-} from './announcementUtils'
+import { formatAnnouncementDate, formatAttachmentSize, isImageAttachment } from './announcementUtils'
 
 interface AnnouncementsPageProps {
   currentUserId: string
@@ -37,7 +31,6 @@ export function AnnouncementsPage({
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   )
-  const [category, setCategory] = useState<AnnouncementCategory | ''>('')
   const [unreadOnly, setUnreadOnly] = useState<boolean>(false)
   const [page, setPage] = useState<number>(1)
 
@@ -46,12 +39,18 @@ export function AnnouncementsPage({
   const [loading, setLoading] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [markingAll, setMarkingAll] = useState<boolean>(false)
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
 
   const [selectedItem, setSelectedItem] = useState<VisibleAnnouncementListItem | null>(null)
   const [unavailableMsg, setUnavailableMsg] = useState<string | null>(null)
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({})
+  const [imageRetryCount, setImageRetryCount] = useState<Record<string, number>>({})
+  const [imageFailed, setImageFailed] = useState<Record<string, boolean>>({})
+  const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null)
 
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
+  const imageSeqRef = useRef(0)
   const prevUserIdRef = useRef(currentUserId)
 
   const loadList = useCallback(async (): Promise<void> => {
@@ -63,7 +62,6 @@ export function AnnouncementsPage({
       const res = await window.api.announcements.list({
         page,
         pageSize: PAGE_SIZE,
-        ...(category ? { category } : {}),
         unreadOnly
       })
       if (seq !== listSeqRef.current) return
@@ -82,11 +80,15 @@ export function AnnouncementsPage({
         setLoading(false)
       }
     }
-  }, [isOnline, page, category, unreadOnly])
+  }, [isOnline, page, unreadOnly])
 
   const openDetail = useCallback(
     async (item: VisibleAnnouncementListItem): Promise<void> => {
       setUnavailableMsg(null)
+      setImageUrls({})
+      setImageRetryCount({})
+      setImageFailed({})
+      setLightboxImage(null)
       setSelectedItem(item)
       if (!item.is_read && isOnline && window.api?.announcements?.markRead) {
         try {
@@ -104,6 +106,92 @@ export function AnnouncementsPage({
     [isOnline, onUnreadCountChanged]
   )
 
+  const handleDownloadAttachment = async (
+    announcementId: string,
+    attachment: AnnouncementAttachmentItem
+  ): Promise<void> => {
+    if (!isOnline || !window.api?.announcements?.getAttachmentUrl) return
+    setDownloadingId(attachment.id)
+    setErrorMsg(null)
+    try {
+      const res = await window.api.announcements.getAttachmentUrl(announcementId, attachment.id)
+      if (res.url && typeof window.open === 'function') {
+        window.open(res.url, '_blank', 'noopener,noreferrer')
+      }
+    } catch (err) {
+      setErrorMsg(getIpcErrorMessage(err, 'Failed to open attachment'))
+    } finally {
+      setDownloadingId(null)
+    }
+  }
+
+  // Lazy-fetch signed URLs for image attachments only when detail view is open (never persisted)
+  const selectedItemId = selectedItem?.id ?? null
+  const selectedItemAttachments = selectedItem?.attachments
+
+  useEffect(() => {
+    const seq = ++imageSeqRef.current
+    if (!selectedItemId || !selectedItemAttachments || !isOnline || !window.api?.announcements?.getAttachmentUrl) {
+      return
+    }
+    const imageAtts = selectedItemAttachments.filter((att) => isImageAttachment(att))
+    if (imageAtts.length === 0) return
+
+    for (const att of imageAtts) {
+      void window.api.announcements
+        .getAttachmentUrl(selectedItemId, att.id)
+        .then((res) => {
+          if (seq !== imageSeqRef.current) return
+          if (res.url) {
+            setImageUrls((prev) => ({ ...prev, [att.id]: res.url }))
+          } else {
+            setImageFailed((prev) => ({ ...prev, [att.id]: true }))
+          }
+        })
+        .catch(() => {
+          if (seq !== imageSeqRef.current) return
+          setImageFailed((prev) => ({ ...prev, [att.id]: true }))
+        })
+    }
+  }, [selectedItemId, selectedItemAttachments, isOnline])
+
+  // Escape closes image lightbox modal
+  useEffect(() => {
+    if (!lightboxImage) return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setLightboxImage(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [lightboxImage])
+
+  const handleImageLoadError = async (
+    announcementId: string,
+    att: AnnouncementAttachmentItem
+  ): Promise<void> => {
+    const retries = imageRetryCount[att.id] ?? 0
+    if (retries >= 1 || !isOnline || !window.api?.announcements?.getAttachmentUrl) {
+      setImageFailed((prev) => ({ ...prev, [att.id]: true }))
+      return
+    }
+    setImageRetryCount((prev) => ({ ...prev, [att.id]: retries + 1 }))
+    const seq = imageSeqRef.current
+    try {
+      const res = await window.api.announcements.getAttachmentUrl(announcementId, att.id)
+      if (seq !== imageSeqRef.current) return
+      if (res.url) {
+        setImageUrls((prev) => ({ ...prev, [att.id]: res.url }))
+      } else {
+        setImageFailed((prev) => ({ ...prev, [att.id]: true }))
+      }
+    } catch {
+      if (seq !== imageSeqRef.current) return
+      setImageFailed((prev) => ({ ...prev, [att.id]: true }))
+    }
+  }
+
   // Deep link / notification click support
   useEffect(() => {
     if (!initialAnnouncementId || !isOnline || !window.api?.announcements?.get) return
@@ -118,13 +206,7 @@ export function AnnouncementsPage({
       })
       .catch((err) => {
         if (seq !== detailSeqRef.current) return
-        const msg = getIpcErrorMessage(err, '')
-        if (msg.toLowerCase().includes('not found') || msg.includes('404')) {
-          setSelectedItem(null)
-          setUnavailableMsg('This announcement is no longer available.')
-        } else {
-          setErrorMsg(msg || 'Failed to load announcement')
-        }
+        setUnavailableMsg(getIpcErrorMessage(err, 'This announcement is no longer available.'))
         onClearInitialAnnouncement?.()
       })
   }, [initialAnnouncementId, isOnline, openDetail, onClearInitialAnnouncement])
@@ -141,21 +223,26 @@ export function AnnouncementsPage({
     }
   }, [])
 
-  // Reset on user change (not initial mount)
+  // Reset on user change / logout
   useEffect(() => {
-    if (prevUserIdRef.current === currentUserId) return
-    prevUserIdRef.current = currentUserId
-    listSeqRef.current += 1
-    detailSeqRef.current += 1
-    const t = setTimeout(() => {
-      setSelectedItem(null)
-      setUnavailableMsg(null)
-      setPage(1)
-    }, 0)
-    return () => clearTimeout(t)
+    if (prevUserIdRef.current !== currentUserId) {
+      prevUserIdRef.current = currentUserId
+      listSeqRef.current += 1
+      detailSeqRef.current += 1
+      const t = setTimeout(() => {
+        setItems([])
+        setTotal(0)
+        setSelectedItem(null)
+        setPage(1)
+        setUnreadOnly(false)
+        setErrorMsg(null)
+        setUnavailableMsg(null)
+      }, 0)
+      return () => clearTimeout(t)
+    }
+    return undefined
   }, [currentUserId])
 
-  // Initial load + focus + socket + 60s refresh
   useEffect(() => {
     const t = setTimeout(() => {
       void loadList()
@@ -181,18 +268,17 @@ export function AnnouncementsPage({
   const handleMarkAllRead = async (): Promise<void> => {
     if (!isOnline || markingAll || !window.api?.announcements?.markAllRead) return
     setMarkingAll(true)
+    setErrorMsg(null)
     try {
       await window.api.announcements.markAllRead()
       setItems((prev) => prev.map((x) => ({ ...x, is_read: true })))
-      if (selectedItem) {
-        setSelectedItem({ ...selectedItem, is_read: true })
-      }
+      setSelectedItem((prev) => (prev ? { ...prev, is_read: true } : prev))
       onUnreadCountChanged?.()
       if (unreadOnly) {
         void loadList()
       }
     } catch (err) {
-      setErrorMsg(getIpcErrorMessage(err, 'Failed to mark all announcements as read'))
+      setErrorMsg(getIpcErrorMessage(err, 'Failed to mark all as read'))
     } finally {
       setMarkingAll(false)
     }
@@ -200,16 +286,22 @@ export function AnnouncementsPage({
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
-  // Detail View
   if (selectedItem) {
     return (
       <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-2">
           <Button
             type="button"
-            variant="secondary"
             size="sm"
-            onClick={() => setSelectedItem(null)}
+            variant="secondary"
+            onClick={() => {
+              imageSeqRef.current += 1
+              setSelectedItem(null)
+              setImageUrls({})
+              setImageRetryCount({})
+              setImageFailed({})
+              setLightboxImage(null)
+            }}
           >
             <ArrowLeft className="w-3.5 h-3.5 mr-1" />
             Back to announcements
@@ -217,39 +309,111 @@ export function AnnouncementsPage({
         </div>
 
         <Card className="p-6 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            {selectedItem.is_pinned && (
-              <Badge variant="warning">
-                <Pin className="w-3 h-3 mr-1" />
-                Pinned
-              </Badge>
-            )}
-            {selectedItem.is_important && <Badge variant="danger">Important</Badge>}
-            <Badge variant={getCategoryBadgeVariant(selectedItem.category)}>
-              {ANNOUNCEMENT_CATEGORY_LABELS[selectedItem.category]}
-            </Badge>
+          <h1 className="text-lg font-semibold text-[var(--text-primary)]">{selectedItem.title}</h1>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
+            <span>Posted by {selectedItem.creator_name}</span>
+            <span>·</span>
+            <span>{formatAnnouncementDate(selectedItem.created_at)}</span>
           </div>
-
-          <h1 className="text-xl font-semibold text-[var(--text-primary)]">
-            {selectedItem.title}
-          </h1>
-
-          <div className="text-xs text-[var(--text-muted)]">
-            Published {formatAnnouncementDate(selectedItem.publish_at)} · By{' '}
-            {selectedItem.creator_name || 'Unknown'}
-          </div>
-
           <div className="border-t border-[var(--border-subtle)] pt-4 text-sm text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed">
             {selectedItem.body}
           </div>
+          {selectedItem.attachments.length > 0 && (
+            <div className="border-t border-[var(--border-subtle)] pt-4 space-y-3">
+              <div className="text-xs font-medium text-[var(--text-secondary)] flex items-center gap-1.5">
+                <Paperclip className="w-3.5 h-3.5" />
+                Attachments ({selectedItem.attachments.length})
+              </div>
+              <div className="space-y-3">
+                {selectedItem.attachments.map((att) => {
+                  const isImg = isImageAttachment(att)
+                  const imgUrl = imageUrls[att.id]
+                  const failed = Boolean(imageFailed[att.id])
+                  if (isImg && imgUrl && !failed) {
+                    return (
+                      <div key={att.id} className="space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLightboxImage({ url: imgUrl, name: att.file_name })}
+                          aria-label={`View ${att.file_name}`}
+                          className="block rounded-[var(--radius-sm)] overflow-hidden border border-[var(--border-subtle)] hover:border-[var(--accent-primary)] transition-colors cursor-pointer"
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={att.file_name}
+                            onError={() => void handleImageLoadError(selectedItem.id, att)}
+                            className="max-h-[300px] w-auto object-contain rounded-[var(--radius-sm)]"
+                          />
+                        </button>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          {att.file_name} ({formatAttachmentSize(att.size_bytes)})
+                        </div>
+                      </div>
+                    )
+                  }
+
+                  return (
+                    <div key={att.id} className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={!isOnline || downloadingId === att.id}
+                        onClick={() => void handleDownloadAttachment(selectedItem.id, att)}
+                        className="inline-flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <span>{att.file_name}</span>
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          ({formatAttachmentSize(att.size_bytes)})
+                        </span>
+                      </button>
+                      {isImg && failed && (
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          preview unavailable
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
         </Card>
+
+        {lightboxImage && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={lightboxImage.name}
+            onClick={() => setLightboxImage(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-w-[90vw] max-h-[90vh] flex flex-col items-center gap-2"
+            >
+              <button
+                type="button"
+                aria-label="Close image preview"
+                onClick={() => setLightboxImage(null)}
+                className="self-end rounded-full bg-[var(--bg-surface)] p-1.5 text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <img
+                src={lightboxImage.url}
+                alt={lightboxImage.name}
+                className="max-h-[80vh] max-w-[90vw] object-contain rounded-[var(--radius-md)]"
+              />
+              <div className="text-xs text-white/80">{lightboxImage.name}</div>
+            </div>
+          </div>
+        )}
       </div>
     )
   }
 
   return (
     <div className="space-y-5">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <Megaphone className="w-5 h-5 text-[var(--accent-primary)]" />
@@ -270,103 +434,56 @@ export function AnnouncementsPage({
           </label>
           <Button
             type="button"
-            variant="secondary"
             size="sm"
+            variant="secondary"
             disabled={!isOnline || markingAll}
             onClick={() => void handleMarkAllRead()}
           >
             <CheckCheck className="w-3.5 h-3.5 mr-1" />
-            Mark all as read
+            Mark all read
           </Button>
         </div>
       </div>
 
-      {/* Offline Banner */}
       {!isOnline && (
-        <Card className="p-3 flex items-center gap-2 text-xs text-[var(--color-warning)]">
-          <WifiOff className="w-4 h-4 shrink-0" />
-          <span>You are offline. Reconnect to view company announcements.</span>
-        </Card>
-      )}
-
-      {/* Unavailable Deep-Link Banner */}
-      {unavailableMsg && (
-        <Card className="p-3 flex items-center justify-between gap-3 text-xs text-[var(--text-secondary)]">
-          <span>{unavailableMsg}</span>
-          <button
-            type="button"
-            onClick={() => setUnavailableMsg(null)}
-            className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </Card>
-      )}
-
-      {/* Error State */}
-      {errorMsg && (
-        <Card className="p-4 flex items-center justify-between gap-3 text-xs text-[var(--color-danger)]">
-          <span>{errorMsg}</span>
-          <Button type="button" variant="secondary" size="sm" onClick={() => void loadList()}>
-            Retry
-          </Button>
-        </Card>
-      )}
-
-      {/* Category Filter Chips */}
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Category filter">
-        <button
-          type="button"
-          onClick={() => {
-            setCategory('')
-            setPage(1)
-          }}
-          className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-            category === ''
-              ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-              : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-          }`}
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-[var(--radius-md)] border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300"
         >
-          All
-        </button>
-        {ANNOUNCEMENT_CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => {
-              setCategory(cat)
-              setPage(1)
-            }}
-            className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-              category === cat
-                ? 'bg-[var(--accent-primary)] text-white border-[var(--accent-primary)]'
-                : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-            }`}
-          >
-            {ANNOUNCEMENT_CATEGORY_LABELS[cat]}
-          </button>
-        ))}
-      </div>
+          <WifiOff className="w-4 h-4 shrink-0" />
+          <span>Offline: Announcements require an internet connection.</span>
+        </div>
+      )}
 
-      {/* Announcements List */}
-      <Card className="p-5 space-y-3">
+      {unavailableMsg && (
+        <div className="rounded-[var(--radius-sm)] border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+          {unavailableMsg}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-[var(--radius-sm)] border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      <Card className="p-4">
         {loading && items.length === 0 ? (
-          <div className="space-y-3" aria-label="Loading announcements">
-            {[1, 2, 3].map((k) => (
+          <div className="space-y-2" aria-label="Loading announcements">
+            {[0, 1, 2].map((i) => (
               <div
-                key={k}
-                className="h-14 rounded bg-[var(--bg-surface)] animate-pulse border border-[var(--border-subtle)]"
+                key={i}
+                className="h-14 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] animate-pulse"
               />
             ))}
           </div>
         ) : items.length === 0 ? (
-          <div className="text-xs text-[var(--text-muted)] py-8 text-center">
-            {unreadOnly
-              ? 'No unread announcements.'
-              : category
-                ? 'No announcements in this category.'
-                : 'No announcements yet.'}
-          </div>
+          <p className="py-8 text-center text-xs text-[var(--text-secondary)]">
+            No announcements found.
+          </p>
         ) : (
           <ul className="divide-y divide-[var(--border-subtle)]">
             {items.map((item) => (
@@ -380,28 +497,31 @@ export function AnnouncementsPage({
                     className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
                       item.is_read ? 'bg-transparent' : 'bg-[var(--accent-primary)]'
                     }`}
+                    aria-label={item.is_read ? undefined : 'Unread'}
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {item.is_pinned && (
-                          <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="Pinned" />
-                        )}
-                        <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
-                          {item.title}
-                        </span>
-                      </div>
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">
+                        {item.title}
+                      </span>
                       <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                        {formatAnnouncementDate(item.publish_at)}
+                        {formatAnnouncementDate(item.created_at)}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      {item.is_pinned && <Badge variant="warning">Pinned</Badge>}
-                      {item.is_important && <Badge variant="danger">Important</Badge>}
-                      <Badge variant={getCategoryBadgeVariant(item.category)}>
-                        {ANNOUNCEMENT_CATEGORY_LABELS[item.category]}
-                      </Badge>
-                      <span className="text-[var(--text-muted)]">By {item.creator_name}</span>
+                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2 whitespace-pre-wrap">
+                      {item.body}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                      <span>By {item.creator_name}</span>
+                      {item.attachments.length > 0 && (
+                        <>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Paperclip className="w-3 h-3" />
+                            {item.attachments.length} attachment{item.attachments.length > 1 ? 's' : ''}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -410,16 +530,16 @@ export function AnnouncementsPage({
           </ul>
         )}
 
-        {total > PAGE_SIZE && (
-          <div className="pt-3 flex items-center justify-between border-t border-[var(--border-subtle)] text-xs">
-            <span className="text-[var(--text-muted)]">
+        {totalPages > 1 && (
+          <div className="pt-4 flex items-center justify-between border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
+            <span>
               Page {page} of {totalPages} ({total} total)
             </span>
             <div className="flex items-center gap-2">
               <Button
                 type="button"
-                variant="secondary"
                 size="sm"
+                variant="secondary"
                 disabled={page <= 1 || loading}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
@@ -427,8 +547,8 @@ export function AnnouncementsPage({
               </Button>
               <Button
                 type="button"
-                variant="secondary"
                 size="sm"
+                variant="secondary"
                 disabled={page >= totalPages || loading}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >

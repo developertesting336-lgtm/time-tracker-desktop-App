@@ -1,16 +1,11 @@
 // src/renderer/src/pages/announcements/AnnouncementsDashboardCard.tsx
-// Compact dashboard card showing pinned and latest unread announcements; hides cleanly when empty.
+// Compact dashboard card showing latest announcements with unread dot; hides cleanly when empty.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Megaphone, Pin } from 'lucide-react'
+import { Megaphone } from 'lucide-react'
 import type { DashboardAnnouncementItem } from '../../../../preload/index'
-import { Badge } from '../../components/ui/Badge'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
-import {
-  ANNOUNCEMENT_CATEGORY_LABELS,
-  formatAnnouncementDate,
-  getCategoryBadgeVariant
-} from './announcementUtils'
+import { formatAnnouncementDate } from './announcementUtils'
 
 interface AnnouncementsDashboardCardProps {
   onOpenAnnouncements: () => void
@@ -21,8 +16,7 @@ const POLL_MS = 60_000
 export function AnnouncementsDashboardCard({
   onOpenAnnouncements
 }: AnnouncementsDashboardCardProps): React.ReactElement | null {
-  const [pinned, setPinned] = useState<DashboardAnnouncementItem[]>([])
-  const [unread, setUnread] = useState<DashboardAnnouncementItem[]>([])
+  const [items, setItems] = useState<DashboardAnnouncementItem[]>([])
   const seqRef = useRef(0)
 
   const loadDashboard = useCallback(async () => {
@@ -31,8 +25,7 @@ export function AnnouncementsDashboardCard({
     try {
       const res = await window.api.announcements.dashboard()
       if (seq !== seqRef.current) return
-      setPinned(res.pinned ?? [])
-      setUnread(res.unread ?? [])
+      setItems(res.items ?? [])
     } catch {
       // Hide silently on error to avoid cluttering the employee timer dashboard
     }
@@ -60,17 +53,7 @@ export function AnnouncementsDashboardCard({
     }
   }, [loadDashboard])
 
-  // Merge pinned + unread cleanly without duplicates for compact display
-  const seen = new Set<string>()
-  const combined: DashboardAnnouncementItem[] = []
-  for (const item of [...pinned, ...unread]) {
-    if (!seen.has(item.id)) {
-      seen.add(item.id)
-      combined.push(item)
-    }
-  }
-
-  if (combined.length === 0) {
+  if (items.length === 0) {
     return null
   }
 
@@ -91,7 +74,7 @@ export function AnnouncementsDashboardCard({
       </CardHeader>
       <CardContent className="space-y-2 pt-0">
         <ul className="divide-y divide-[var(--border-subtle)]">
-          {combined.slice(0, 5).map((item) => (
+          {items.slice(0, 5).map((item) => (
             <li key={item.id}>
               <button
                 type="button"
@@ -105,22 +88,13 @@ export function AnnouncementsDashboardCard({
                       aria-label="Unread"
                     />
                   )}
-                  {item.is_pinned && (
-                    <Pin className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="Pinned" />
-                  )}
                   <span className="text-xs font-medium text-[var(--text-primary)] truncate">
                     {item.title}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {item.is_important && <Badge variant="danger">Important</Badge>}
-                  <Badge variant={getCategoryBadgeVariant(item.category)}>
-                    {ANNOUNCEMENT_CATEGORY_LABELS[item.category]}
-                  </Badge>
-                  <span className="text-[11px] text-[var(--text-muted)]">
-                    {formatAnnouncementDate(item.publish_at)}
-                  </span>
-                </div>
+                <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                  {formatAnnouncementDate(item.created_at)}
+                </span>
               </button>
             </li>
           ))}

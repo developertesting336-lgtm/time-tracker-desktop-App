@@ -63,6 +63,8 @@ import {
 
 type AuthRoleOrAnon = 'super_admin' | 'admin' | 'user' | 'unauthenticated'
 const VALID_UUID = '11111111-1111-4111-8111-111111111111'
+const ATT_UUID = '22222222-2222-4222-8222-222222222222'
+const PDF_BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34])
 
 const CHANNEL_ARGS: Record<AnnouncementIpcChannel, unknown[]> = {
   'announcements:list': [{ page: 1, pageSize: 20 }],
@@ -71,15 +73,14 @@ const CHANNEL_ARGS: Record<AnnouncementIpcChannel, unknown[]> = {
   'announcements:dashboard': [],
   'announcements:markRead': [VALID_UUID],
   'announcements:markAllRead': [],
+  'announcements:attachmentUrl': [VALID_UUID, ATT_UUID],
   'announcements:manageList': [{ page: 1, pageSize: 20, scope: 'all' }],
   'announcements:manageGet': [VALID_UUID],
-  'announcements:preview': [{ audience_type: 'everyone' }],
   'announcements:create': [
     {
       title: 'Town Hall',
       body: 'Friday at 4pm.',
-      category: 'event',
-      audience_type: 'everyone'
+      audience_type: 'all'
     }
   ],
   'announcements:update': [VALID_UUID, { title: 'Updated Town Hall' }],
@@ -93,7 +94,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-describe('Announcement Main IPC, validation, logger redaction & socket event', () => {
+describe('Announcement Main IPC, attachment validation, logger redaction & socket event', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockSocketHandlers.clear()
@@ -104,7 +105,7 @@ describe('Announcement Main IPC, validation, logger redaction & socket event', (
       user: { id: 'u-1', role: 'super_admin' }
     })
     mockNetFetch.mockResolvedValue(
-      jsonResponse({ items: [], total: 0, unread_count: 0, audience_size: 1 })
+      jsonResponse({ items: [], total: 0, unread_count: 0 })
     )
   })
 
@@ -148,7 +149,7 @@ describe('Announcement Main IPC, validation, logger redaction & socket event', (
     }
   })
 
-  it('validates UUIDs, page bounds, categories, scope, and title/body limits before HTTP', async () => {
+  it('validates UUIDs, page bounds, scope, title/body, and attachment count/size/type before HTTP', async () => {
     const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
     registerAnnouncementIpcHandlers((ch, fn) => {
       handlers.set(ch, (...args: unknown[]) =>
@@ -157,6 +158,9 @@ describe('Announcement Main IPC, validation, logger redaction & socket event', (
     })
 
     await expect(handlers.get('announcements:get')!('bad-id')).rejects.toThrow(/expected UUID/)
+    await expect(handlers.get('announcements:attachmentUrl')!(VALID_UUID, 'bad-id')).rejects.toThrow(
+      /expected UUID/
+    )
     await expect(handlers.get('announcements:list')!({ page: 0 })).rejects.toThrow(/Invalid page/)
     await expect(handlers.get('announcements:list')!({ pageSize: 51 })).rejects.toThrow(
       /Invalid pageSize/
@@ -167,24 +171,96 @@ describe('Announcement Main IPC, validation, logger redaction & socket event', (
     await expect(
       handlers.get('announcements:create')!({
         title: '   ',
-        body: 'Body',
-        category: 'general',
-        audience_type: 'everyone'
+        body: 'Body'
       })
     ).rejects.toThrow(/Invalid title/)
+
+    // > 3 files rejected before HTTP
     await expect(
       handlers.get('announcements:create')!({
         title: 'Hi',
         body: 'Body',
-        category: 'bad',
-        audience_type: 'everyone'
+        files: [
+          { name: '1.pdf', data: PDF_BYTES },
+          { name: '2.pdf', data: PDF_BYTES },
+          { name: '3.pdf', data: PDF_BYTES },
+          { name: '4.pdf', data: PDF_BYTES }
+        ]
       })
-    ).rejects.toThrow(/Invalid category/)
+    ).rejects.toThrow(/Maximum 3/)
+
+    // > 5 MB file rejected before HTTP
+    await expect(
+      handlers.get('announcements:create')!({
+        title: 'Hi',
+        body: 'Body',
+        files: [{ name: 'big.pdf', data: new Uint8Array(5 * 1024 * 1024 + 1) }]
+      })
+    ).rejects.toThrow(/5 MB/)
+
+    // Unsupported extension rejected before HTTP
+    await expect(
+      handlers.get('announcements:create')!({
+        title: 'Hi',
+        body: 'Body',
+        files: [{ name: 'script.exe', data: PDF_BYTES }]
+      })
+    ).rejects.toThrow(/Unsupported file type/)
+
+    // Spoofed magic bytes rejected before HTTP
+    await expect(
+      handlers.get('announcements:create')!({
+        title: 'Hi',
+        body: 'Body',
+        audience_type: 'all',
+        files: [{ name: 'fake.pdf', data: new Uint8Array([1, 2, 3, 4, 5]) }]
+      })
+    ).rejects.toThrow(/does not match/)
+
+    // Audience rules: super_admin cannot use my_team; users requires non-empty selected_user_ids; update rejects audience
+    mockGetAuthStatus.mockReturnValue({
+      authenticated: true,
+      user: { id: 'u-1', role: 'super_admin' }
+    })
+    await expect(
+      handlers.get('announcements:create')!({
+        title: 'Hi',
+        body: 'Body',
+        audience_type: 'my_team'
+      })
+    ).rejects.toThrow(/only available for admins/)
+
+    await expect(
+      handlers.get('announcements:create')!({
+        title: 'Hi',
+        body: 'Body',
+        audience_type: 'users',
+        selected_user_ids: []
+      })
+    ).rejects.toThrow(/Invalid selected_user_ids/)
+
+    await expect(
+      handlers.get('announcements:update')!(VALID_UUID, {
+        title: 'Updated',
+        audience_type: 'all'
+      })
+    ).rejects.toThrow(/cannot be modified/)
 
     expect(mockNetFetch).not.toHaveBeenCalled()
+
+    // Valid multipart upload sends FormData
+    await handlers.get('announcements:create')!({
+      title: 'With PDF',
+      body: 'See attached',
+      audience_type: 'all',
+      files: [{ name: 'policy.pdf', data: PDF_BYTES }]
+    })
+    expect(mockNetFetch).toHaveBeenCalledTimes(1)
+    const fetchOpts = mockNetFetch.mock.calls[0][1] as RequestInit
+    expect(fetchOpts.body).toBeInstanceOf(FormData)
   })
 
-  it('allows link="announcements" in notificationIpc and broadcasts announcements:changed on announcement_published socket event', async () => {
+  it('broadcasts announcements:changed ONLY for link="announcements", not ordinary Announcement-type notifications', async () => {
     const notifHandlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
     registerNotificationIpcHandlers((ch, fn) => {
       notifHandlers.set(ch, (...args: unknown[]) =>
@@ -204,29 +280,44 @@ describe('Announcement Main IPC, validation, logger redaction & socket event', (
     await startNotificationSocket()
     const handlers = mockSocketHandlers.get('notification:new') ?? []
     expect(handlers.length).toBeGreaterThan(0)
+
+    // Ordinary Announcement-type notification from Notifications form (no announcements link) -> NO announcements:changed
     handlers[0]({
       id: VALID_UUID,
-      type: 'announcement_published',
-      title: 'Policy update',
-      message: 'Policy',
-      link: 'announcements',
+      type: 'announcement',
+      title: 'General Notice',
+      message: 'Body',
+      link: null,
       sender_id: null,
       sender_name: null,
       read_at: null,
       created_at: '2026-12-18T00:00:00Z',
       unread_count: 1
     })
+    expect(mockBroadcastToWindows).not.toHaveBeenCalledWith('announcements:changed')
+
+    // Announcement-link notification -> broadcasts announcements:changed
+    handlers[0]({
+      id: VALID_UUID,
+      type: 'announcement',
+      title: 'New announcement',
+      message: 'Policy update',
+      link: 'announcements',
+      sender_id: null,
+      sender_name: null,
+      read_at: null,
+      created_at: '2026-12-18T00:00:00Z',
+      unread_count: 2
+    })
     expect(mockBroadcastToWindows).toHaveBeenCalledWith('announcements:changed')
   })
 
-  it('redacts title and body keys in logger redactSensitive', () => {
+  it('redacts body key in logger redactSensitive', () => {
     const redacted = redactSensitive({
       title: 'Confidential Title',
-      body: 'Confidential Body',
-      category: 'policy'
+      body: 'Confidential Body'
     }) as Record<string, unknown>
 
     expect(redacted.body).toBe('[REDACTED]')
-    expect(redacted.category).toBe('policy')
   })
 })

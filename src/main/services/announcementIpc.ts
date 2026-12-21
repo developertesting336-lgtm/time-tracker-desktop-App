@@ -1,10 +1,11 @@
 // src/main/services/announcementIpc.ts
-// IPC handler registration and role/input validation for Company Announcements.
+// IPC handler registration and role/input validation for slimmed Company Announcements.
 
 import type { IpcMainInvokeEvent } from 'electron'
+import { getAuthStatus } from '../auth'
 import {
+  type AnnouncementAttachmentUploadInput,
   type AnnouncementAudienceType,
-  type AnnouncementCategory,
   type AnnouncementListQuery,
   type AnnouncementManageQuery,
   type AnnouncementUserRole,
@@ -13,6 +14,7 @@ import {
   assertAnnouncementRole,
   createAnnouncement,
   deleteAnnouncement,
+  getAnnouncementAttachmentUrl,
   getAnnouncementById,
   getAnnouncementDashboard,
   getAnnouncementUnreadCount,
@@ -21,21 +23,15 @@ import {
   listManagedAnnouncements,
   markAllAnnouncementsRead,
   markAnnouncementRead,
-  previewAnnouncementAudience,
   updateAnnouncement
 } from './announcementService'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const ALLOWED_CATEGORIES: readonly AnnouncementCategory[] = [
-  'general',
-  'policy',
-  'event',
-  'hr',
-  'achievement',
-  'maintenance'
-]
-const ALLOWED_AUDIENCES: readonly AnnouncementAudienceType[] = ['everyone', 'my_team', 'selected']
 const ALLOWED_SCOPES = ['mine', 'all'] as const
+const ALLOWED_AUDIENCES: readonly AnnouncementAudienceType[] = ['all', 'my_team', 'users']
+const MAX_ATTACHMENTS = 3
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+const ALLOWED_EXTENSIONS = ['.pdf', '.docx', '.xlsx', '.png', '.jpg', '.jpeg'] as const
 
 const ALL_ANNOUNCEMENT_ROLES: readonly AnnouncementUserRole[] = ['super_admin', 'admin', 'user']
 const ADMIN_ANNOUNCEMENT_ROLES: readonly AnnouncementUserRole[] = ['super_admin', 'admin']
@@ -47,9 +43,9 @@ export const ANNOUNCEMENTS_CHANNEL_ROLES = {
   'announcements:dashboard': ALL_ANNOUNCEMENT_ROLES,
   'announcements:markRead': ALL_ANNOUNCEMENT_ROLES,
   'announcements:markAllRead': ALL_ANNOUNCEMENT_ROLES,
+  'announcements:attachmentUrl': ALL_ANNOUNCEMENT_ROLES,
   'announcements:manageList': ADMIN_ANNOUNCEMENT_ROLES,
   'announcements:manageGet': ADMIN_ANNOUNCEMENT_ROLES,
-  'announcements:preview': ADMIN_ANNOUNCEMENT_ROLES,
   'announcements:create': ADMIN_ANNOUNCEMENT_ROLES,
   'announcements:update': ADMIN_ANNOUNCEMENT_ROLES,
   'announcements:delete': ADMIN_ANNOUNCEMENT_ROLES
@@ -78,16 +74,9 @@ function assertPageSize(value: unknown): number {
   return value
 }
 
-function assertCategory(value: unknown): AnnouncementCategory {
-  if (typeof value !== 'string' || !ALLOWED_CATEGORIES.includes(value as AnnouncementCategory)) {
-    throw new Error('Invalid category')
-  }
-  return value as AnnouncementCategory
-}
-
 function assertAudience(value: unknown): AnnouncementAudienceType {
   if (typeof value !== 'string' || !ALLOWED_AUDIENCES.includes(value as AnnouncementAudienceType)) {
-    throw new Error('Invalid audience_type: must be everyone, my_team, or selected')
+    throw new Error('Invalid audience_type: must be all, my_team, or users')
   }
   return value as AnnouncementAudienceType
 }
@@ -99,12 +88,90 @@ function assertSelectedUserIds(value: unknown): string[] {
   return value.map((id) => assertUuid(id, 'user_id'))
 }
 
-function assertPublishAt(value: unknown): string | null {
-  if (value === null) return null
-  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
-    throw new Error('Invalid publish_at: expected ISO timestamp or null')
+function hasAllowedMagicBytes(ext: string, bytes: Uint8Array): boolean {
+  if (ext === '.pdf') {
+    return (
+      bytes.length >= 5 &&
+      bytes[0] === 0x25 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x44 &&
+      bytes[3] === 0x46 &&
+      bytes[4] === 0x2d
+    )
   }
-  return value
+  if (ext === '.png') {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    )
+  }
+  if (ext === '.jpg' || ext === '.jpeg') {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+  }
+  if (ext === '.docx' || ext === '.xlsx') {
+    return (
+      bytes.length >= 4 &&
+      bytes[0] === 0x50 &&
+      bytes[1] === 0x4b &&
+      bytes[2] === 0x03 &&
+      bytes[3] === 0x04
+    )
+  }
+  return false
+}
+
+function validateFiles(rawFiles: unknown): AnnouncementAttachmentUploadInput[] | undefined {
+  if (rawFiles === undefined) return undefined
+  if (!Array.isArray(rawFiles)) {
+    throw new Error('Invalid files: expected array')
+  }
+  if (rawFiles.length > MAX_ATTACHMENTS) {
+    throw new Error(`Maximum ${MAX_ATTACHMENTS} attachments allowed`)
+  }
+  const validated: AnnouncementAttachmentUploadInput[] = []
+  for (const item of rawFiles) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error('Invalid attachment item')
+    }
+    const obj = item as Record<string, unknown>
+    if (typeof obj.name !== 'string' || obj.name.trim().length === 0) {
+      throw new Error('Attachment name is required')
+    }
+    const cleanName = obj.name.trim()
+    const lower = cleanName.toLowerCase()
+    const matchedExt = ALLOWED_EXTENSIONS.find((ext) => lower.endsWith(ext))
+    if (!matchedExt) {
+      throw new Error('Unsupported file type. Allowed formats: PDF, DOCX, XLSX, PNG, JPG')
+    }
+    let bytes: Uint8Array
+    if (obj.data instanceof Uint8Array) {
+      bytes = obj.data
+    } else if (ArrayBuffer.isView(obj.data)) {
+      bytes = new Uint8Array(obj.data.buffer, obj.data.byteOffset, obj.data.byteLength)
+    } else if (obj.data instanceof ArrayBuffer) {
+      bytes = new Uint8Array(obj.data)
+    } else {
+      throw new Error('Invalid attachment data')
+    }
+    if (bytes.byteLength === 0) {
+      throw new Error('Attachment file cannot be empty')
+    }
+    if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+      throw new Error('Attachment exceeds maximum size of 5 MB')
+    }
+    if (!hasAllowedMagicBytes(matchedExt, bytes)) {
+      throw new Error('Attachment file content does not match allowed format')
+    }
+    validated.push({ name: cleanName, data: bytes })
+  }
+  return validated
 }
 
 function validateListQuery(input: unknown): AnnouncementListQuery {
@@ -116,7 +183,6 @@ function validateListQuery(input: unknown): AnnouncementListQuery {
   const out: AnnouncementListQuery = {}
   if (raw.page !== undefined) out.page = assertPage(raw.page)
   if (raw.pageSize !== undefined) out.pageSize = assertPageSize(raw.pageSize)
-  if (raw.category !== undefined) out.category = assertCategory(raw.category)
   if (raw.unreadOnly !== undefined) {
     if (typeof raw.unreadOnly !== 'boolean') throw new Error('Invalid unreadOnly: expected boolean')
     out.unreadOnly = raw.unreadOnly
@@ -142,23 +208,6 @@ function validateManageQuery(input: unknown): AnnouncementManageQuery {
   return out
 }
 
-function validatePreviewPayload(input: unknown): {
-  audience_type: AnnouncementAudienceType
-  selected_user_ids?: string[]
-} {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new Error('Preview payload is required')
-  }
-  const raw = input as Record<string, unknown>
-  const audience_type = assertAudience(raw.audience_type)
-  const selected_user_ids =
-    audience_type === 'selected' ? assertSelectedUserIds(raw.selected_user_ids) : undefined
-  return {
-    audience_type,
-    ...(selected_user_ids !== undefined ? { selected_user_ids } : {})
-  }
-}
-
 function validateCreatePayload(input: unknown): CreateAnnouncementInput {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Announcement payload is required')
@@ -170,23 +219,22 @@ function validateCreatePayload(input: unknown): CreateAnnouncementInput {
   if (typeof raw.body !== 'string' || raw.body.trim().length === 0 || raw.body.trim().length > 5000) {
     throw new Error('Invalid body: expected 1..5000 characters')
   }
-  const category = assertCategory(raw.category)
-  const audience_type = assertAudience(raw.audience_type)
-  const is_pinned = raw.is_pinned !== undefined ? Boolean(raw.is_pinned) : false
-  const is_important = raw.is_important !== undefined ? Boolean(raw.is_important) : false
+  const audience_type =
+    raw.audience_type !== undefined ? assertAudience(raw.audience_type) : 'all'
+  const role = getAuthStatus().user?.role
+  if (audience_type === 'my_team' && role !== 'admin') {
+    throw new Error('my_team audience is only available for admins')
+  }
   const selected_user_ids =
-    audience_type === 'selected' ? assertSelectedUserIds(raw.selected_user_ids) : undefined
-  const publish_at = raw.publish_at !== undefined ? assertPublishAt(raw.publish_at) : undefined
+    audience_type === 'users' ? assertSelectedUserIds(raw.selected_user_ids) : undefined
+  const files = validateFiles(raw.files)
 
   return {
     title: raw.title.trim(),
     body: raw.body.trim(),
-    category,
-    is_pinned,
-    is_important,
     audience_type,
     ...(selected_user_ids !== undefined ? { selected_user_ids } : {}),
-    ...(publish_at !== undefined ? { publish_at } : {})
+    ...(files !== undefined ? { files } : {})
   }
 }
 
@@ -195,6 +243,9 @@ function validateUpdatePayload(input: unknown): UpdateAnnouncementInput {
     throw new Error('Announcement update payload is required')
   }
   const raw = input as Record<string, unknown>
+  if (raw.audience_type !== undefined || raw.selected_user_ids !== undefined) {
+    throw new Error('Announcement audience cannot be modified after publish')
+  }
   const out: UpdateAnnouncementInput = {}
   if (raw.title !== undefined) {
     if (typeof raw.title !== 'string' || raw.title.trim().length === 0 || raw.title.trim().length > 150) {
@@ -208,19 +259,18 @@ function validateUpdatePayload(input: unknown): UpdateAnnouncementInput {
     }
     out.body = raw.body.trim()
   }
-  if (raw.category !== undefined) out.category = assertCategory(raw.category)
-  if (raw.is_pinned !== undefined) out.is_pinned = Boolean(raw.is_pinned)
-  if (raw.is_important !== undefined) out.is_important = Boolean(raw.is_important)
-  if (raw.audience_type !== undefined) {
-    out.audience_type = assertAudience(raw.audience_type)
-    if (out.audience_type === 'selected') {
-      out.selected_user_ids = assertSelectedUserIds(raw.selected_user_ids)
+  if (raw.keep_attachment_ids !== undefined) {
+    if (!Array.isArray(raw.keep_attachment_ids) || raw.keep_attachment_ids.length > MAX_ATTACHMENTS) {
+      throw new Error(`Invalid keep_attachment_ids: expected 0..${MAX_ATTACHMENTS} UUIDs`)
     }
-  } else if (raw.selected_user_ids !== undefined) {
-    out.selected_user_ids = assertSelectedUserIds(raw.selected_user_ids)
+    out.keep_attachment_ids = raw.keep_attachment_ids.map((id) => assertUuid(id, 'attachment ID'))
   }
-  if (raw.publish_at !== undefined) {
-    out.publish_at = assertPublishAt(raw.publish_at)
+  const files = validateFiles(raw.files)
+  if (files !== undefined) {
+    if ((out.keep_attachment_ids?.length ?? 0) + files.length > MAX_ATTACHMENTS) {
+      throw new Error(`Maximum ${MAX_ATTACHMENTS} attachments allowed`)
+    }
+    out.files = files
   }
   return out
 }
@@ -261,6 +311,17 @@ export function registerAnnouncementIpcHandlers(handleIpc: HandleIpcFn): void {
     return markAllAnnouncementsRead()
   })
 
+  handleIpc(
+    'announcements:attachmentUrl',
+    async (_event, announcementId: unknown, attachmentId: unknown) => {
+      assertAnnouncementRole(ANNOUNCEMENTS_CHANNEL_ROLES['announcements:attachmentUrl'])
+      return getAnnouncementAttachmentUrl(
+        assertUuid(announcementId, 'announcement ID'),
+        assertUuid(attachmentId, 'attachment ID')
+      )
+    }
+  )
+
   handleIpc('announcements:manageList', async (_event, query?: unknown) => {
     assertAnnouncementRole(ANNOUNCEMENTS_CHANNEL_ROLES['announcements:manageList'])
     return listManagedAnnouncements(validateManageQuery(query))
@@ -269,11 +330,6 @@ export function registerAnnouncementIpcHandlers(handleIpc: HandleIpcFn): void {
   handleIpc('announcements:manageGet', async (_event, announcementId: unknown) => {
     assertAnnouncementRole(ANNOUNCEMENTS_CHANNEL_ROLES['announcements:manageGet'])
     return getManagedAnnouncementById(assertUuid(announcementId, 'announcement ID'))
-  })
-
-  handleIpc('announcements:preview', async (_event, input: unknown) => {
-    assertAnnouncementRole(ANNOUNCEMENTS_CHANNEL_ROLES['announcements:preview'])
-    return previewAnnouncementAudience(validatePreviewPayload(input))
   })
 
   handleIpc('announcements:create', async (_event, input: unknown) => {

@@ -1584,51 +1584,56 @@ export interface NotificationRecipientsResponse {
 }
 
 export type AnnouncementUserRole = 'user' | 'admin' | 'super_admin'
-export type AnnouncementCategory =
-  | 'general'
-  | 'policy'
-  | 'event'
-  | 'hr'
-  | 'achievement'
-  | 'maintenance'
-export type AnnouncementAudienceType = 'everyone' | 'my_team' | 'selected'
+export type AnnouncementAudienceType = 'all' | 'my_team' | 'users'
+
+export interface AnnouncementAttachmentItem {
+  id: string
+  file_name: string
+  content_type: string
+  size_bytes: number
+  position: number
+  created_at: string
+}
+
+export interface AnnouncementAttachmentUploadInput {
+  name: string
+  data: Uint8Array
+}
+
+export interface AnnouncementAttachmentUrlResponse {
+  url: string
+  expires_in_seconds: number
+  file_name: string
+  content_type: string
+  size_bytes: number
+}
 
 export interface VisibleAnnouncementListItem {
   id: string
   title: string
   body: string
-  category: AnnouncementCategory
-  is_pinned: boolean
-  is_important: boolean
-  audience_type: AnnouncementAudienceType
-  publish_at: string
   created_by: string | null
   creator_name: string
+  created_at: string
+  updated_at: string
   is_read: boolean
+  attachments: AnnouncementAttachmentItem[]
 }
 
 export interface DashboardAnnouncementItem {
   id: string
   title: string
-  category: AnnouncementCategory
-  is_pinned: boolean
-  is_important: boolean
-  publish_at: string
+  created_at: string
   is_read: boolean
 }
 
 export interface ManageAnnouncementItem {
   id: string
   title: string
-  category: AnnouncementCategory
-  is_pinned: boolean
-  is_important: boolean
   audience_type: AnnouncementAudienceType
   audience_label: string
-  audience_size: number
   read_count: number
-  status: 'scheduled' | 'published'
-  publish_at: string
+  attachment_count: number
   created_by: string | null
   creator_name: string
   creator_role: AnnouncementUserRole | null
@@ -1638,13 +1643,12 @@ export interface ManageAnnouncementItem {
 
 export interface ManageAnnouncementDetail extends ManageAnnouncementItem {
   body: string
-  selected_user_ids: string[]
+  attachments: AnnouncementAttachmentItem[]
 }
 
 export interface AnnouncementListQuery {
   page?: number
   pageSize?: number
-  category?: AnnouncementCategory
   unreadOnly?: boolean
 }
 
@@ -1657,23 +1661,16 @@ export interface AnnouncementManageQuery {
 export interface CreateAnnouncementInput {
   title: string
   body: string
-  category: AnnouncementCategory
-  is_pinned?: boolean
-  is_important?: boolean
   audience_type: AnnouncementAudienceType
   selected_user_ids?: string[]
-  publish_at?: string | null
+  files?: AnnouncementAttachmentUploadInput[]
 }
 
 export interface UpdateAnnouncementInput {
   title?: string
   body?: string
-  category?: AnnouncementCategory
-  is_pinned?: boolean
-  is_important?: boolean
-  audience_type?: AnnouncementAudienceType
-  selected_user_ids?: string[]
-  publish_at?: string | null
+  keep_attachment_ids?: string[]
+  files?: AnnouncementAttachmentUploadInput[]
 }
 
 export type NotificationRendererEvent =
@@ -2061,11 +2058,14 @@ export interface Api {
     get: (announcementId: string) => Promise<{ announcement: VisibleAnnouncementListItem }>
     unreadCount: () => Promise<{ unread_count: number }>
     dashboard: () => Promise<{
-      pinned: DashboardAnnouncementItem[]
-      unread: DashboardAnnouncementItem[]
+      items: DashboardAnnouncementItem[]
     }>
     markRead: (announcementId: string) => Promise<{ read: true }>
     markAllRead: () => Promise<{ marked_count: number }>
+    getAttachmentUrl: (
+      announcementId: string,
+      attachmentId: string
+    ) => Promise<AnnouncementAttachmentUrlResponse>
     manageList: (query?: AnnouncementManageQuery) => Promise<{
       items: ManageAnnouncementItem[]
       total: number
@@ -2073,10 +2073,6 @@ export interface Api {
       pageSize: number
     }>
     manageGet: (announcementId: string) => Promise<{ announcement: ManageAnnouncementDetail }>
-    preview: (input: {
-      audience_type: AnnouncementAudienceType
-      selected_user_ids?: string[]
-    }) => Promise<{ audience_size: number }>
     create: (input: CreateAnnouncementInput) => Promise<{ announcement: ManageAnnouncementDetail }>
     update: (
       announcementId: string,

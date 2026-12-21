@@ -240,8 +240,8 @@ if (!gotSingleInstanceLock) {
     // Content Security Policy header enforcement
     session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
       const csp = is.dev
-        ? "default-src 'self' 'unsafe-inline' http: ws:; script-src 'self' 'unsafe-inline' 'unsafe-eval' http:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://whopmnpdkaajmxnwtfot.supabase.co; connect-src 'self' ws: http: https:;"
-        : "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://whopmnpdkaajmxnwtfot.supabase.co; connect-src 'self';"
+        ? "default-src 'self' 'unsafe-inline' http: ws:; script-src 'self' 'unsafe-inline' 'unsafe-eval' http:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://whopmnpdkaajmxnwtfot.supabase.co; connect-src 'self' ws: http: https:;"
+        : "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://whopmnpdkaajmxnwtfot.supabase.co; connect-src 'self';"
 
       callback({
         responseHeaders: {
