@@ -5,6 +5,7 @@ import type { IpcMainInvokeEvent } from 'electron'
 import {
   type NotificationAudience,
   type NotificationLink,
+  type NotificationSendType,
   type NotificationUserRole,
   type SendNotificationInput,
   assertNotificationRole,
@@ -20,6 +21,7 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ALLOWED_LINKS: readonly NotificationLink[] = ['leave', 'holidays', 'notifications']
 const ALLOWED_AUDIENCES: readonly NotificationAudience[] = ['all', 'my_team', 'users']
+const ALLOWED_SEND_TYPES: readonly NotificationSendType[] = ['general', 'meeting', 'announcement']
 
 const ALL_NOTIFICATION_ROLES: readonly NotificationUserRole[] = ['super_admin', 'admin', 'user']
 const ADMIN_NOTIFICATION_ROLES: readonly NotificationUserRole[] = ['super_admin', 'admin']
@@ -77,6 +79,14 @@ function validateSendPayload(input: unknown): SendNotificationInput {
   }
   const audience = raw.audience as NotificationAudience
 
+  let type: NotificationSendType | undefined
+  if (raw.type !== undefined) {
+    if (typeof raw.type !== 'string' || !ALLOWED_SEND_TYPES.includes(raw.type as NotificationSendType)) {
+      throw new Error('Invalid type: must be general, meeting, or announcement')
+    }
+    type = raw.type as NotificationSendType
+  }
+
   let userIds: string[] | undefined
   if (audience === 'users') {
     if (!Array.isArray(raw.user_ids) || raw.user_ids.length === 0 || raw.user_ids.length > 200) {
@@ -90,6 +100,7 @@ function validateSendPayload(input: unknown): SendNotificationInput {
     message: raw.message.trim(),
     ...(link !== undefined ? { link } : {}),
     audience,
+    ...(type !== undefined ? { type } : {}),
     ...(userIds !== undefined ? { user_ids: userIds } : {})
   }
 }

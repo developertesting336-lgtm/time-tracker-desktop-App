@@ -7,6 +7,7 @@ import { forceRefreshAccessToken, getAccessToken, getAuthStatus, getServerUrl } 
 export type NotificationUserRole = 'user' | 'admin' | 'super_admin'
 export type NotificationLink = 'leave' | 'holidays' | 'notifications'
 export type NotificationAudience = 'all' | 'my_team' | 'users'
+export type NotificationSendType = 'general' | 'meeting' | 'announcement'
 
 export interface NotificationItem {
   id: string
@@ -37,6 +38,7 @@ export interface SendNotificationInput {
   message: string
   link?: NotificationLink | null
   audience: NotificationAudience
+  type?: NotificationSendType
   user_ids?: string[]
 }
 

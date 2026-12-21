@@ -1547,11 +1547,14 @@ export interface NotificationListResponse {
   next_cursor: string | null
 }
 
+export type NotificationSendType = 'general' | 'meeting' | 'announcement'
+
 export interface SendNotificationInput {
   title: string
   message: string
   link?: NotificationLink | null
   audience: NotificationAudience
+  type?: NotificationSendType
   user_ids?: string[]
 }
 

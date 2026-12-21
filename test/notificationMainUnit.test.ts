@@ -203,7 +203,29 @@ describe('Notification Main IPC, role matrix & Socket.IO client', () => {
       })
     ).rejects.toThrow(/1..200/)
 
+    await expect(
+      handlers.get('notifications:send')!({
+        title: 'Hi',
+        message: 'Body',
+        audience: 'all',
+        type: 'unknown_type'
+      })
+    ).rejects.toThrow(/Invalid type/)
+
     expect(mockNetFetch).not.toHaveBeenCalled()
+
+    mockNetFetch.mockImplementation(async () => jsonResponse({ sent_count: 1, excluded_count: 0 }))
+    for (const validType of ['general', 'meeting', 'announcement']) {
+      await expect(
+        handlers.get('notifications:send')!({
+          title: 'Hi',
+          message: 'Body',
+          audience: 'all',
+          type: validType
+        })
+      ).resolves.toBeDefined()
+    }
+    expect(mockNetFetch).toHaveBeenCalledTimes(3)
   })
 
   it('downgrades NotificationApiError 400/404/409 to logWarn without stack and logs 401/500 with logError', async () => {

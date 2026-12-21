@@ -58,3 +58,11 @@ export function formatRelativeNotificationTime(
   const diffDays = Math.floor(diffHr / 24)
   return `${diffDays}d ago`
 }
+
+export function getNotificationTypeBadge(
+  type: string
+): { label: 'Meeting' | 'Announcement'; variant: 'info' | 'warning' } | null {
+  if (type === 'meeting') return { label: 'Meeting', variant: 'info' }
+  if (type === 'announcement') return { label: 'Announcement', variant: 'warning' }
+  return null
+}

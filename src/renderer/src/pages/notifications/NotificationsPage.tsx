@@ -8,7 +8,8 @@ import type {
   NotificationAudience,
   NotificationItem,
   NotificationLink,
-  NotificationRecipientItem
+  NotificationRecipientItem,
+  NotificationSendType
 } from '../../../../preload/index'
 import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import type { NavTab } from '../../components/layout/TopBar'
@@ -18,6 +19,7 @@ import { Card } from '../../components/ui/Card'
 import {
   appendNotificationsById,
   formatRelativeNotificationTime,
+  getNotificationTypeBadge,
   mergeNotificationsById
 } from './notificationUtils'
 
@@ -51,6 +53,7 @@ export function NotificationsPage({
 
   // Send notification form state (admin / super_admin only)
   const [audience, setAudience] = useState<NotificationAudience>('all')
+  const [sendType, setSendType] = useState<NotificationSendType>('general')
   const [myTeamCount, setMyTeamCount] = useState<number | null>(null)
   const [title, setTitle] = useState<string>('')
   const [message, setMessage] = useState<string>('')
@@ -259,6 +262,7 @@ export function NotificationsPage({
         message: cleanMessage,
         link: link || null,
         audience,
+        ...(sendType !== 'general' ? { type: sendType } : {}),
         ...(audience === 'users' ? { user_ids: selectedRecipients.map((r) => r.id) } : {})
       })
       setPreviewConfirmCount(preview.recipient_count)
@@ -280,14 +284,17 @@ export function NotificationsPage({
         message: message.trim(),
         link: link || null,
         audience,
+        ...(sendType !== 'general' ? { type: sendType } : {}),
         ...(audience === 'users' ? { user_ids: selectedRecipients.map((r) => r.id) } : {})
       })
       setPreviewConfirmCount(null)
       setTitle('')
       setMessage('')
       setLink('')
+      setSendType('general')
       setSelectedRecipients([])
       setSuccessMsg(`Notification sent to ${res.sent_count} recipient(s).`)
+      void loadInitial()
     } catch (err) {
       setPreviewConfirmCount(null)
       setErrorMsg(getIpcErrorMessage(err, 'Failed to send notification'))
@@ -360,7 +367,20 @@ export function NotificationsPage({
           </div>
 
           <form onSubmit={(e) => void handlePreviewSend(e)} className="space-y-3 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[var(--text-secondary)] mb-1">Type</label>
+                <select
+                  aria-label="Notification type"
+                  value={sendType}
+                  onChange={(e) => setSendType(e.target.value as NotificationSendType)}
+                  className="w-full h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)]"
+                >
+                  <option value="general">General</option>
+                  <option value="meeting">Meeting</option>
+                  <option value="announcement">Announcement</option>
+                </select>
+              </div>
               <div>
                 <label className="block text-[var(--text-secondary)] mb-1">Audience</label>
                 <select
@@ -507,7 +527,10 @@ export function NotificationsPage({
           </p>
         ) : (
           <ul className="divide-y divide-[var(--border-subtle)]">
-            {items.map((item) => (
+            {items.map((item) => {
+              const typeBadge = getNotificationTypeBadge(item.type)
+              const isSentByYou = item.sender_id !== null && item.sender_id === currentUserId
+              return (
               <li key={item.id}>
                 <button
                   type="button"
@@ -521,22 +544,30 @@ export function NotificationsPage({
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--text-primary)]">
-                        {item.title}
-                      </span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          {item.title}
+                        </span>
+                        {typeBadge && <Badge variant={typeBadge.variant}>{typeBadge.label}</Badge>}
+                      </div>
                       <span className="text-[11px] text-[var(--text-muted)] shrink-0">
                         {formatRelativeNotificationTime(item.created_at)}
                       </span>
                     </div>
                     <p className="text-xs text-[var(--text-secondary)]">{item.message}</p>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                      {item.sender_name && <span>Sent by {item.sender_name}</span>}
+                      {isSentByYou ? (
+                        <span>Sent by you</span>
+                      ) : (
+                        item.sender_name && <span>Sent by {item.sender_name}</span>
+                      )}
                       {item.link && <Badge variant="neutral">{item.link}</Badge>}
                     </div>
                   </div>
                 </button>
               </li>
-            ))}
+              )
+            })}
           </ul>
         )}
 

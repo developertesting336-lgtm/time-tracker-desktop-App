@@ -9,6 +9,7 @@ import type { NavTab } from '../../components/layout/TopBar'
 import {
   formatRelativeNotificationTime,
   formatUnreadBadge,
+  getNotificationTypeBadge,
   mergeNotificationsById
 } from './notificationUtils'
 
@@ -267,7 +268,9 @@ export function NotificationBell({
                 No notifications yet.
               </div>
             ) : (
-              items.map((item) => (
+              items.map((item) => {
+                const typeBadge = getNotificationTypeBadge(item.type)
+                return (
                 <button
                   key={item.id}
                   type="button"
@@ -281,9 +284,22 @@ export function NotificationBell({
                   />
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                        {item.title}
-                      </span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {item.title}
+                        </span>
+                        {typeBadge && (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium border ${
+                              typeBadge.variant === 'info'
+                                ? 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            }`}
+                          >
+                            {typeBadge.label}
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[10px] text-[var(--text-muted)] shrink-0">
                         {formatRelativeNotificationTime(item.created_at)}
                       </span>
@@ -291,14 +307,19 @@ export function NotificationBell({
                     <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
                       {item.message}
                     </p>
-                    {item.sender_name && (
-                      <div className="text-[10px] text-[var(--text-muted)]">
-                        Sent by {item.sender_name}
-                      </div>
+                    {item.sender_id !== null && item.sender_id === userId ? (
+                      <div className="text-[10px] text-[var(--text-muted)]">Sent by you</div>
+                    ) : (
+                      item.sender_name && (
+                        <div className="text-[10px] text-[var(--text-muted)]">
+                          Sent by {item.sender_name}
+                        </div>
+                      )
                     )}
                   </div>
                 </button>
-              ))
+                )
+              })
             )}
           </div>
 

@@ -306,4 +306,94 @@ describe('Notifications UI components', () => {
     )
     expect(screen.queryByRole('option', { name: /my team/i })).toBeNull()
   })
+
+  it('renders Meeting and Announcement badges, hides badge for General and unknown types, and sends selected type', async () => {
+    mockList.mockResolvedValue({
+      items: [
+        makeItem({ id: ID_1, title: 'Standup', type: 'meeting' }),
+        makeItem({ id: ID_2, title: 'Policy', type: 'announcement' }),
+        makeItem({ id: ID_3, title: 'Ping', type: 'custom_message' }),
+        makeItem({
+          id: '44444444-4444-4444-8444-444444444444',
+          title: 'Future Item',
+          type: 'future_unknown_type'
+        })
+      ],
+      next_cursor: null
+    })
+
+    // Bell dropdown badges
+    const bell = render(<NotificationBell authStatus={adminAuth} onSelectTab={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }))
+    await waitFor(() => expect(screen.getByText('Standup')).toBeTruthy())
+    expect(screen.getByText('Meeting')).toBeTruthy()
+    expect(screen.getByText('Announcement')).toBeTruthy()
+    expect(screen.getByText('Ping')).toBeTruthy()
+    expect(screen.getByText('Future Item')).toBeTruthy()
+    expect(screen.queryByText('General')).toBeNull()
+    bell.unmount()
+
+    // NotificationsPage badges + Type selector defaults to general and sends meeting
+    render(
+      <NotificationsPage authStatus={adminAuth} currentUserId="admin-1" onSelectTab={vi.fn()} />
+    )
+    await waitFor(() => expect(screen.getByText('Standup')).toBeTruthy())
+    const typeSelect = screen.getByLabelText('Notification type') as HTMLSelectElement
+    expect(typeSelect.value).toBe('general')
+
+    fireEvent.change(typeSelect, { target: { value: 'meeting' } })
+    fireEvent.change(screen.getByPlaceholderText(/Title/i), { target: { value: 'Sync' } })
+    fireEvent.change(screen.getByLabelText('Notification message'), {
+      target: { value: 'Join at 3pm.' }
+    })
+    fireEvent.click(screen.getByRole('button', { name: /send notification/i }))
+    await waitFor(() => expect(screen.getByText(/This will notify 27 people\./i)).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm$/i }))
+    await waitFor(() => {
+      expect(mockSend).toHaveBeenCalledWith({
+        title: 'Sync',
+        message: 'Join at 3pm.',
+        link: null,
+        audience: 'all',
+        type: 'meeting'
+      })
+    })
+  })
+
+  it('shows "Sent by you" label when item.sender_id matches current user and has no Sent tab', async () => {
+    mockList.mockResolvedValue({
+      items: [
+        makeItem({
+          id: ID_1,
+          title: 'My Broadcast',
+          sender_id: 'admin-1',
+          sender_name: 'Admin One',
+          read_at: new Date().toISOString()
+        }),
+        makeItem({
+          id: ID_2,
+          title: 'Other Broadcast',
+          sender_id: USER_A,
+          sender_name: 'Alice Admin',
+          read_at: null
+        })
+      ],
+      next_cursor: null
+    })
+
+    const bell = render(<NotificationBell authStatus={adminAuth} onSelectTab={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }))
+    await waitFor(() => expect(screen.getByText('My Broadcast')).toBeTruthy())
+    expect(screen.getByText('Sent by you')).toBeTruthy()
+    expect(screen.getByText('Sent by Alice Admin')).toBeTruthy()
+    bell.unmount()
+
+    render(
+      <NotificationsPage authStatus={adminAuth} currentUserId="admin-1" onSelectTab={vi.fn()} />
+    )
+    await waitFor(() => expect(screen.getByText('My Broadcast')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'Sent' })).toBeNull()
+    expect(screen.getByText('Sent by you')).toBeTruthy()
+    expect(screen.getByText('Sent by Alice Admin')).toBeTruthy()
+  })
 })
