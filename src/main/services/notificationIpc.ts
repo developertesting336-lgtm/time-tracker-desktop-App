@@ -23,7 +23,8 @@ const ALLOWED_LINKS: readonly NotificationLink[] = [
   'leave',
   'holidays',
   'notifications',
-  'announcements'
+  'announcements',
+  'meetings'
 ]
 const ALLOWED_AUDIENCES: readonly NotificationAudience[] = ['all', 'my_team', 'users']
 const ALLOWED_SEND_TYPES: readonly NotificationSendType[] = ['general', 'meeting', 'announcement']
@@ -69,7 +70,7 @@ function validateSendPayload(input: unknown): SendNotificationInput {
   let link: NotificationLink | null | undefined = undefined
   if (raw.link !== undefined && raw.link !== null) {
     if (typeof raw.link !== 'string' || !ALLOWED_LINKS.includes(raw.link as NotificationLink)) {
-      throw new Error('Invalid link: must be one of leave, holidays, notifications, announcements')
+      throw new Error('Invalid link: must be one of leave, holidays, notifications, announcements, meetings')
     }
     link = raw.link as NotificationLink
   } else if (raw.link === null) {
@@ -139,10 +140,19 @@ export function registerNotificationIpcHandlers(handleIpc: HandleIpcFn): void {
     if (q.unread_only !== undefined && typeof q.unread_only !== 'boolean') {
       throw new Error('Invalid unread_only: expected boolean')
     }
+    let search: string | undefined
+    if (q.search !== undefined) {
+      if (typeof q.search !== 'string' || q.search.trim().length > 100) {
+        throw new Error('Invalid search: max 100 characters')
+      }
+      const trimmed = q.search.trim()
+      if (trimmed.length > 0) search = trimmed
+    }
     return listNotifications({
       limit,
       cursor,
-      unread_only: q.unread_only as boolean | undefined
+      unread_only: q.unread_only as boolean | undefined,
+      search
     })
   })
 

@@ -169,6 +169,9 @@ describe('Announcement Main IPC, attachment validation, logger redaction & socke
       /Invalid scope/
     )
     await expect(
+      handlers.get('announcements:list')!({ search: 'a'.repeat(101) })
+    ).rejects.toThrow(/max 100/)
+    await expect(
       handlers.get('announcements:create')!({
         title: '   ',
         body: 'Body'

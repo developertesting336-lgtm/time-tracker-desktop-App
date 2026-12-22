@@ -71,6 +71,7 @@ export interface AnnouncementListQuery {
   page?: number
   pageSize?: number
   unreadOnly?: boolean
+  search?: string
 }
 
 export interface AnnouncementManageQuery {
@@ -216,6 +217,7 @@ export async function listAnnouncements(query: AnnouncementListQuery = {}): Prom
   if (query.page !== undefined) params.set('page', String(query.page))
   if (query.pageSize !== undefined) params.set('pageSize', String(query.pageSize))
   if (query.unreadOnly !== undefined) params.set('unreadOnly', query.unreadOnly ? 'true' : 'false')
+  if (query.search && query.search.trim().length > 0) params.set('search', query.search.trim())
   const qs = params.toString()
   return fetchAnnouncementApi(`/announcements${qs ? `?${qs}` : ''}`)
 }

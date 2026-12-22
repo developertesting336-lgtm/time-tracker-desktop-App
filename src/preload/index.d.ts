@@ -1518,7 +1518,7 @@ export interface LeaveYearBalanceImpact {
 }
 
 export type NotificationUserRole = 'user' | 'admin' | 'super_admin'
-export type NotificationLink = 'leave' | 'holidays' | 'notifications' | 'announcements'
+export type NotificationLink = 'leave' | 'holidays' | 'notifications' | 'announcements' | 'meetings'
 export type NotificationAudience = 'all' | 'my_team' | 'users'
 
 export interface NotificationItem {
@@ -1538,6 +1538,7 @@ export interface NotificationListQuery {
   limit?: number
   cursor?: string
   unread_only?: boolean
+  search?: string
 }
 
 export interface NotificationListResponse {
@@ -1650,6 +1651,7 @@ export interface AnnouncementListQuery {
   page?: number
   pageSize?: number
   unreadOnly?: boolean
+  search?: string
 }
 
 export interface AnnouncementManageQuery {
@@ -1672,6 +1674,64 @@ export interface UpdateAnnouncementInput {
   keep_attachment_ids?: string[]
   files?: AnnouncementAttachmentUploadInput[]
 }
+
+export type MeetingAudienceType = 'all' | 'my_team' | 'users'
+export type MeetingStatus = 'scheduled' | 'cancelled'
+
+export interface MeetingListItem {
+  id: string
+  title: string
+  description: string
+  start_at: string
+  end_at: string
+  audience_type: MeetingAudienceType
+  audience_label: string
+  status: MeetingStatus
+  created_by: string
+  organizer_name: string
+  can_join: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface MeetingDetailItem extends MeetingListItem {}
+
+export interface ManagedMeetingDetail extends MeetingDetailItem {
+  meet_url: string
+  selected_user_ids: string[]
+}
+
+export interface MeetingListQuery {
+  tab?: 'upcoming' | 'past'
+  page?: number
+  pageSize?: number
+  search?: string
+}
+
+export interface CreateMeetingInput {
+  title: string
+  description?: string
+  start_at: string
+  end_at: string
+  audience_type: MeetingAudienceType
+  selected_user_ids?: string[]
+}
+
+export interface UpdateMeetingInput {
+  title?: string
+  description?: string
+  start_at?: string
+  end_at?: string
+}
+
+export type JoinMeetingResult =
+  | { opened: true }
+  | {
+      opened: false
+      error: 'not_open_yet' | 'meeting_ended' | 'cancelled'
+      opens_at?: string
+      server_now?: string
+    }
 
 export type NotificationRendererEvent =
   | {
@@ -2079,6 +2139,29 @@ export interface Api {
       input: UpdateAnnouncementInput
     ) => Promise<{ announcement: ManageAnnouncementDetail }>
     delete: (announcementId: string) => Promise<{ deleted: true }>
+    onChanged: (callback: () => void) => () => void
+  }
+
+  meetings: {
+    list: (query?: MeetingListQuery) => Promise<{
+      items: MeetingListItem[]
+      total: number
+      page: number
+      pageSize: number
+      server_now: string
+    }>
+    get: (meetingId: string) => Promise<{ meeting: MeetingDetailItem; server_now: string }>
+    manageGet: (meetingId: string) => Promise<{ meeting: ManagedMeetingDetail; server_now: string }>
+    create: (
+      input: CreateMeetingInput
+    ) => Promise<{ meeting: ManagedMeetingDetail; server_now: string }>
+    update: (
+      meetingId: string,
+      input: UpdateMeetingInput
+    ) => Promise<{ meeting: ManagedMeetingDetail; server_now: string }>
+    cancel: (meetingId: string) => Promise<{ cancelled: true }>
+    delete: (meetingId: string) => Promise<{ deleted: true }>
+    join: (meetingId: string) => Promise<JoinMeetingResult>
     onChanged: (callback: () => void) => () => void
   }
 

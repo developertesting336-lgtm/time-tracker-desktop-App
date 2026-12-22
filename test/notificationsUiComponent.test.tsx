@@ -396,4 +396,53 @@ describe('Notifications UI components', () => {
     expect(screen.getByText('Sent by you')).toBeTruthy()
     expect(screen.getByText('Sent by Alice Admin')).toBeTruthy()
   })
+
+  it('NotificationsPage debounces search, combines with unread filter, clears with (x), and distinguishes search empty state', async () => {
+    vi.useFakeTimers()
+    mockList
+      .mockResolvedValueOnce({ items: [makeItem({ id: ID_1, title: 'Policy' })], next_cursor: null })
+      .mockResolvedValueOnce({ items: [], next_cursor: null })
+      .mockResolvedValueOnce({ items: [], next_cursor: null })
+
+    render(
+      <NotificationsPage authStatus={adminAuth} currentUserId="admin-1" onSelectTab={vi.fn()} />
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(screen.getByLabelText('Search notifications'), {
+      target: { value: 'missingterm' }
+    })
+    // Debounce: not called immediately
+    expect(mockList).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenLastCalledWith({
+      limit: 20,
+      unread_only: false,
+      search: 'missingterm'
+    })
+    expect(screen.getByText('No results for "missingterm".')).toBeTruthy()
+
+    // Clear (x) button resets search and shows normal empty state
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenLastCalledWith({
+      limit: 20,
+      unread_only: false
+    })
+    expect(screen.getByText('No notifications found.')).toBeTruthy()
+  })
 })

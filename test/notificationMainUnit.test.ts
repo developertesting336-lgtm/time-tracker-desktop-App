@@ -349,4 +349,24 @@ describe('Notification Main IPC, role matrix & Socket.IO client', () => {
       payload: { connected: false }
     })
   })
+
+  it('validates search length <= 100 on notifications:list before HTTP and passes trimmed search query', async () => {
+    const handlers = new Map<string, (...args: unknown[]) => Promise<unknown>>()
+    registerNotificationIpcHandlers((ch, fn) => {
+      handlers.set(ch, (...args: unknown[]) =>
+        fn({} as Electron.IpcMainInvokeEvent, ...args)
+      )
+    })
+
+    await expect(
+      handlers.get('notifications:list')!({ search: 'a'.repeat(101) })
+    ).rejects.toThrow(/max 100/)
+    expect(mockNetFetch).not.toHaveBeenCalled()
+
+    await handlers.get('notifications:list')!({ limit: 20, search: '  bonus  ' })
+    expect(mockNetFetch).toHaveBeenCalledWith(
+      'http://localhost:3001/api/notifications?limit=20&search=bonus',
+      expect.any(Object)
+    )
+  })
 })

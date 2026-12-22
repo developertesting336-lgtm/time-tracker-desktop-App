@@ -126,6 +126,9 @@ export async function startNotificationSocket(): Promise<void> {
     if (payload && payload.link === 'announcements') {
       broadcastToWindows('announcements:changed')
     }
+    if (payload && payload.link === 'meetings') {
+      broadcastToWindows('meetings:changed')
+    }
   })
 
   client.on('notification:read_all', (payload: { unread_count: number }) => {

@@ -633,4 +633,59 @@ describe('Announcements UI components (slim + attachments)', () => {
       })
     })
   })
+
+  it('AnnouncementsPage debounces search, resets page on search change, clears with (x), shows search empty state, and uses shared Pagination', async () => {
+    vi.useFakeTimers()
+    mockList
+      .mockResolvedValueOnce({ items: [makeVisible({ id: ANN_1, title: 'Page 1 Item' })], total: 25, page: 1, pageSize: 20 })
+      .mockResolvedValueOnce({ items: [makeVisible({ id: ANN_2, title: 'Page 2 Item' })], total: 25, page: 2, pageSize: 20 })
+      .mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 })
+      .mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 })
+      .mockResolvedValueOnce({ items: [], total: 0, page: 1, pageSize: 20 })
+
+    render(<AnnouncementsPage currentUserId="u-1" />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(screen.getByText('Page 1 Item')).toBeTruthy()
+    expect(screen.getByText(/Page 1 of 2/i)).toBeTruthy()
+
+    // Navigate to page 2 using shared Pagination component
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenLastCalledWith({ page: 2, pageSize: 20, unreadOnly: false })
+
+    // Search resets page back to 1 after debounce
+    fireEvent.change(screen.getByLabelText('Search announcements'), {
+      target: { value: 'nomatch' }
+    })
+    expect(mockList).toHaveBeenCalledTimes(2)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenLastCalledWith({
+      page: 1,
+      pageSize: 20,
+      unreadOnly: false,
+      search: 'nomatch'
+    })
+    expect(screen.getByText('No results for "nomatch".')).toBeTruthy()
+
+    // Clear (x) resets search and shows normal empty state
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(260)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(mockList).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, unreadOnly: false })
+    expect(screen.getByText('No announcements found.')).toBeTruthy()
+    vi.useRealTimers()
+  })
 })

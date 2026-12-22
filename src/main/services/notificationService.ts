@@ -5,7 +5,7 @@ import { net } from 'electron'
 import { forceRefreshAccessToken, getAccessToken, getAuthStatus, getServerUrl } from '../auth'
 
 export type NotificationUserRole = 'user' | 'admin' | 'super_admin'
-export type NotificationLink = 'leave' | 'holidays' | 'notifications' | 'announcements'
+export type NotificationLink = 'leave' | 'holidays' | 'notifications' | 'announcements' | 'meetings'
 export type NotificationAudience = 'all' | 'my_team' | 'users'
 export type NotificationSendType = 'general' | 'meeting' | 'announcement'
 
@@ -26,6 +26,7 @@ export interface NotificationListQuery {
   limit?: number
   cursor?: string
   unread_only?: boolean
+  search?: string
 }
 
 export interface NotificationListResponse {
@@ -151,6 +152,7 @@ export async function listNotifications(
   if (typeof query.limit === 'number') qs.set('limit', String(query.limit))
   if (query.cursor) qs.set('cursor', query.cursor)
   if (query.unread_only === true) qs.set('unread_only', 'true')
+  if (query.search && query.search.trim().length > 0) qs.set('search', query.search.trim())
   const suffix = qs.toString() ? `?${qs.toString()}` : ''
   return fetchNotificationApi<NotificationListResponse>('GET', `/api/notifications${suffix}`)
 }

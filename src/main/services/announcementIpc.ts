@@ -187,6 +187,13 @@ function validateListQuery(input: unknown): AnnouncementListQuery {
     if (typeof raw.unreadOnly !== 'boolean') throw new Error('Invalid unreadOnly: expected boolean')
     out.unreadOnly = raw.unreadOnly
   }
+  if (raw.search !== undefined) {
+    if (typeof raw.search !== 'string' || raw.search.trim().length > 100) {
+      throw new Error('Invalid search: max 100 characters')
+    }
+    const trimmed = raw.search.trim()
+    if (trimmed.length > 0) out.search = trimmed
+  }
   return out
 }
 

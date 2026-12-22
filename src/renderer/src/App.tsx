@@ -26,6 +26,8 @@ import { MyTasksPage } from './pages/MyTasksPage'
 import { HolidayYearView } from './pages/holidays/HolidayYearView'
 import { AnnouncementsPage } from './pages/announcements/AnnouncementsPage'
 import { AnnouncementsAdminView } from './pages/announcements/AnnouncementsAdminView'
+import { MeetingsPage } from './pages/meetings/MeetingsPage'
+import { MeetingsAdminView } from './pages/meetings/MeetingsAdminView'
 import { NotificationsPage } from './pages/notifications/NotificationsPage'
 import { LeavePage } from './pages/leave/LeavePage'
 import { LeaveAdminView } from './pages/leave/LeaveAdminView'
@@ -47,6 +49,7 @@ type AdminSubSection =
   | 'tasks'
   | 'leave'
   | 'announcements'
+  | 'meetings'
   | 'attendance'
   | 'analytics'
   | 'ask_ai'
@@ -59,6 +62,7 @@ const SHARED_ADMIN_TABS: Array<{ id: Exclude<AdminSubSection, 'overview'>; label
   { id: 'tasks', label: 'Tasks' },
   { id: 'leave', label: 'Leave & Holidays' },
   { id: 'announcements', label: 'Announcements' },
+  { id: 'meetings', label: 'Meetings' },
   { id: 'attendance', label: 'Attendance', attendanceOnly: true },
   { id: 'analytics', label: 'Analytics', attendanceOnly: true },
   { id: 'ask_ai', label: 'Ask AI', attendanceOnly: true },
@@ -756,6 +760,7 @@ function App(): React.JSX.Element {
     ((currentTab === 'leave' ||
       currentTab === 'holidays' ||
       currentTab === 'announcements' ||
+      currentTab === 'meetings' ||
       currentTab === 'notifications') &&
       !authStatus.authenticated)
       ? 'dashboard'
@@ -774,6 +779,8 @@ function App(): React.JSX.Element {
         return <LeaveAdminView authStatus={authStatus} />
       case 'announcements':
         return <AnnouncementsAdminView authStatus={authStatus} />
+      case 'meetings':
+        return <MeetingsAdminView authStatus={authStatus} />
       case 'attendance':
         return canViewAttendance ? <AttendanceView /> : null
       case 'analytics':
@@ -847,6 +854,14 @@ function App(): React.JSX.Element {
           key={authStatus.user?.id ?? 'anon'}
           currentUserId={authStatus.user?.id ?? ''}
           onUnreadCountChanged={() => void refreshAnnouncementUnreadCount()}
+        />
+      )}
+
+      {effectiveTab === 'meetings' && (
+        <MeetingsPage
+          key={authStatus.user?.id ?? 'anon'}
+          currentUserId={authStatus.user?.id ?? ''}
+          userRole={authStatus.user?.role as 'user' | 'admin' | 'super_admin' | undefined}
         />
       )}
 

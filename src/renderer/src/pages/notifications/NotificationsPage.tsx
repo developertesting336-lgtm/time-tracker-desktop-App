@@ -2,7 +2,7 @@
 // Full Notifications inbox page + admin/super_admin Send Notification form (roles: user, admin, super_admin).
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, CheckCheck, Send, WifiOff, X } from 'lucide-react'
+import { Bell, CheckCheck, Search, Send, WifiOff, X } from 'lucide-react'
 import type {
   AuthStatus,
   NotificationAudience,
@@ -16,6 +16,7 @@ import type { NavTab } from '../../components/layout/TopBar'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
+import { useDebouncedValue } from '../dashboard/teamUtils'
 import {
   appendNotificationsById,
   formatRelativeNotificationTime,
@@ -46,6 +47,9 @@ export function NotificationsPage({
   const [items, setItems] = useState<NotificationItem[]>([])
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [unreadOnly, setUnreadOnly] = useState<boolean>(false)
+  const [searchInput, setSearchInput] = useState<string>('')
+  const debouncedSearch = useDebouncedValue(searchInput, 250)
+  const trimmedSearch = debouncedSearch.trim()
   const [loading, setLoading] = useState<boolean>(false)
   const [loadingMore, setLoadingMore] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -75,7 +79,8 @@ export function NotificationsPage({
     try {
       const res = await window.api.notifications.list({
         limit: PAGE_LIMIT,
-        unread_only: unreadOnly
+        unread_only: unreadOnly,
+        ...(trimmedSearch ? { search: trimmedSearch } : {})
       })
       if (seq !== listSeqRef.current) return
       setItems(res.items)
@@ -88,7 +93,7 @@ export function NotificationsPage({
         setLoading(false)
       }
     }
-  }, [isOnline, unreadOnly])
+  }, [isOnline, unreadOnly, trimmedSearch])
 
   const handleLoadMore = async (): Promise<void> => {
     if (!isOnline || !nextCursor || loadingMore || !window.api?.notifications?.list) return
@@ -98,7 +103,8 @@ export function NotificationsPage({
       const res = await window.api.notifications.list({
         limit: PAGE_LIMIT,
         cursor: nextCursor,
-        unread_only: unreadOnly
+        unread_only: unreadOnly,
+        ...(trimmedSearch ? { search: trimmedSearch } : {})
       })
       setItems((prev) => appendNotificationsById(prev, res.items))
       setNextCursor(res.next_cursor)
@@ -130,6 +136,7 @@ export function NotificationsPage({
         pickerSeqRef.current += 1
         setItems([])
         setNextCursor(null)
+        setSearchInput('')
         setTitle('')
         setMessage('')
         setLink('')
@@ -222,8 +229,15 @@ export function NotificationsPage({
         // ignore
       }
     }
-    if (item.link) {
-      onSelectTab(item.link)
+    const knownTabs: readonly string[] = [
+      'leave',
+      'holidays',
+      'notifications',
+      'announcements',
+      'meetings'
+    ]
+    if (item.link && knownTabs.includes(item.link)) {
+      onSelectTab(item.link as NavTab)
     }
   }
 
@@ -311,7 +325,35 @@ export function NotificationsPage({
           <Bell className="w-5 h-5 text-[var(--accent-primary)]" />
           <h1 className="text-lg font-semibold text-[var(--text-primary)]">Notifications</h1>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              aria-label="Search notifications"
+              value={searchInput}
+              maxLength={100}
+              onChange={(e) => {
+                setSearchInput(e.target.value)
+                setNextCursor(null)
+              }}
+              placeholder="Search notifications..."
+              className="h-8 w-48 sm:w-60 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-7 text-xs text-[var(--text-primary)]"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchInput('')
+                  setNextCursor(null)
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer">
             <input
               type="checkbox"
@@ -524,7 +566,7 @@ export function NotificationsPage({
           </div>
         ) : items.length === 0 ? (
           <p className="py-6 text-center text-xs text-[var(--text-secondary)]">
-            No notifications found.
+            {trimmedSearch ? `No results for "${trimmedSearch}".` : 'No notifications found.'}
           </p>
         ) : (
           <ul className="divide-y divide-[var(--border-subtle)]">

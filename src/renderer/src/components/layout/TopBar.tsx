@@ -10,6 +10,7 @@ export type NavTab =
   | 'leave'
   | 'holidays'
   | 'announcements'
+  | 'meetings'
   | 'notifications'
   | 'account'
   | 'admin'
@@ -71,6 +72,7 @@ export function TopBar({
     ...(authStatus?.authenticated
       ? [{ id: 'announcements' as const, label: 'Announcements' }]
       : []),
+    ...(authStatus?.authenticated ? [{ id: 'meetings' as const, label: 'Meetings' }] : []),
     ...(authStatus?.authenticated ? [{ id: 'notifications' as const, label: 'Notifications' }] : []),
     { id: 'account', label: 'Account' },
     ...(canAccessAdmin ? [{ id: 'admin' as const, label: 'Admin Panel' }] : []),

@@ -2,7 +2,7 @@
 // Reader Announcements page (all roles): newest-first list, unread filter, detail view, attachments, read tracking.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, CheckCheck, Download, Megaphone, Paperclip, WifiOff, X } from 'lucide-react'
+import { ArrowLeft, CheckCheck, Download, Megaphone, Paperclip, Search, WifiOff, X } from 'lucide-react'
 import type {
   AnnouncementAttachmentItem,
   VisibleAnnouncementListItem
@@ -10,6 +10,8 @@ import type {
 import { getIpcErrorMessage } from '../../../../shared/ipcErrorUtils'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
+import { Pagination } from '../../components/ui/Pagination'
+import { useDebouncedValue } from '../dashboard/teamUtils'
 import { formatAnnouncementDate, formatAttachmentSize, isImageAttachment } from './announcementUtils'
 
 interface AnnouncementsPageProps {
@@ -32,6 +34,9 @@ export function AnnouncementsPage({
     typeof navigator !== 'undefined' ? navigator.onLine : true
   )
   const [unreadOnly, setUnreadOnly] = useState<boolean>(false)
+  const [searchInput, setSearchInput] = useState<string>('')
+  const debouncedSearch = useDebouncedValue(searchInput, 250)
+  const trimmedSearch = debouncedSearch.trim()
   const [page, setPage] = useState<number>(1)
 
   const [items, setItems] = useState<VisibleAnnouncementListItem[]>([])
@@ -62,7 +67,8 @@ export function AnnouncementsPage({
       const res = await window.api.announcements.list({
         page,
         pageSize: PAGE_SIZE,
-        unreadOnly
+        unreadOnly,
+        ...(trimmedSearch ? { search: trimmedSearch } : {})
       })
       if (seq !== listSeqRef.current) return
       const maxPage = Math.max(1, Math.ceil(res.total / PAGE_SIZE))
@@ -80,7 +86,7 @@ export function AnnouncementsPage({
         setLoading(false)
       }
     }
-  }, [isOnline, page, unreadOnly])
+  }, [isOnline, page, unreadOnly, trimmedSearch])
 
   const openDetail = useCallback(
     async (item: VisibleAnnouncementListItem): Promise<void> => {
@@ -235,6 +241,7 @@ export function AnnouncementsPage({
         setSelectedItem(null)
         setPage(1)
         setUnreadOnly(false)
+        setSearchInput('')
         setErrorMsg(null)
         setUnavailableMsg(null)
       }, 0)
@@ -283,8 +290,6 @@ export function AnnouncementsPage({
       setMarkingAll(false)
     }
   }
-
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   if (selectedItem) {
     return (
@@ -419,7 +424,35 @@ export function AnnouncementsPage({
           <Megaphone className="w-5 h-5 text-[var(--accent-primary)]" />
           <h1 className="text-lg font-semibold text-[var(--text-primary)]">Announcements</h1>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              aria-label="Search announcements"
+              value={searchInput}
+              maxLength={100}
+              onChange={(e) => {
+                setSearchInput(e.target.value)
+                setPage(1)
+              }}
+              placeholder="Search announcements..."
+              className="h-8 w-48 sm:w-60 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-7 text-xs text-[var(--text-primary)]"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchInput('')
+                  setPage(1)
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           <label className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer">
             <input
               type="checkbox"
@@ -482,7 +515,7 @@ export function AnnouncementsPage({
           </div>
         ) : items.length === 0 ? (
           <p className="py-8 text-center text-xs text-[var(--text-secondary)]">
-            No announcements found.
+            {trimmedSearch ? `No results for "${trimmedSearch}".` : 'No announcements found.'}
           </p>
         ) : (
           <ul className="divide-y divide-[var(--border-subtle)]">
@@ -530,33 +563,13 @@ export function AnnouncementsPage({
           </ul>
         )}
 
-        {totalPages > 1 && (
-          <div className="pt-4 flex items-center justify-between border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)]">
-            <span>
-              Page {page} of {totalPages} ({total} total)
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={page <= 1 || loading}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                Previous
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={page >= totalPages || loading}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                Next
-              </Button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          total={total}
+          limit={PAGE_SIZE}
+          offset={(page - 1) * PAGE_SIZE}
+          onPageChange={(nextOffset) => setPage(Math.floor(nextOffset / PAGE_SIZE) + 1)}
+          disabled={loading}
+        />
       </Card>
     </div>
   )
