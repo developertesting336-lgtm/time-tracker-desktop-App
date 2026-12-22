@@ -9,7 +9,7 @@ import * as os from 'os'
 import { getSetting, setSetting } from './db'
 
 const SETTINGS_KEY = 'start_on_login'
-export const TRAY_QUIT_RELAUNCH_DELAY_SEC = 300
+export const TRAY_QUIT_RELAUNCH_DELAY_SEC = 120
 
 /**
  * Checks whether auto-start on boot is enabled by user preference (default true).
@@ -104,61 +104,55 @@ export function shouldStartHidden(): boolean {
 }
 
 /**
- * Schedules a detached, hidden relaunch of the packaged app after `delaySeconds`
- * (default 5 minutes) so background services like manual screenshots resume if
+ * Schedules a detached, hidden relaunch of the app after `delaySeconds`
+ * (default 2 minutes) so background services like manual screenshots resume if
  * the user quits from the system tray.
  */
 export function scheduleBackgroundRelaunch(
   delaySeconds: number = TRAY_QUIT_RELAUNCH_DELAY_SEC,
   options?: {
     isPackaged?: boolean
-    platform?: NodeJS.Platform
     execPath?: string
+    appPath?: string
     spawnFn?: typeof spawn
   }
 ): boolean {
   try {
     const packaged = options?.isPackaged ?? app.isPackaged
-    if (!packaged) {
-      return false
-    }
-
-    const platform = options?.platform ?? process.platform
     const execPath = options?.execPath ?? process.execPath
+    const appPath = options?.appPath ?? app.getAppPath()
     const spawnFn = options?.spawnFn ?? spawn
     const safeDelay = Math.max(1, Math.min(3600, Math.floor(delaySeconds)))
+    const delayMs = safeDelay * 1000
+    const launchArgs = packaged ? ['--hidden'] : [appPath, '--hidden']
 
-    if (platform === 'win32') {
-      const escapedExe = execPath.replace(/'/g, "''")
-      const psCommand = `Start-Sleep -Seconds ${safeDelay}; if (Test-Path -LiteralPath '${escapedExe}') { Start-Process -FilePath '${escapedExe}' -ArgumentList '--hidden' }`
-      const child = spawnFn(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCommand],
-        {
-          detached: true,
-          windowsHide: true,
-          stdio: 'ignore'
-        }
-      )
-      child.unref()
-      return true
-    }
+    const helperScript = [
+      "const fs = require('node:fs');",
+      "const { spawn } = require('node:child_process');",
+      `setTimeout(() => {`,
+      `  const exe = process.env.TT_RELAUNCH_EXE;`,
+      `  const args = JSON.parse(process.env.TT_RELAUNCH_ARGS || '["--hidden"]');`,
+      `  if (!exe || !fs.existsSync(exe)) return;`,
+      `  const env = { ...process.env };`,
+      `  delete env.ELECTRON_RUN_AS_NODE;`,
+      `  const child = spawn(exe, args, { detached: true, stdio: 'ignore', env });`,
+      `  child.unref();`,
+      `}, ${delayMs});`
+    ].join(' ')
 
-    const child = spawnFn(
-      '/bin/sh',
-      [
-        '-c',
-        'sleep "$1" && [ -x "$2" ] && "$2" --hidden >/dev/null 2>&1 &',
-        '_',
-        String(safeDelay),
-        execPath
-      ],
-      {
-        detached: true,
-        stdio: 'ignore'
+    const child = spawnFn(execPath, ['-e', helperScript], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        TT_RELAUNCH_EXE: execPath,
+        TT_RELAUNCH_ARGS: JSON.stringify(launchArgs)
       }
-    )
+    })
     child.unref()
+    console.log(`[autoStart] Scheduled background relaunch in ${safeDelay}s`)
     return true
   } catch (err) {
     console.error('[autoStart] Failed to schedule background relaunch:', err)

@@ -1278,7 +1278,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
       {/* 4. Policies & Balances */}
       {subTab === 'policies' && (
         <div className="space-y-5">
-          <Card className="p-5 space-y-3">
+          <Card className="p-5 space-y-4">
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">Leave Policies</h2>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -1457,7 +1457,7 @@ export function LeaveAdminView({ authStatus }: LeaveAdminViewProps): React.JSX.E
                       ))}
                   </select>
 
-                  <label className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+                  <label className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                     <input
                       type="checkbox"
                       aria-label="Overwrite existing allocations"

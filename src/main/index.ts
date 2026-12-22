@@ -224,7 +224,11 @@ if (!gotSingleInstanceLock) {
   console.log('[App] Another instance is already running. Quitting this instance.')
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    if (argv.includes('--hidden')) {
+      console.log('[App] second-instance event with --hidden: staying in background tray.')
+      return
+    }
     console.log('[App] second-instance event: showing existing window.')
     showMainWindow()
   })

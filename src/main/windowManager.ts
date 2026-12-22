@@ -97,6 +97,7 @@ export function createMainWindow(showInitially: boolean = true): BrowserWindow {
     minHeight: dims.minHeight,
     backgroundColor: '#090a0f',
     show: false,
+    skipTaskbar: !showInitially,
     autoHideMenuBar: true,
     ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
@@ -108,11 +109,17 @@ export function createMainWindow(showInitially: boolean = true): BrowserWindow {
   })
 
   mainWindow.on('ready-to-show', () => {
-    if (showInitially && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show()
-      mainWindow.focus()
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    if (showInitially) {
+      showMainWindow()
+    } else if (process.platform === 'win32' || process.platform === 'linux') {
+      mainWindow.setSkipTaskbar(true)
     }
   })
+
+  if (!showInitially && process.platform === 'darwin' && app.dock) {
+    app.dock.hide()
+  }
 
   // When our window gains or loses focus, resume normal polling immediately
   mainWindow.on('focus', () => {
