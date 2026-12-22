@@ -389,4 +389,83 @@ describe('Meetings UI components', () => {
       expect(screen.queryByText('Ended Retrospective')).toBeNull()
     })
   })
+
+  it('MeetingsAdminView supports auto/manual Meet link modes, keeps form on generation error, and defaults edit to Keep current link', async () => {
+    vi.setSystemTime(new Date('2026-12-21T09:00:00.000Z'))
+    mockCreate.mockRejectedValueOnce(
+      new Error('Could not generate Google Meet link. Please try again.')
+    )
+
+    render(
+      <ToastProvider>
+        <MeetingsAdminView authStatus={superAdminAuth} />
+      </ToastProvider>
+    )
+
+    await waitFor(() => expect(screen.getByText('Weekly Standup')).toBeTruthy())
+
+    // 1. Open create form: Generate automatically is default, link input hidden
+    fireEvent.click(screen.getByRole('button', { name: /schedule meeting/i }))
+    expect(
+      (screen.getByRole('radio', { name: /generate automatically/i }) as HTMLInputElement).checked
+    ).toBe(true)
+    expect(screen.queryByLabelText('Google Meet link')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('Meeting title'), { target: { value: 'Fallback Sync' } })
+    fireEvent.change(screen.getByLabelText('Meeting start time'), {
+      target: { value: '2026-12-22T15:00' }
+    })
+    fireEvent.change(screen.getByLabelText('Meeting end time'), {
+      target: { value: '2026-12-22T16:00' }
+    })
+    fireEvent.submit(screen.getByLabelText('Meeting title').closest('form')!)
+
+    // Auto generation fails -> error shown, form data preserved
+    await waitFor(() => {
+      expect(screen.getByText(/Could not generate Google Meet link/i)).toBeTruthy()
+    })
+    expect((screen.getByLabelText('Meeting title') as HTMLInputElement).value).toBe('Fallback Sync')
+
+    // 2. Switch to Enter manually -> input + host note appear; invalid URL rejected
+    fireEvent.click(screen.getByRole('radio', { name: /enter manually/i }))
+    expect(screen.getByLabelText('Google Meet link')).toBeTruthy()
+    expect(
+      screen.getByText(/Join Meet with the Gmail that created this link to be the host\./i)
+    ).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Google Meet link'), {
+      target: { value: 'https://evil.com/abc-defg-hij' }
+    })
+    fireEvent.submit(screen.getByLabelText('Meeting title').closest('form')!)
+    await waitFor(() => {
+      expect(screen.getByText(/Meet URL must be https:\/\/meet\.google\.com\/xxx-xxxx-xxx/i)).toBeTruthy()
+    })
+
+    // Fix URL and resubmit -> creates with manual mode
+    fireEvent.change(screen.getByLabelText('Google Meet link'), {
+      target: { value: 'https://meet.google.com/xyz-abcd-efg' }
+    })
+    fireEvent.submit(screen.getByLabelText('Meeting title').closest('form')!)
+    await waitFor(() => {
+      expect(mockCreate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          title: 'Fallback Sync',
+          meet_link_mode: 'manual',
+          meet_url: 'https://meet.google.com/xyz-abcd-efg'
+        })
+      )
+    })
+
+    // 3. Edit defaults to Keep current link and never exposes detail.meet_url
+    fireEvent.click(screen.getByRole('button', { name: /edit weekly standup/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('radio', { name: /keep current link/i })).toBeTruthy()
+    })
+    expect(
+      (screen.getByRole('radio', { name: /keep current link/i }) as HTMLInputElement).checked
+    ).toBe(true)
+    expect(screen.getByRole('radio', { name: /generate a new one/i })).toBeTruthy()
+    expect(screen.queryByLabelText('Google Meet link')).toBeNull()
+    expect(document.body.textContent).not.toContain('https://meet.google.com/abc-defg-hij')
+  })
 })

@@ -123,6 +123,8 @@ export function isoToIstDateTimeInput(iso?: string | null): string {
 export interface MeetingFormValidationInput {
   title: string
   description: string
+  meetLinkMode?: 'auto' | 'manual' | 'keep'
+  meetUrl?: string
   startLocal: string
   endLocal: string
   isEditing: boolean
@@ -139,6 +141,14 @@ export function validateMeetingForm(input: MeetingFormValidationInput): string |
 
   if (input.description.trim().length > 2000) {
     return 'Description must be 2000 characters or fewer.'
+  }
+
+  if (input.meetLinkMode === 'manual') {
+    const cleanUrl = (input.meetUrl ?? '').trim()
+    if (!cleanUrl) return 'Google Meet link is required.'
+    if (!isValidMeetUrl(cleanUrl)) {
+      return 'Meet URL must be https://meet.google.com/xxx-xxxx-xxx.'
+    }
   }
 
   const startIso = istDateTimeInputToIso(input.startLocal)

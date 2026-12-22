@@ -1784,4 +1784,90 @@ describe('admin-controlled silent screenshot capture', () => {
       { body: { reason: 'upload_rejected', detail: { status: 400, code: 'invalid_captured_at' } } }
     ])
   })
+
+  it('polls, captures, and uploads manual screenshot requests when timer is stopped (no entry_id)', async () => {
+    const nowMs = 1_700_000_000_000
+    const uploadUrls: string[] = []
+    const runSync = vi.fn(async () => {})
+    const captureDisplay = vi.fn(async () => ({
+      buffer: FAKE_JPEG,
+      width: 1280,
+      height: 720,
+      capturedAt: new Date(nowMs).toISOString()
+    }))
+
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/api/screenshots/settings')) {
+        return new Response(
+          JSON.stringify({
+            enabled: false,
+            interval_minutes: 10,
+            consent_accepted: true,
+            stored_count: 0,
+            max_per_user: 10
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (url.endsWith('/api/screenshots/requests/pending')) {
+        return new Response(
+          JSON.stringify({
+            requests: [
+              {
+                id: CMD_ID,
+                user_id: EMP_ID,
+                requested_by: ADMIN_ID,
+                status: 'pending',
+                expires_at: new Date(nowMs + 60_000).toISOString()
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (init?.method === 'POST' && url.includes('/api/screenshots/')) {
+        uploadUrls.push(url)
+        return new Response(JSON.stringify({ screenshot: { id: 'stopped-shot-1', entry_id: null } }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      }
+      return new Response(JSON.stringify({ error: 'Unexpected call' }), { status: 500 })
+    })
+
+    _setScreenshotServiceDepsForTest({
+      getAuthStatus: () => ({
+        authenticated: true,
+        user: { id: EMP_ID, email: 'emp@test.com', name: 'Emp', role: 'user' },
+        mustChangePassword: false,
+        serverUrl: 'http://localhost:3000',
+        sessionExpired: false,
+        encryptionAvailable: true
+      }),
+      getServerUrl: () => 'http://localhost:3000',
+      getAccessToken: async () => 'token-emp',
+      getTimerState: () => ({
+        entryId: null,
+        projectId: null,
+        startedAt: null,
+        accumulatedMs: 0,
+        status: 'stopped',
+        pauseReason: null,
+        pausedAt: null,
+        lastHeartbeatAt: null,
+        elapsedSeconds: 0
+      }),
+      runSync,
+      fetchFn,
+      now: () => nowMs,
+      captureDisplay
+    })
+
+    await pollPendingCaptureCommandsOnce()
+    expect(captureDisplay).toHaveBeenCalledTimes(1)
+    expect(runSync).not.toHaveBeenCalled()
+    expect(uploadUrls).toHaveLength(1)
+    expect(uploadUrls[0]).toContain(`request_id=${CMD_ID}`)
+    expect(uploadUrls[0]).not.toContain('entry_id=')
+  })
 })

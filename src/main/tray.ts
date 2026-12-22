@@ -18,7 +18,7 @@ import { stopActivityPoller } from './activityPoller'
 import { stopPresenceService } from './services/presence'
 import { stopSyncWorker } from './syncWorker'
 import { showMainWindow, getMainWindow, setIsAppQuitting } from './windowManager'
-import { isAutoStartEnabled, setAutoStart } from './autoStart'
+import { isAutoStartEnabled, scheduleBackgroundRelaunch, setAutoStart } from './autoStart'
 
 // Module-level reference so the tray is never garbage collected
 let tray: Tray | null = null
@@ -143,10 +143,12 @@ function handleTrayQuit(): void {
     } catch (err) {
       console.error('[tray] Error closing SQLite database on tray quit:', err)
     }
+    scheduleBackgroundRelaunch()
     app.quit()
   } catch (err) {
     console.error('[tray] Error during tray quit:', err)
     setIsAppQuitting(true)
+    scheduleBackgroundRelaunch()
     app.quit()
   }
 }
@@ -159,13 +161,17 @@ function updateTrayMenu(state: TimerState): void {
 
   try {
     const statusText = getTrayStatusText(state)
-    tray.setToolTip(`Time Tracker - ${statusText}`)
+    tray.setToolTip(`Time Tracker - Running in background (${statusText})`)
 
     const isRunning = state.status === 'running'
     const isPaused = state.status === 'paused'
     const hasActiveSession = isRunning || isPaused
 
     const contextMenu = Menu.buildFromTemplate([
+      {
+        label: 'Running in background',
+        enabled: false
+      },
       {
         label: statusText,
         enabled: false

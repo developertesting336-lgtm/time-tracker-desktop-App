@@ -204,7 +204,47 @@ describe('Meetings Main IPC, URL validation, shell.openExternal & socket event',
       handlers.get('meetings:update')!(VALID_UUID, { audience_type: 'all' })
     ).rejects.toThrow(/cannot be modified/)
 
+    await expect(
+      handlers.get('meetings:create')!({
+        title: 'Manual Missing URL',
+        meet_link_mode: 'manual',
+        start_at: FUTURE_START,
+        end_at: FUTURE_END,
+        audience_type: 'all'
+      })
+    ).rejects.toThrow(/https:\/\/meet\.google\.com/)
+
+    await expect(
+      handlers.get('meetings:create')!({
+        title: 'Auto With URL',
+        meet_link_mode: 'auto',
+        meet_url: 'https://meet.google.com/abc-defg-hij',
+        start_at: FUTURE_START,
+        end_at: FUTURE_END,
+        audience_type: 'all'
+      })
+    ).rejects.toThrow(/cannot be provided/)
+
+    await expect(
+      handlers.get('meetings:update')!(VALID_UUID, {
+        meet_link_mode: 'manual',
+        meet_url: 'https://evil.com/abc-defg-hij'
+      })
+    ).rejects.toThrow(/https:\/\/meet\.google\.com/)
+
     expect(mockNetFetch).not.toHaveBeenCalled()
+
+    await expect(
+      handlers.get('meetings:create')!({
+        title: 'Manual Valid',
+        meet_link_mode: 'manual',
+        meet_url: 'https://meet.google.com/abc-defg-hij',
+        start_at: FUTURE_START,
+        end_at: FUTURE_END,
+        audience_type: 'all'
+      })
+    ).resolves.toBeDefined()
+    expect(mockNetFetch).toHaveBeenCalledTimes(1)
   })
 
   it('meetings:join opens only validated Meet URL via shell.openExternal, never returns URL, and handles not_open_yet', async () => {

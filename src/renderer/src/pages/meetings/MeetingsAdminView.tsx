@@ -54,6 +54,8 @@ export function MeetingsAdminView({
   const [editingDetail, setEditingDetail] = useState<ManagedMeetingDetail | null>(null)
   const [title, setTitle] = useState<string>('')
   const [description, setDescription] = useState<string>('')
+  const [meetLinkMode, setMeetLinkMode] = useState<'auto' | 'manual' | 'keep'>('auto')
+  const [meetUrl, setMeetUrl] = useState<string>('')
   const [startLocal, setStartLocal] = useState<string>('')
   const [endLocal, setEndLocal] = useState<string>('')
   const [audienceType, setAudienceType] = useState<MeetingAudienceType>('all')
@@ -160,6 +162,8 @@ export function MeetingsAdminView({
     setEditingDetail(null)
     setTitle('')
     setDescription('')
+    setMeetLinkMode('auto')
+    setMeetUrl('')
     setStartLocal('')
     setEndLocal('')
     setAudienceType('all')
@@ -183,6 +187,8 @@ export function MeetingsAdminView({
       setEditingDetail(detail)
       setTitle(detail.title)
       setDescription(detail.description)
+      setMeetLinkMode('keep')
+      setMeetUrl('')
       setStartLocal(isoToIstDateTimeInput(detail.start_at))
       setEndLocal(isoToIstDateTimeInput(detail.end_at))
       setAudienceType(detail.audience_type)
@@ -197,6 +203,8 @@ export function MeetingsAdminView({
     const validationErr = validateMeetingForm({
       title,
       description,
+      meetLinkMode,
+      meetUrl,
       startLocal,
       endLocal,
       isEditing: editingDetail !== null,
@@ -220,14 +228,19 @@ export function MeetingsAdminView({
         await window.api.meetings.update(editingDetail.id, {
           title: title.trim(),
           description: description.trim(),
+          meet_link_mode: meetLinkMode,
+          ...(meetLinkMode === 'manual' ? { meet_url: meetUrl.trim() } : {}),
           start_at: startIso,
           end_at: endIso
         })
         showToast('success', 'Meeting updated')
       } else {
+        const createMode: 'auto' | 'manual' = meetLinkMode === 'manual' ? 'manual' : 'auto'
         await window.api.meetings.create({
           title: title.trim(),
           description: description.trim(),
+          meet_link_mode: createMode,
+          ...(createMode === 'manual' ? { meet_url: meetUrl.trim() } : {}),
           start_at: startIso,
           end_at: endIso,
           audience_type: audienceType,
@@ -387,6 +400,93 @@ export function MeetingsAdminView({
                 placeholder="Agenda or notes (max 2000 chars)"
                 className="w-full rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 text-[var(--text-primary)]"
               />
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[var(--text-secondary)]">Meet link</label>
+              <div className="flex flex-wrap items-center gap-4">
+                {editingDetail ? (
+                  <>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="meet-link-mode"
+                        value="keep"
+                        checked={meetLinkMode === 'keep'}
+                        onChange={() => {
+                          setMeetLinkMode('keep')
+                          setMeetUrl('')
+                        }}
+                      />
+                      <span>Keep current link</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="meet-link-mode"
+                        value="manual"
+                        checked={meetLinkMode === 'manual'}
+                        onChange={() => setMeetLinkMode('manual')}
+                      />
+                      <span>Enter manually</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="meet-link-mode"
+                        value="auto"
+                        checked={meetLinkMode === 'auto'}
+                        onChange={() => {
+                          setMeetLinkMode('auto')
+                          setMeetUrl('')
+                        }}
+                      />
+                      <span>Generate a new one</span>
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="meet-link-mode"
+                        value="auto"
+                        checked={meetLinkMode === 'auto'}
+                        onChange={() => {
+                          setMeetLinkMode('auto')
+                          setMeetUrl('')
+                        }}
+                      />
+                      <span>Generate automatically</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="meet-link-mode"
+                        value="manual"
+                        checked={meetLinkMode === 'manual'}
+                        onChange={() => setMeetLinkMode('manual')}
+                      />
+                      <span>Enter manually</span>
+                    </label>
+                  </>
+                )}
+              </div>
+              {meetLinkMode === 'manual' && (
+                <div className="space-y-1">
+                  <input
+                    type="url"
+                    aria-label="Google Meet link"
+                    value={meetUrl}
+                    onChange={(e) => setMeetUrl(e.target.value)}
+                    placeholder="https://meet.google.com/xxx-xxxx-xxx"
+                    className="w-full h-8 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)]"
+                  />
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Join Meet with the Gmail that created this link to be the host.
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

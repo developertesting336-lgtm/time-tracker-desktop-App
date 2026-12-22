@@ -15,6 +15,7 @@ import {
   deleteMeeting,
   getManagedMeetingById,
   getMeetingById,
+  isValidMeetUrl,
   joinMeeting,
   listMeetings,
   updateMeeting
@@ -151,9 +152,26 @@ function validateCreatePayload(input: unknown): CreateMeetingInput {
   const selected_user_ids =
     audience_type === 'users' ? assertSelectedUserIds(raw.selected_user_ids) : undefined
 
+  const meet_link_mode =
+    raw.meet_link_mode === undefined ? 'auto' : raw.meet_link_mode
+  if (meet_link_mode !== 'auto' && meet_link_mode !== 'manual') {
+    throw new Error('Invalid meet_link_mode: must be auto or manual')
+  }
+  let meet_url: string | undefined
+  if (meet_link_mode === 'manual') {
+    if (typeof raw.meet_url !== 'string' || !isValidMeetUrl(raw.meet_url)) {
+      throw new Error('Meet URL must be https://meet.google.com/xxx-xxxx-xxx')
+    }
+    meet_url = raw.meet_url.trim()
+  } else if (raw.meet_url !== undefined) {
+    throw new Error('meet_url cannot be provided when generating automatically')
+  }
+
   return {
     title: raw.title.trim(),
     description,
+    meet_link_mode,
+    ...(meet_url !== undefined ? { meet_url } : {}),
     start_at,
     end_at,
     audience_type,
@@ -181,6 +199,22 @@ function validateUpdatePayload(input: unknown): UpdateMeetingInput {
       throw new Error('Invalid description: max 2000 characters')
     }
     out.description = raw.description.trim()
+  }
+  const meet_link_mode =
+    raw.meet_link_mode === undefined ? 'keep' : raw.meet_link_mode
+  if (meet_link_mode !== 'keep' && meet_link_mode !== 'auto' && meet_link_mode !== 'manual') {
+    throw new Error('Invalid meet_link_mode: must be keep, auto, or manual')
+  }
+  if (raw.meet_link_mode !== undefined) {
+    out.meet_link_mode = meet_link_mode
+  }
+  if (meet_link_mode === 'manual') {
+    if (typeof raw.meet_url !== 'string' || !isValidMeetUrl(raw.meet_url)) {
+      throw new Error('Meet URL must be https://meet.google.com/xxx-xxxx-xxx')
+    }
+    out.meet_url = raw.meet_url.trim()
+  } else if (raw.meet_url !== undefined) {
+    throw new Error('meet_url can only be provided when meet_link_mode is manual')
   }
   if (raw.start_at !== undefined) out.start_at = assertIsoTimestamp(raw.start_at, 'start_at')
   if (raw.end_at !== undefined) out.end_at = assertIsoTimestamp(raw.end_at, 'end_at')

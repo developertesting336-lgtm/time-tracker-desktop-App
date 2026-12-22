@@ -689,17 +689,13 @@ function warmupDisplayCaptureOnce(trigger: 'login' | 'timer_start'): void {
 
 async function processPendingCommands(
   userId: string,
-  entryId: string,
+  entryId: string | null,
   generation: number,
   commands: PendingScreenshotCommand[]
 ): Promise<void> {
   const nowMs = deps.now()
   for (const cmd of commands) {
-    if (
-      generation !== monitorGeneration ||
-      deps.getAuthStatus().user?.id !== userId ||
-      (deps.getTimerState().status !== 'running' && deps.getTimerState().status !== 'paused')
-    ) {
+    if (generation !== monitorGeneration || deps.getAuthStatus().user?.id !== userId) {
       return
     }
     if (cmd.user_id !== userId) {
@@ -774,45 +770,48 @@ async function processPendingCommands(
       }
 
       const latestTimer = deps.getTimerState()
-      const activeEntryId = latestTimer.entryId || entryId
-      if (
-        generation !== monitorGeneration ||
-        deps.getAuthStatus().user?.id !== userId ||
-        (latestTimer.status !== 'running' && latestTimer.status !== 'paused') ||
-        !activeEntryId
-      ) {
+      const activeEntryId =
+        latestTimer.status === 'running' || latestTimer.status === 'paused'
+          ? latestTimer.entryId || entryId
+          : null
+      if (generation !== monitorGeneration || deps.getAuthStatus().user?.id !== userId) {
         return
       }
 
-      const syncBudget = Math.min(deps.syncTimeoutMs, remainingBudgetMs())
-      if (syncBudget > 0) {
-        debugLog(`runSync() starting: requestId=${cmd.id}`)
-        try {
-          // Race against bounded timeout; do not cancel underlying shared inFlightSync on timeout
-          await withTimeout(deps.runSync(), syncBudget, 'runSync')
-          debugLog(`runSync() finished: requestId=${cmd.id}`)
-        } catch (syncErr) {
-          debugLog(`runSync() did not complete before timeout/error: requestId=${cmd.id}`, syncErr)
+      if (activeEntryId) {
+        const syncBudget = Math.min(deps.syncTimeoutMs, remainingBudgetMs())
+        if (syncBudget > 0) {
+          debugLog(`runSync() starting: requestId=${cmd.id}`)
+          try {
+            // Race against bounded timeout; do not cancel underlying shared inFlightSync on timeout
+            await withTimeout(deps.runSync(), syncBudget, 'runSync')
+            debugLog(`runSync() finished: requestId=${cmd.id}`)
+          } catch (syncErr) {
+            debugLog(`runSync() did not complete before timeout/error: requestId=${cmd.id}`, syncErr)
+          }
+        } else {
+          debugLog(`Skipping runSync (deadline exhausted): requestId=${cmd.id}`)
         }
-      } else {
-        debugLog(`Skipping runSync (deadline exhausted): requestId=${cmd.id}`)
       }
 
       const syncedTimer = deps.getTimerState()
-      const targetEntryId = syncedTimer.entryId || activeEntryId
-      const entryStartedAtMs = resolveEntryStartedAtMs(targetEntryId, userId)
-      const safeCapturedAt = clampCapturedAtToEntryWindow(
-        capture.capturedAt,
-        entryStartedAtMs,
-        deps.now()
-      )
+      const targetEntryId =
+        syncedTimer.status === 'running' || syncedTimer.status === 'paused'
+          ? syncedTimer.entryId || activeEntryId
+          : null
+      const entryStartedAtMs = targetEntryId ? resolveEntryStartedAtMs(targetEntryId, userId) : null
+      const safeCapturedAt = targetEntryId
+        ? clampCapturedAtToEntryWindow(capture.capturedAt, entryStartedAtMs, deps.now())
+        : capture.capturedAt
 
       const screenshotId = randomUUID()
       const params = new URLSearchParams({
-        entry_id: activeEntryId,
         captured_at: safeCapturedAt,
         request_id: cmd.id
       })
+      if (targetEntryId) {
+        params.set('entry_id', targetEntryId)
+      }
       if (Number.isInteger(capture.width) && capture.width > 0) {
         params.set('width', String(capture.width))
       }
@@ -980,15 +979,9 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
 
   const auth = deps.getAuthStatus()
   const userId = auth.user?.id ?? null
-  const timer = deps.getTimerState()
-  if (
-    !auth.authenticated ||
-    !userId ||
-    (timer.status !== 'running' && timer.status !== 'paused') ||
-    !timer.entryId
-  ) {
+  if (!auth.authenticated || !userId) {
     debugLog(
-      `Poll skipped: authenticated=${auth.authenticated} userId=${userId ?? 'null'} timerStatus=${timer.status} entryId=${timer.entryId ?? 'null'}`
+      `Poll skipped: authenticated=${auth.authenticated} userId=${userId ?? 'null'}`
     )
     stopPollingTimer()
     return
@@ -1022,12 +1015,7 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
 
     const payload = (await res.json()) as { requests?: PendingScreenshotCommand[] }
     const latestTimer = deps.getTimerState()
-    if (
-      generation !== monitorGeneration ||
-      deps.getAuthStatus().user?.id !== userId ||
-      (latestTimer.status !== 'running' && latestTimer.status !== 'paused') ||
-      !latestTimer.entryId
-    ) {
+    if (generation !== monitorGeneration || deps.getAuthStatus().user?.id !== userId) {
       return
     }
 
@@ -1037,7 +1025,10 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
         `Commands arrived: count=${commands.length} ids=${commands.map((c) => c.id).join(',')} clockDiffMs=${pollClockDiffMs ?? 'unknown'}`
       )
       commandsToProcess = commands
-      activeEntryIdForCommands = latestTimer.entryId
+      activeEntryIdForCommands =
+        (latestTimer.status === 'running' || latestTimer.status === 'paused') && latestTimer.entryId
+          ? latestTimer.entryId
+          : null
     } else if (pollClockDiffMs !== null) {
       debugLog(`Poll ok (0 commands): userId=${userId} timerStatus=${latestTimer.status} clockDiffMs=${pollClockDiffMs}`)
     }
@@ -1052,7 +1043,7 @@ export async function pollPendingCaptureCommandsOnce(): Promise<void> {
     pollInFlight = false
   }
 
-  if (commandsToProcess.length > 0 && activeEntryIdForCommands) {
+  if (commandsToProcess.length > 0) {
     await processPendingCommands(userId, activeEntryIdForCommands, generation, commandsToProcess)
   }
 }
@@ -1840,12 +1831,7 @@ function scheduleNextAutoCapture(expectedGeneration: number): void {
 
 function syncPollingWithTimer(state: TimerState): void {
   const auth = deps.getAuthStatus()
-  if (
-    (state.status === 'running' || state.status === 'paused') &&
-    state.entryId &&
-    auth.authenticated &&
-    auth.user?.id
-  ) {
+  if (auth.authenticated && auth.user?.id) {
     if (!pollTimer) {
       pollTimer = setInterval(() => {
         void pollPendingCaptureCommandsOnce()

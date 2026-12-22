@@ -2,12 +2,14 @@
 // Handles boot auto-start registration across Windows, macOS, and Linux.
 
 import { app } from 'electron'
+import { spawn } from 'node:child_process'
 import * as path from 'path'
 import * as fs from 'fs'
 import * as os from 'os'
 import { getSetting, setSetting } from './db'
 
 const SETTINGS_KEY = 'start_on_login'
+export const TRAY_QUIT_RELAUNCH_DELAY_SEC = 300
 
 /**
  * Checks whether auto-start on boot is enabled by user preference (default true).
@@ -97,6 +99,69 @@ export function shouldStartHidden(): boolean {
     return Boolean(loginItem.wasOpenedAtLogin)
   } catch (err) {
     console.error('[autoStart] Error checking hidden launch args:', err)
+    return false
+  }
+}
+
+/**
+ * Schedules a detached, hidden relaunch of the packaged app after `delaySeconds`
+ * (default 5 minutes) so background services like manual screenshots resume if
+ * the user quits from the system tray.
+ */
+export function scheduleBackgroundRelaunch(
+  delaySeconds: number = TRAY_QUIT_RELAUNCH_DELAY_SEC,
+  options?: {
+    isPackaged?: boolean
+    platform?: NodeJS.Platform
+    execPath?: string
+    spawnFn?: typeof spawn
+  }
+): boolean {
+  try {
+    const packaged = options?.isPackaged ?? app.isPackaged
+    if (!packaged) {
+      return false
+    }
+
+    const platform = options?.platform ?? process.platform
+    const execPath = options?.execPath ?? process.execPath
+    const spawnFn = options?.spawnFn ?? spawn
+    const safeDelay = Math.max(1, Math.min(3600, Math.floor(delaySeconds)))
+
+    if (platform === 'win32') {
+      const escapedExe = execPath.replace(/'/g, "''")
+      const psCommand = `Start-Sleep -Seconds ${safeDelay}; if (Test-Path -LiteralPath '${escapedExe}') { Start-Process -FilePath '${escapedExe}' -ArgumentList '--hidden' }`
+      const child = spawnFn(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCommand],
+        {
+          detached: true,
+          windowsHide: true,
+          stdio: 'ignore'
+        }
+      )
+      child.unref()
+      return true
+    }
+
+    const child = spawnFn(
+      '/bin/sh',
+      [
+        '-c',
+        'sleep "$1" && [ -x "$2" ] && "$2" --hidden >/dev/null 2>&1 &',
+        '_',
+        String(safeDelay),
+        execPath
+      ],
+      {
+        detached: true,
+        stdio: 'ignore'
+      }
+    )
+    child.unref()
+    return true
+  } catch (err) {
+    console.error('[autoStart] Failed to schedule background relaunch:', err)
     return false
   }
 }

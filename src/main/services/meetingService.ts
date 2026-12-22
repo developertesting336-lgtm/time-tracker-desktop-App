@@ -74,6 +74,8 @@ export interface MeetingListQuery {
 export interface CreateMeetingInput {
   title: string
   description?: string
+  meet_link_mode?: 'auto' | 'manual'
+  meet_url?: string
   start_at: string
   end_at: string
   audience_type: MeetingAudienceType
@@ -83,6 +85,8 @@ export interface CreateMeetingInput {
 export interface UpdateMeetingInput {
   title?: string
   description?: string
+  meet_link_mode?: 'keep' | 'auto' | 'manual'
+  meet_url?: string
   start_at?: string
   end_at?: string
 }
